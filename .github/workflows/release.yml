@@ -17,9 +17,6 @@ env:
 
 jobs:
   publish:
-    # >>> template
-    if: github.event.repository.is_template
-    # <<< template
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:

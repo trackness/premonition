@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "SPA React Python",
+    "title": "premonition",
     "version": "0.1.0"
   },
   "paths": {

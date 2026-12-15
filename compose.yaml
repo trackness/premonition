@@ -1,6 +1,6 @@
 services:
   app:
-    image: ghcr.io/trackness/spa-react-python:latest
+    image: ghcr.io/trackness/premonition:latest
     restart: unless-stopped
     ports:
       - "${HOST_PORT:-8000}:${UVICORN_PORT:-8000}"

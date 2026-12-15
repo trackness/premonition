@@ -1,80 +1,4 @@
-<!-- >>> template -->
-# spa-react-python
-
-A template for a React single-page application and a FastAPI backend, served from one container image. This repository is the application at its root, with a template layer on top; `task init` makes a new repository from it without that layer.
-
-## What the template provides
-
-- **Backend:** a FastAPI application with settings, structured logging, Problem Details errors, SQLite through SQLAlchemy and Alembic, an `owners` example, a shared outbound client and `GET /healthz`.
-- **Frontend:** a React SPA that talks to FastAPI only through a client generated from the backend's OpenAPI schema, with type, lint, format, unit, browser and contract checks, and `task dev` for local development.
-- **Production image and Compose deployment:** one non-root container image that serves the SPA and the API from one origin, migrates its SQLite database on a named volume before serving, recovers on its own, stops within its budget and can be backed up and restored. `compose.yaml` runs it from a download, and `task image:check` checks the image itself.
-- **Observability:** traces, metrics and logs exported to your own OpenTelemetry backend, or metrics to Prometheus, once the standard `OTEL_*` variables name it. Every log line written during a request carries its trace, and authentication parameters are redacted from the URLs in spans, the access log and the log of outbound requests (see [Sensitive data](#sensitive-data)). The browser sends its own logs and traces to a destination configured at run time.
-- **Scheduled jobs:** an APScheduler `AsyncIOScheduler` inside the single Uvicorn process, started and stopped by the lifespan. Jobs are `async def` or plain `def` functions, a stop waits for the runs in progress, and job failures land in the structured logs.
-- **CI, release and dependency automation:** GitHub Actions checks every change, and the image, on Linux on amd64. Each merge to `main` publishes the tested image as `ghcr.io/<owner>/<repo>:latest` with provenance and an SPDX SBOM, and Dependabot's updates merge themselves only after every check passes.
-
-## How the template is laid out
-
-The repository is the application. The template is layered on top of it in two ways, and init removes both:
-
-- `initializer/` (the rename script and its tests), `.taskrc.yml`, `LICENSE` and `SECURITY.md` are deleted.
-- Marked blocks in other files are removed, markers included. A marker is a whole line holding only a comment prefix (`#` in YAML and Taskfiles, `<!--` and `-->` in Markdown), then `>>> template` to open a block or `<<< template` to close it. Blocks do not nest, and nothing else shares a marker's line. This section of the README is one such block.
-
-## Template prerequisites
-
-- [git](https://git-scm.com/), with your `user.name` and `user.email` set.
-- [Task](https://taskfile.dev/) 3.47 or later, the first that asks for missing values.
-- [uv](https://docs.astral.sh/uv/)
-- The GitHub CLI, [gh](https://cli.github.com/), signed in with `gh auth login`.
-
-## Starting an application
-
-```sh
-git clone https://github.com/trackness/spa-react-python.git
-cd spa-react-python
-task init
-```
-
-It asks for the application's name and whether the repository is private, then creates the repository in your GitHub account, clones it next to this folder, turns it into the application, commits and pushes. Without a terminal, pass the answers: `task init APP_NAME=my-app VISIBILITY=private`.
-
-If you made the repository with GitHub's **Use this template** button, for example in an organization, run `task init:here` in a clone of it instead. Until then it publishes no image, because `release.yml` builds only in the template repository itself.
-
-## What init does
-
-It checks what it can before it creates or changes anything, and each refusal says what to do. Then it:
-
-- removes the template layer (see [How the template is laid out](#how-the-template-is-laid-out));
-- names the application after the repository, exactly as written, the image `ghcr.io/<owner>/<repo>` in lower case, and the Python and npm projects and the telemetry service by [Python's name normalization](https://packaging.python.org/en/latest/specifications/name-normalization/), so `my__app` gives `my-app`;
-- applies the ruleset in `.github/required-checks.json` (see [Required checks](#required-checks)) and the policy in `.github/lockfile-policy.json`, and turns on Dependabot alerts and security updates. GitHub Free refuses the first for a private repository; init says so and carries on;
-- commits the result as `feat: initial application` and pushes it.
-
-If the commit or the push fails, init prints the commands that finish the job.
-
-## Template tasks
-
-The root `Taskfile.yml` holds these in a marked block:
-
-- `task init` creates a new application from a clone of the template.
-- `task init:here` turns a clone of a repository made from the template into the application.
-- `task template:test` runs the initializer's tests, which include running init on a copy.
-- `task template:verify` initializes an application in a temporary directory and runs its own setup and check tasks.
-- `task template:verify:image` does the same and runs the application's `image:check`; it needs Docker.
-
-## Template repository setup
-
-The repository's **Template repository** setting must be on, which needs admin permission. The template jobs below run only when it is. **Private vulnerability reporting** must be on too, because `SECURITY.md` sends reporters there.
-
-`.github/workflows/ci.yml` runs as described under [Repository setup](#repository-setup), plus two jobs that exist only in the template repository: `template` runs `task template:test` and `task template:verify`, and `template-image` runs `task template:verify:image` (see [Template tasks](#template-tasks)). Here the `auto-merge` job waits for all four.
-
-Required checks: add a ruleset on `main` like `.github/required-checks.json`, but requiring exactly `checks`, `image`, `template` and `template-image`. The template repository also has the lockfile policy in `.github/lockfile-policy.json`, which init applies only to applications; `gh api repos/<owner>/<repo>/actions/policies --input .github/lockfile-policy.json`, from the repository's root, applies it. Dependabot's pull requests here run the same checks and merge as described under [Dependabot updates merge themselves](#dependabot-updates-merge-themselves).
-
-Dependencies: Dependabot covers the application as described under [Updating toolchain versions](#updating-toolchain-versions), so new projects start from current dependencies and actions.
-
-## Template licence
-
-MIT, in `LICENSE`. For the application's licence and notices, see [Licence](#licence).
-
-<!-- <<< template -->
-# SPA React Python
+# premonition
 
 Built on the [trackness/spa-react-python](https://github.com/trackness/spa-react-python) template.
 
@@ -180,7 +104,7 @@ An outbound call that fails, and that the application lets propagate, returns 50
 
 ## Deployment
 
-The application ships as one image, `ghcr.io/trackness/spa-react-python:latest`, run by one Compose service, `app`, on one Docker host. Reverse proxies and telemetry destinations stay outside the deployment and are reached through settings.
+The application ships as one image, `ghcr.io/trackness/premonition:latest`, run by one Compose service, `app`, on one Docker host. Reverse proxies and telemetry destinations stay outside the deployment and are reached through settings.
 
 On the published port, FastAPI answers the API under `/api/`, whose OpenAPI schema is `/api/openapi.json`, with a 404 for unknown paths there. It also answers `/healthz`, `/runtime-config.js`, and `/docs`, `/docs/oauth2-redirect` and `/redoc`, its interactive API documentation. Every other path goes to the SPA.
 
@@ -198,7 +122,7 @@ Every start runs `alembic upgrade head` before the server begins serving. If a m
 
 ### Updating
 
-Note the digest of the image you run, which `docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/trackness/spa-react-python:latest` prints as `ghcr.io/trackness/spa-react-python@sha256:<digest>`. Run `docker compose pull`, then back up the database (see Backup and restore), because a new image may migrate it in place, then run `docker compose up -d`. It stops the running container within the [shutdown budget](#shutdown-budget) before the new one starts, migrates and serves. `docker compose up -d` alone keeps a `latest` image already on the host.
+Note the digest of the image you run, which `docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/trackness/premonition:latest` prints as `ghcr.io/trackness/premonition@sha256:<digest>`. Run `docker compose pull`, then back up the database (see Backup and restore), because a new image may migrate it in place, then run `docker compose up -d`. It stops the running container within the [shutdown budget](#shutdown-budget) before the new one starts, migrates and serves. `docker compose up -d` alone keeps a `latest` image already on the host.
 
 Every published image stays in the package under its digest after `latest` moves on. To go back to the image you noted, set `image:` in `compose.yaml` to it and run `docker compose up -d`. If the newer image migrated the database, the older one fails its startup migration, so restore the backup you took before the update (see Backup and restore). While `image:` names a digest, `docker compose pull` keeps that image; set it back to `:latest` to update again.
 
@@ -249,14 +173,14 @@ Point your reverse proxy at `http://<docker-host>:<HOST_PORT>`. You supply the h
 
 ## Publishing
 
-Each push to `main`, a merge included, runs `.github/workflows/release.yml`. It builds the image from the head of `main` for `linux/amd64`, runs `task image:check` against it, and only then pushes it as `ghcr.io/trackness/spa-react-python:latest`, replacing the previous `latest`. No other tag, version or GitHub Release is published, and pull requests publish nothing. To start it by hand, for example after the `auto-merge` job merged an update but could not start it, choose the `release` workflow in the repository's Actions tab and **Run workflow** on `main`.
+Each push to `main`, a merge included, runs `.github/workflows/release.yml`. It builds the image from the head of `main` for `linux/amd64`, runs `task image:check` against it, and only then pushes it as `ghcr.io/trackness/premonition:latest`, replacing the previous `latest`. No other tag, version or GitHub Release is published, and pull requests publish nothing. To start it by hand, for example after the `auto-merge` job merged an update but could not start it, choose the `release` workflow in the repository's Actions tab and **Run workflow** on `main`.
 
 The project is checked and published for one platform, Linux on amd64. An image you build on your own machine, with `task image:build` or `task image:check`, is built for that machine instead, and the published image runs on an Apple-silicon Mac under emulation.
 
 The image carries BuildKit provenance (`mode=max`) and an SPDX SBOM of its runtime image, which these commands print:
 
-- `docker buildx imagetools inspect ghcr.io/trackness/spa-react-python:latest --format '{{json .Provenance}}'`
-- `docker buildx imagetools inspect ghcr.io/trackness/spa-react-python:latest --format '{{json .SBOM}}'`
+- `docker buildx imagetools inspect ghcr.io/trackness/premonition:latest --format '{{json .Provenance}}'`
+- `docker buildx imagetools inspect ghcr.io/trackness/premonition:latest --format '{{json .SBOM}}'`
 
 Releases run one at a time. When several merges land close together, GitHub cancels the waiting runs that a newer one replaces, and the last run publishes them all. Re-running an old release publishes the head of `main`, not the old commit; to go back to an older image, see [Updating](#updating).
 
@@ -281,7 +205,7 @@ These are OpenTelemetry's standard variables, read by its libraries: see its [ex
 |---|---|---|
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | The base URL for every signal; `/v1/traces`, `/v1/metrics` and `/v1/logs` are appended. `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, and the same for `METRICS` and `LOGS`, is the full URL for one signal. |
 | `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER`, `OTEL_LOGS_EXPORTER` | `otlp` | `none` stops the export of that signal. |
-| `OTEL_SERVICE_NAME` | `spa-react-python` | The backend's service name; the browser's is the same with `-web` added, so a trace shows which side each span ran on. A `service.name` in `OTEL_RESOURCE_ATTRIBUTES` works too. |
+| `OTEL_SERVICE_NAME` | `premonition` | The backend's service name; the browser's is the same with `-web` added, so a trace shows which side each span ran on. A `service.name` in `OTEL_RESOURCE_ATTRIBUTES` works too. |
 | `OTEL_EXPORTER_OTLP_TIMEOUT` | `3` | Seconds one export may take. A Collector that is down, or accepts connections and never answers, delays a stop by several times this. If that outlasts `stop_grace_period`, Docker kills the container, and only unsent telemetry is lost. |
 | `OTEL_SEMCONV_STABILITY_OPT_IN` | `http,database` | Gives spans OpenTelemetry's current attribute names, such as `db.query.text`. |
 

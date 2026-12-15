@@ -1,2 +1,2 @@
-PROJECT_NAME = "SPA React Python"
-PROJECT_SLUG = "spa-react-python"
+PROJECT_NAME = "premonition"
+PROJECT_SLUG = "premonition"

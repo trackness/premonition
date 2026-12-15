@@ -60,32 +60,6 @@ jobs:
           path: frontend/playwright-report/
           if-no-files-found: ignore
           retention-days: 30
-  # >>> template
-
-  template:
-    if: github.event.repository.is_template
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
-    steps:
-      - uses: $/.github/actions/setup
-      - run: gh extension install github/gh-actions-lock # for task check's check:actions-lock
-        env:
-          GH_TOKEN: ${{ github.token }}
-      - run: task frontend:setup
-      - run: pnpm --dir frontend exec playwright install-deps chromium
-      - run: task template:test
-      - run: task template:verify
-
-  template-image:
-    if: github.event.repository.is_template
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
-    steps:
-      - uses: $/.github/actions/setup
-      - run: task frontend:setup
-      - run: pnpm --dir frontend exec playwright install-deps chromium
-      - run: task template:verify:image
-  # <<< template
 
   # Merges here instead of with GitHub's auto-merge, which a private repository on GitHub Free lacks, and which merges
   # after the job has ended: no step would be left to start the release and CI.
@@ -94,10 +68,6 @@ jobs:
     needs:
       - checks
       - image
-      # >>> template
-      - template
-      - template-image
-      # <<< template
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:

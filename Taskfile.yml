@@ -9,7 +9,7 @@ includes:
     dir: frontend
 
 vars:
-  IMAGE: ghcr.io/trackness/spa-react-python
+  IMAGE: ghcr.io/trackness/premonition
 
 tasks:
   setup:
@@ -102,7 +102,7 @@ tasks:
       # COMPOSE_DISABLE_ENV_FILE keeps any .env in the checkout or backend/ out of Compose's variable substitution; compose.check.yaml drops the service's env_file.
       CHECK_ENV: >-
         CHECK_IMAGE='{{.CHECK_IMAGE | default (print .IMAGE ":check")}}'
-        COMPOSE_PROJECT_NAME=spa-react-python-check
+        COMPOSE_PROJECT_NAME=premonition-check
         COMPOSE_FILE='{{.ROOT_DIR}}/compose.yaml:{{.ROOT_DIR}}/backend/tests/packaged/compose.check.yaml'
         COMPOSE_DISABLE_ENV_FILE=1
         HOST_PORT={{.CHECK_PORT}}
@@ -116,93 +116,3 @@ tasks:
       - '{{.CHECK_ENV}} docker compose up --detach --wait --wait-timeout 120'
       - '{{.CHECK_ENV}} pnpm --dir frontend run e2e --project packaged'
       - '{{.CHECK_ENV}} uv run --directory backend pytest -m packaged --no-cov'
-  # >>> template
-
-  init:
-    desc: Start a new application; asks for its name and whether it is private, then creates its GitHub repository, clones it next to this folder, sets it up and pushes it
-    preconditions:
-      - &signed-in
-        sh: gh auth status --active --hostname github.com
-        msg: gh is not installed or not signed in. Install it from https://cli.github.com, run `gh auth login`, then try again.
-      - &identity
-        sh: git var GIT_COMMITTER_IDENT
-        msg: git does not know who commits. Run `git config --global user.name "Your Name"` and `git config --global user.email you@example.com`, then try again.
-      - sh: test "$(gh api 'repos/{owner}/{repo}' --jq .full_name)" = trackness/spa-react-python
-        msg: This is not a clone of the template itself. To turn this repository into an application, run `task init:here`.
-    cmds:
-      - task: init:create
-
-  init:create:
-    internal: true
-    dir: ..
-    requires:
-      vars:
-        - APP_NAME # not NAME, which WSL sets to the computer's name
-        - name: VISIBILITY
-          enum: [private, public]
-    preconditions:
-      # An image name's rule (https://github.com/opencontainers/distribution-spec/blob/main/spec.md#pulling-manifests); GitHub drops a final .git.
-      - &name-rule
-        # Renders as the command `true` or `false`, so the name itself reaches no shell. Without print, Task fails here before it asks: it renders this once with no name.
-        sh: '{{$name := print .APP_NAME | lower}}{{and (regexMatch `^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*$` $name) (not (hasSuffix ".git" $name))}}'
-        msg: "The repository's name must be letters and digits, separated only by '.', '_', '__' or '-', and must not end in .git, for example my-app."
-      - sh: test ! -e {{print .APP_NAME | shellQuote}}/initializer
-        msg: The folder {{.APP_NAME}} next to this one is a clone that is not set up yet. Run `task init:here` in it, or choose another name.
-      - sh: test ! -e {{print .APP_NAME | shellQuote}}
-        msg: 'The folder {{.APP_NAME}} already exists next to this one. If init stopped there, run `git add -A`, `git commit -m "feat: initial application"` and `git push -u origin HEAD` in it; otherwise choose another name.'
-      - sh: '! gh repo view {{print .APP_NAME | shellQuote}} --json name'
-        msg: You already have a GitHub repository {{.APP_NAME}}. If an interrupted init left it, clone it and run `task init:here` in the clone; otherwise choose another name.
-    cmds:
-      - gh repo create {{print .APP_NAME | shellQuote}} --template trackness/spa-react-python --{{.VISIBILITY}} --clone
-      - '{{.TASK_EXE | shellQuote}} --dir {{print .APP_NAME | shellQuote}} init:here'
-
-  init:here:
-    desc: Turn this clone of a repository made with GitHub's "Use this template" button into a new application, commit and push it
-    vars:
-      REPOSITORY:
-        # The preconditions say what to do when gh is missing or signed out.
-        sh: gh api 'repos/{owner}/{repo}' --jq .full_name || true
-      APP_NAME: '{{base .REPOSITORY}}'
-    preconditions:
-      - *signed-in
-      - *identity
-      - sh: test '{{.REPOSITORY}}' != trackness/spa-react-python
-        msg: This is a clone of the template itself. To start a new application, run `task init`.
-      - *name-rule
-      - sh: test -z "$(git status --porcelain --untracked-files=normal)"
-        msg: This folder has uncommitted changes. Commit, stash or remove what `git status` shows, then run `task init:here` again.
-    cmds:
-      - uv run --no-project initializer/init_project.py '{{.REPOSITORY}}'
-      # GitHub can refuse a setting, such as the ruleset on a private repository on GitHub Free.
-      - cmd: gh api --silent 'repos/{owner}/{repo}/rulesets' --input .github/required-checks.json || echo 'GitHub did not accept the required checks. "Required checks" in README.md says how to add them.'
-        silent: true
-      - cmd: gh api --silent 'repos/{owner}/{repo}/actions/policies' --input .github/lockfile-policy.json || echo 'GitHub did not accept the lockfile policy. "Repository setup" in README.md says how to add it.'
-        silent: true
-      - cmd: >-
-          gh api --silent -X PUT 'repos/{owner}/{repo}/vulnerability-alerts'
-          && gh api --silent -X PUT 'repos/{owner}/{repo}/automated-security-fixes'
-          || echo 'GitHub did not turn on Dependabot alerts or security updates. "Repository setup" in README.md says how to turn them on.'
-        silent: true
-      - defer: '{{if .EXIT_CODE}}echo "Not pushed. Fix what git reports, then run in the new application: git add -A; git commit -m \"feat: initial application\"; git push -u origin HEAD"{{end}}'
-      - git add -A
-      - 'git commit -m "feat: initial application"'
-      - git push -u origin HEAD
-
-  template:test:
-    desc: Run the initializer behaviour tests
-    dir: initializer
-    cmds:
-      - uv run --project ../backend python -m pytest tests/test_init.py
-
-  template:verify:
-    desc: Initialize an application in a temporary directory and run its own setup and check tasks
-    dir: initializer
-    cmds:
-      - uv run --project ../backend python -m pytest tests/test_verify.py -k 'not image' -s
-
-  template:verify:image:
-    desc: Initialize an application in a temporary directory and run its own setup and image:check tasks (needs Docker)
-    dir: initializer
-    cmds:
-      - uv run --project ../backend python -m pytest tests/test_verify.py -k image -s
-  # <<< template

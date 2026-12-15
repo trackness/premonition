@@ -1,2 +1,0 @@
-# `task init` asks for its variables; init deletes this file.
-interactive: true
