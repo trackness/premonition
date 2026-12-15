@@ -6,3 +6,12 @@ backend/data/
 node_modules/
 .claude/settings.local.json
 CLAUDE.local.md
+# Local FPL spec, rules, and playbook
+docs/PRD.md
+docs/PLAYBOOK.md
+.claude/rules/fpl-domain.md
+
+# Local FPL spec, rules, and playbook
+docs/PRD.md
+docs/PLAYBOOK.md
+.claude/rules/fpl-domain.md
