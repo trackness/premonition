@@ -1,0 +1,21 @@
+services:
+  app:
+    image: ghcr.io/trackness/spa-react-python:latest
+    restart: unless-stopped
+    ports:
+      - "${HOST_PORT:-8000}:${UVICORN_PORT:-8000}"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      UVICORN_PORT: ${UVICORN_PORT:-8000}
+    volumes:
+      - data:/data
+    stop_grace_period: 30s
+    cap_drop:
+      - ALL
+    # Docker's default driver never rotates the log.
+    logging:
+      driver: local
+volumes:
+  data:

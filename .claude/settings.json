@@ -1,0 +1,29 @@
+{
+  "permissions": {
+    "deny": [
+      "Edit(/frontend/openapi.json)",
+      "Edit(/frontend/src/client/**)",
+      "Edit(/frontend/src/routeTree.gen.ts)",
+      "Edit(/.github/workflows/actions.lock)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Edit(/.github/**)",
+            "command": "task --dir \"$CLAUDE_PROJECT_DIR\" actions:lock check:workflows >&2 || exit 2"
+          },
+          {
+            "type": "command",
+            "if": "Write(/.github/**)",
+            "command": "task --dir \"$CLAUDE_PROJECT_DIR\" actions:lock check:workflows >&2 || exit 2"
+          }
+        ]
+      }
+    ]
+  }
+}

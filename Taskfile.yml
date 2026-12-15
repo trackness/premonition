@@ -1,0 +1,208 @@
+version: "3"
+
+includes:
+  backend:
+    taskfile: backend/Taskfile.yml
+    dir: backend
+  frontend:
+    taskfile: frontend/Taskfile.yml
+    dir: frontend
+
+vars:
+  IMAGE: ghcr.io/trackness/spa-react-python
+
+tasks:
+  setup:
+    desc: Install backend and frontend dependencies and migrate the local database, without starting servers
+    cmds:
+      - task: backend:setup
+      - task: frontend:setup
+
+  dev:
+    desc: Run setup, then Uvicorn and Vite with reload (Ctrl-C stops both)
+    deps: [setup]
+    cmds:
+      - task: dev:servers
+
+  dev:servers:
+    internal: true
+    deps: [backend:dev, frontend:dev]
+
+  check:
+    desc: Run every project check that needs no Docker
+    cmds:
+      - task: backend:check
+      - task: frontend:check
+      - task: check:api
+      - task: check:actions-lock
+      - task: check:workflows
+
+  format:
+    desc: Apply the project's formatters
+    cmds:
+      - task: backend:format
+      - task: frontend:format
+
+  api:generate:
+    desc: Export the OpenAPI schema from the backend without a server, then regenerate the frontend API client from it
+    cmds:
+      - task: backend:api:schema
+        vars: { SCHEMA: ../frontend/openapi.json }
+      - task: frontend:api:client
+
+  check:api:
+    desc: Fail if the committed OpenAPI schema or generated client differs from a fresh export, including added or removed files
+    vars:
+      # Task reuses a dynamic variable's result for identical command text within a run, so this must not be backend:migrations:check's bare mktemp -d.
+      FRESH:
+        sh: mktemp -d "${TMPDIR:-/tmp}/check-api.XXXXXX"
+    cmds:
+      - defer: rm -rf '{{.FRESH}}'
+      - task: backend:api:schema
+        vars: { SCHEMA: "{{.FRESH}}/openapi.json" }
+      - task: frontend:api:client
+        vars: { CLIENT_DIR: "{{.FRESH}}/client" }
+      - git diff --no-index --exit-code frontend/openapi.json '{{.FRESH}}/openapi.json'
+      - git diff --no-index --exit-code frontend/src/client '{{.FRESH}}/client'
+
+  check:actions-lock:
+    desc: Fail if any action a workflow uses, directly or through a composite action, has no entry in .github/workflows/actions.lock
+    deps: [actions:lock:install]
+    cmds:
+      - gh actions-lock --verify-local
+
+  check:workflows:
+    desc: Audit the workflows, composite actions and Dependabot config with zizmor
+    cmds:
+      - uv run --project backend zizmor .
+
+  actions:lock:
+    desc: 'Regenerate .github/workflows/actions.lock after changing any uses: line'
+    deps: [actions:lock:install]
+    cmds:
+      - gh actions-lock
+
+  actions:lock:install:
+    internal: true
+    cmds:
+      - gh actions-lock --help >/dev/null 2>&1 || gh extension install github/gh-actions-lock
+
+  image:build:
+    desc: Build the production image from the Dockerfile, tagged with the project's image name and ':check'
+    cmds:
+      - docker build -t '{{.IMAGE}}:check' .
+
+  image:check:
+    desc: Run the packaged checks against CHECK_IMAGE, or against a fresh image:build when it is unset (needs Docker)
+    vars:
+      # A free host port for HOST_PORT, so whatever holds the deployment's port 8000 cannot block the check.
+      CHECK_PORT:
+        sh: uv run --project backend --no-project python -c 'import socket; s = socket.socket(); s.bind(("", 0)); print(s.getsockname()[1])'
+      # A command prefix, unlike env:, wins over exported variables, so neither the suites nor the cleanup can reach another Compose project.
+      # COMPOSE_DISABLE_ENV_FILE keeps any .env in the checkout or backend/ out of Compose's variable substitution; compose.check.yaml drops the service's env_file.
+      CHECK_ENV: >-
+        CHECK_IMAGE='{{.CHECK_IMAGE | default (print .IMAGE ":check")}}'
+        COMPOSE_PROJECT_NAME=spa-react-python-check
+        COMPOSE_FILE='{{.ROOT_DIR}}/compose.yaml:{{.ROOT_DIR}}/backend/tests/packaged/compose.check.yaml'
+        COMPOSE_DISABLE_ENV_FILE=1
+        HOST_PORT={{.CHECK_PORT}}
+        BASE_URL=http://localhost:{{.CHECK_PORT}}
+    cmds:
+      - task: image:build
+        if: '[ -z "{{.CHECK_IMAGE}}" ]'
+      - defer: '{{.CHECK_ENV}} docker compose down --volumes'
+      # Deferred after the cleanup so it runs before it: a failed run shows the container's log before the container is removed.
+      - defer: '{{if .EXIT_CODE}}{{.CHECK_ENV}} docker compose logs --no-log-prefix app{{end}}'
+      - '{{.CHECK_ENV}} docker compose up --detach --wait --wait-timeout 120'
+      - '{{.CHECK_ENV}} pnpm --dir frontend run e2e --project packaged'
+      - '{{.CHECK_ENV}} uv run --directory backend pytest -m packaged --no-cov'
+  # >>> template
+
+  init:
+    desc: Start a new application; asks for its name and whether it is private, then creates its GitHub repository, clones it next to this folder, sets it up and pushes it
+    preconditions:
+      - &signed-in
+        sh: gh auth status --active --hostname github.com
+        msg: gh is not installed or not signed in. Install it from https://cli.github.com, run `gh auth login`, then try again.
+      - &identity
+        sh: git var GIT_COMMITTER_IDENT
+        msg: git does not know who commits. Run `git config --global user.name "Your Name"` and `git config --global user.email you@example.com`, then try again.
+      - sh: test "$(gh api 'repos/{owner}/{repo}' --jq .full_name)" = trackness/spa-react-python
+        msg: This is not a clone of the template itself. To turn this repository into an application, run `task init:here`.
+    cmds:
+      - task: init:create
+
+  init:create:
+    internal: true
+    dir: ..
+    requires:
+      vars:
+        - APP_NAME # not NAME, which WSL sets to the computer's name
+        - name: VISIBILITY
+          enum: [private, public]
+    preconditions:
+      # An image name's rule (https://github.com/opencontainers/distribution-spec/blob/main/spec.md#pulling-manifests); GitHub drops a final .git.
+      - &name-rule
+        # Renders as the command `true` or `false`, so the name itself reaches no shell. Without print, Task fails here before it asks: it renders this once with no name.
+        sh: '{{$name := print .APP_NAME | lower}}{{and (regexMatch `^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*$` $name) (not (hasSuffix ".git" $name))}}'
+        msg: "The repository's name must be letters and digits, separated only by '.', '_', '__' or '-', and must not end in .git, for example my-app."
+      - sh: test ! -e {{print .APP_NAME | shellQuote}}/initializer
+        msg: The folder {{.APP_NAME}} next to this one is a clone that is not set up yet. Run `task init:here` in it, or choose another name.
+      - sh: test ! -e {{print .APP_NAME | shellQuote}}
+        msg: 'The folder {{.APP_NAME}} already exists next to this one. If init stopped there, run `git add -A`, `git commit -m "feat: initial application"` and `git push -u origin HEAD` in it; otherwise choose another name.'
+      - sh: '! gh repo view {{print .APP_NAME | shellQuote}} --json name'
+        msg: You already have a GitHub repository {{.APP_NAME}}. If an interrupted init left it, clone it and run `task init:here` in the clone; otherwise choose another name.
+    cmds:
+      - gh repo create {{print .APP_NAME | shellQuote}} --template trackness/spa-react-python --{{.VISIBILITY}} --clone
+      - '{{.TASK_EXE | shellQuote}} --dir {{print .APP_NAME | shellQuote}} init:here'
+
+  init:here:
+    desc: Turn this clone of a repository made with GitHub's "Use this template" button into a new application, commit and push it
+    vars:
+      REPOSITORY:
+        # The preconditions say what to do when gh is missing or signed out.
+        sh: gh api 'repos/{owner}/{repo}' --jq .full_name || true
+      APP_NAME: '{{base .REPOSITORY}}'
+    preconditions:
+      - *signed-in
+      - *identity
+      - sh: test '{{.REPOSITORY}}' != trackness/spa-react-python
+        msg: This is a clone of the template itself. To start a new application, run `task init`.
+      - *name-rule
+      - sh: test -z "$(git status --porcelain --untracked-files=normal)"
+        msg: This folder has uncommitted changes. Commit, stash or remove what `git status` shows, then run `task init:here` again.
+    cmds:
+      - uv run --no-project initializer/init_project.py '{{.REPOSITORY}}'
+      # GitHub can refuse a setting, such as the ruleset on a private repository on GitHub Free.
+      - cmd: gh api --silent 'repos/{owner}/{repo}/rulesets' --input .github/required-checks.json || echo 'GitHub did not accept the required checks. "Required checks" in README.md says how to add them.'
+        silent: true
+      - cmd: gh api --silent 'repos/{owner}/{repo}/actions/policies' --input .github/lockfile-policy.json || echo 'GitHub did not accept the lockfile policy. "Repository setup" in README.md says how to add it.'
+        silent: true
+      - cmd: >-
+          gh api --silent -X PUT 'repos/{owner}/{repo}/vulnerability-alerts'
+          && gh api --silent -X PUT 'repos/{owner}/{repo}/automated-security-fixes'
+          || echo 'GitHub did not turn on Dependabot alerts or security updates. "Repository setup" in README.md says how to turn them on.'
+        silent: true
+      - defer: '{{if .EXIT_CODE}}echo "Not pushed. Fix what git reports, then run in the new application: git add -A; git commit -m \"feat: initial application\"; git push -u origin HEAD"{{end}}'
+      - git add -A
+      - 'git commit -m "feat: initial application"'
+      - git push -u origin HEAD
+
+  template:test:
+    desc: Run the initializer behaviour tests
+    dir: initializer
+    cmds:
+      - uv run --project ../backend python -m pytest tests/test_init.py
+
+  template:verify:
+    desc: Initialize an application in a temporary directory and run its own setup and check tasks
+    dir: initializer
+    cmds:
+      - uv run --project ../backend python -m pytest tests/test_verify.py -k 'not image' -s
+
+  template:verify:image:
+    desc: Initialize an application in a temporary directory and run its own setup and image:check tasks (needs Docker)
+    dir: initializer
+    cmds:
+      - uv run --project ../backend python -m pytest tests/test_verify.py -k image -s
+  # <<< template

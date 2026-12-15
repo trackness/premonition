@@ -1,0 +1,11 @@
+Alembic revisions for the application's SQLite database, configured in backend/pyproject.toml.
+
+After changing a model, run in backend/:
+
+    uv run alembic revision --autogenerate -m "<change>"
+
+Review the revision, then run `task check`, which fails on any model change no revision covers.
+
+Foreign keys are not enforced while a migration runs, so recreating a table keeps the rows that refer to it, and ON DELETE CASCADE does nothing: a revision that deletes rows deletes the rows that refer to them too. Each revision is checked before anything is committed, and one that leaves a broken reference is rolled back.
+
+Offline mode (--sql) is refused: these migrations need a live connection.

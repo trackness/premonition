@@ -1,0 +1,165 @@
+import socket
+from urllib.parse import urlsplit
+
+import httpx2
+import pytest
+
+from app.project import PROJECT_SLUG
+
+
+@pytest.fixture
+def telemetry_app(start_server):
+    return lambda **env: start_server(
+        app="tests.telemetry_app:create_app_with_routes", **env
+    )
+
+
+def test_one_endpoint_receives_every_signal(telemetry_app, otlp_receiver):
+    server = telemetry_app(OTEL_EXPORTER_OTLP_ENDPOINT=otlp_receiver.url)
+    callers_trace = "4bf92f3577b34da6a3ce929d0e0e4736"
+    httpx2.get(
+        f"{server.url}/api/test/queries",
+        headers={"traceparent": f"00-{callers_trace}-00f067aa0ba902b7-01"},
+    )
+    for path in ("log", "plain", "error", "outbound"):
+        httpx2.get(
+            f"{server.url}/api/test/{path}",
+            headers={"url": f"{server.url}/healthz?Signature=SENTINEL"},
+        )
+    stdout = server.stop()
+
+    spans = {span.name: span for span in otlp_receiver.spans()}
+    queries = [
+        span
+        for span in otlp_receiver.spans()
+        if otlp_receiver.attributes(span.attributes).get("db.query.text")
+        in ("select 1", "select 2")
+    ]
+    assert spans["GET /api/test/queries"].trace_id.hex() == callers_trace
+    assert [span.trace_id.hex() for span in queries] == [callers_trace] * 2
+    outbound = otlp_receiver.attributes(spans["GET"].attributes)
+    assert spans["GET"].trace_id == spans["GET /api/test/outbound"].trace_id
+    assert str(outbound["url.full"]).endswith("/healthz?Signature=REDACTED")
+
+    assert "{'state': 'ready'}" in [
+        record.body.string_value for record in otlp_receiver.log_records()
+    ]
+    (created,) = [
+        record
+        for record in otlp_receiver.log_records()
+        if "owner created" in record.body.string_value
+    ]
+    assert otlp_receiver.attributes(created.attributes) == {
+        "owner_id": 3,
+        "name": "Ann",
+        "tenant": "t1",
+    }
+    (line,) = [line for line in stdout if line["event"] == "owner created"]
+    assert (line["name"], line["tenant"]) == ("Ann", "t1")
+    assert (
+        line["otelTraceID"]
+        == created.trace_id.hex()
+        == spans["GET /api/test/log"].trace_id.hex()
+    )
+    (failure,) = [
+        record
+        for record in otlp_receiver.log_records()
+        if otlp_receiver.attributes(record.attributes).get("exception.message")
+        == "boom"
+    ]
+    assert failure.trace_id == spans["GET /api/test/error"].trace_id
+    assert otlp_receiver.attributes(failure.attributes)["tenant"] == "t1"
+    (line,) = [line for line in stdout if "boom" in line.get("exception", "")]
+    assert line["event"] == "unhandled exception"
+    assert line["otelTraceID"] == failure.trace_id.hex()
+
+    assert {"http.server.request.duration", "db.client.connection.count"} <= (
+        otlp_receiver.metric_names()
+    )
+    traces = next(r for r in otlp_receiver.requests if r.path == "/v1/traces")
+    resource = traces.message.resource_spans[0].resource
+    assert otlp_receiver.attributes(resource.attributes)["service.name"] == PROJECT_SLUG
+
+
+def test_without_a_destination_log_lines_still_carry_their_trace(telemetry_app):
+    server = telemetry_app()
+    httpx2.get(f"{server.url}/api/test/log")
+    httpx2.get(f"{server.url}/api/test/plain")
+    stdout = server.stop()
+    first, second = (
+        line["otelTraceID"]
+        for line in stdout
+        if line["event"] in ("owner created", "plain")
+    )
+    assert len(first) == len(second) == 32
+    assert first != second
+    assert not [line for line in stdout if line["level"] in ("warning", "error")]
+
+
+def test_bound_fields_stay_with_their_request_on_a_pipelined_connection(telemetry_app):
+    server = telemetry_app()
+    address = urlsplit(server.url)
+    with socket.create_connection((address.hostname, address.port)) as connection:
+        connection.sendall(
+            b"GET /api/test/log HTTP/1.1\r\nHost: test\r\n\r\n"
+            b"GET /api/test/plain HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n"
+        )
+        while connection.recv(4096):
+            pass
+    lines = {line["event"]: line for line in server.stop()}
+    assert lines["owner created"]["tenant"] == "t1"
+    assert "tenant" not in lines["plain"]
+
+
+@pytest.mark.parametrize("conventions", ["http,database", "http/dup"])
+def test_sign_in_parameters_never_leave_the_application(
+    telemetry_app, otlp_receiver, conventions
+):
+    server = telemetry_app(
+        OTEL_EXPORTER_OTLP_ENDPOINT=otlp_receiver.url,
+        OTEL_SEMCONV_STABILITY_OPT_IN=conventions,
+    )
+    secrets = "code=SENTINEL&state=SENTINEL&AWSAccessKeyId=SENTINEL&keep=1"
+    httpx2.get(f"{server.url}/healthz?{secrets}")
+    httpx2.get(f"{server.url}/healthz%3Faccess_token=SENTINEL")
+    handshake = {
+        "Connection": "Upgrade",
+        "Upgrade": "websocket",
+        "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+        "Sec-WebSocket-Version": "13",
+    }
+    refused = httpx2.get(f"{server.url}/ws?{secrets}", headers=handshake)
+    assert refused.status_code == 403
+    httpx2.get(
+        f"{server.url}/api/test/outbound",
+        headers={"url": f"{server.url}/healthz?{secrets}"},
+    )
+    stdout = server.stop()
+    attributes = [
+        otlp_receiver.attributes(span.attributes) for span in otlp_receiver.spans()
+    ]
+    redacted = "code=REDACTED&state=REDACTED&AWSAccessKeyId=REDACTED&keep=1"
+    assert redacted in [span.get("url.query") for span in attributes]
+    assert "/healthz?access_token=REDACTED" in [
+        span.get("url.path") for span in attributes
+    ]
+    assert f"{server.url}/healthz?{redacted}" in [
+        span.get("url.full") for span in attributes
+    ]
+    assert not [
+        request.path
+        for request in otlp_receiver.requests
+        if b"SENTINEL" in request.message.SerializeToString()
+    ]
+    assert [line for line in stdout if '"WebSocket /ws?' in line["event"]]
+    assert not [line for line in stdout if "SENTINEL" in str(line)]
+
+
+def test_the_server_stops_when_nothing_listens_at_the_endpoint(telemetry_app):
+    with socket.socket() as closed:
+        closed.bind(("127.0.0.1", 0))
+        server = telemetry_app(
+            OTEL_EXPORTER_OTLP_ENDPOINT=f"http://127.0.0.1:{closed.getsockname()[1]}"
+        )
+        stdout = server.stop()
+    assert [line for line in stdout if "opentelemetry.exporter" in line["logger"]]

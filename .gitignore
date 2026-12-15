@@ -1,0 +1,8 @@
+__pycache__/
+.env
+.coverage
+.coverage.*
+backend/data/
+node_modules/
+.claude/settings.local.json
+CLAUDE.local.md

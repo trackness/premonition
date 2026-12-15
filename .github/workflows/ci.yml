@@ -1,0 +1,122 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch: # the auto-merge job starts this for a merge it made, because that merge starts no workflow
+
+permissions:
+  contents: read
+
+# A newer push to a pull request cancels its older run; every other run has its own group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  UV_LOCKED: 1 # no uv command in CI may relock
+
+jobs:
+  checks:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: $/.github/actions/setup
+      - uses: github/gh-actions-lock@verify/v0.5.1 # fails when actions.lock is out of step with the workflows or a locked commit no longer verifies
+      - run: gh extension install github/gh-actions-lock # for task check's check:actions-lock
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: task setup
+      # zizmor's online audits get the token here, not in task check, which runs the dependencies' code and stays the same command as on a developer's machine (offline zizmor).
+      - run: task check:workflows
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: pnpm --dir frontend exec playwright install-deps chromium
+      - run: task check
+      - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: playwright-report-checks
+          path: frontend/playwright-report/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  image:
+    # On main, release.yml builds the image and runs image:check against the exact image it publishes.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: $/.github/actions/setup
+      - uses: hadolint/hadolint-action@v3.5.0
+      - run: task setup
+      - run: pnpm --dir frontend exec playwright install-deps chromium
+      - run: task image:check
+      - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: playwright-report-image
+          path: frontend/playwright-report/
+          if-no-files-found: ignore
+          retention-days: 30
+  # >>> template
+
+  template:
+    if: github.event.repository.is_template
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: $/.github/actions/setup
+      - run: gh extension install github/gh-actions-lock # for task check's check:actions-lock
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: task frontend:setup
+      - run: pnpm --dir frontend exec playwright install-deps chromium
+      - run: task template:test
+      - run: task template:verify
+
+  template-image:
+    if: github.event.repository.is_template
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: $/.github/actions/setup
+      - run: task frontend:setup
+      - run: pnpm --dir frontend exec playwright install-deps chromium
+      - run: task template:verify:image
+  # <<< template
+
+  # Merges here instead of with GitHub's auto-merge, which a private repository on GitHub Free lacks, and which merges
+  # after the job has ended: no step would be left to start the release and CI.
+  auto-merge:
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    needs:
+      - checks
+      - image
+      # >>> template
+      - template
+      - template-image
+      # <<< template
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      # A merge made with GITHUB_TOKEN starts no workflow, so the release and CI are started here.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }} # there is no checkout for gh workflow run to take it from
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # When two updates finish together, GitHub refuses the second merge for a moment.
+          until out=$(gh pr merge "$PR_URL" --squash --match-head-commit "$HEAD_SHA" 2>&1); do
+            echo "$out"
+            [[ $out == *"Base branch was modified"* ]] && (( ++tries < 5 )) || exit 1
+            sleep 10
+          done
+          gh workflow run release.yml
+          gh workflow run ci.yml

@@ -1,0 +1,6 @@
+{
+  "name": "Require lockfile",
+  "enforcement": "active",
+  "conditions": { "workflow_path": { "include": [".github/workflows/*"], "exclude": [] } },
+  "rules": [{ "type": "require_lockfile" }]
+}

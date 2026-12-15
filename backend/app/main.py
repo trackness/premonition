@@ -1,0 +1,45 @@
+from fastapi import Depends, FastAPI
+
+from app import health
+from app.frontend import add_frontend
+from app.http_client import add_outbound_error_handlers
+from app.logging import configure_logging
+from app.owners import routes as owners_routes
+from app.problems import add_problem_details, error_responses
+from app.project import PROJECT_NAME
+from app.runtime_config import get_frontend_telemetry_settings
+from app.runtime_config import router as runtime_config_router
+from app.scheduler.jobs import register_jobs
+from app.scheduler.lifespan import run_scheduler
+from app.settings import get_settings
+from app.telemetry import add_telemetry, instrument_clients
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    configure_logging(settings.log_level)
+    app = FastAPI(
+        title=PROJECT_NAME,
+        # Under the API's own prefix, which the dev proxy and the SPA's reserved paths already cover.
+        openapi_url="/api/openapi.json",
+        generate_unique_id_function=lambda route: route.name,
+        responses=error_responses(500),
+        dependencies=[
+            # First, so that a bad value stops the start before any job runs.
+            Depends(get_frontend_telemetry_settings, scope="lifespan"),
+            Depends(instrument_clients, scope="lifespan"),
+            # In this order, so that runs finish before what the jobs use closes.
+            Depends(register_jobs, scope="lifespan"),
+            Depends(run_scheduler, scope="lifespan"),
+        ],
+        telemetry={"auto_configure": True},
+    )
+    add_telemetry()
+    add_problem_details(app)
+    add_outbound_error_handlers(app)
+    app.include_router(health.router)
+    app.include_router(runtime_config_router)
+    app.include_router(owners_routes.router)
+    if settings.static_dir is not None:
+        add_frontend(app, settings.static_dir)
+    return app

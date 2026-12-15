@@ -1,0 +1,6 @@
+/dist/
+/coverage/
+/.tanstack/
+/.vitest/
+/test-results/
+/playwright-report/

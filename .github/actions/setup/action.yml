@@ -1,0 +1,20 @@
+name: setup
+description: Check out the repository and install the toolchain every job that runs a task needs
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
+    - uses: go-task/setup-task@v2.2.0
+    - uses: astral-sh/setup-uv@v10.4.2
+      with:
+        # Newest uv this action version knows, with its download checksum-verified.
+        version: latest-known
+        require-checksums: true
+    - uses: pnpm/setup@v3.2.0
+      with:
+        working-directory: frontend
+        # `task setup` installs the dependencies.
+        install: false

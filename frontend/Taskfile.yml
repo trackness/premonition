@@ -1,0 +1,60 @@
+version: "3"
+
+tasks:
+  setup:
+    desc: Install the locked frontend dependencies (with the Node.js devEngines declares) and the Chromium build the browser tests use
+    cmds:
+      - pnpm install --frozen-lockfile
+      - pnpm exec playwright install chromium
+
+  dev:
+    desc: Run the Vite dev server with hot module replacement, proxying API requests to the backend
+    # The proxy follows the backend's UVICORN_PORT.
+    dotenv: [../backend/.env]
+    cmds:
+      - echo "Open http://localhost:${FRONTEND_PORT:-5173}"
+      # Ctrl-C ends pnpm run dev with 130, a normal stop; any other failure keeps its own status.
+      - pnpm run dev || { status=$?; test $status -eq 130 || exit $status; }
+
+  lint:
+    desc: Lint the frontend with ESLint's type-aware, React Hooks, TanStack Query and TanStack Router rules
+    cmds:
+      - pnpm run lint
+
+  format:
+    desc: Format the frontend with Prettier
+    cmds:
+      - pnpm run format
+
+  format:check:
+    desc: Verify the frontend's formatting with Prettier
+    cmds:
+      - pnpm run format:check
+
+  types:
+    desc: Generate the route tree, then type-check application, tests and tooling with TypeScript 7
+    cmds:
+      - pnpm run typecheck
+
+  test:
+    desc: Run the unit and browser test projects with coverage (the browser project starts its own backend)
+    cmds:
+      - pnpm run test
+
+  e2e:
+    desc: Run the dev-server Playwright tests against BASE_URL, or against task dev, started if it is not running
+    cmds:
+      - pnpm run e2e --project dev
+
+  check:
+    desc: Run every frontend check
+    cmds:
+      - task: lint
+      - task: format:check
+      - task: types
+      - task: test
+
+  api:client:
+    internal: true
+    cmds:
+      - pnpm exec openapi-ts -o '{{.CLIENT_DIR | default "src/client"}}'

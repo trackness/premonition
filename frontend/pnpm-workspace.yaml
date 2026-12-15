@@ -1,0 +1,10 @@
+permissions:
+  "@tanstack/react-router":
+    skills: false
+  "@tanstack/router-plugin":
+    skills: false
+trustPolicy: no-downgrade
+# Remove these once @hey-api/shared and @hey-api/json-schema-ref-parser depend on the fixed versions.
+overrides:
+  cross-spawn@7.0.6: ^7.1.1
+  js-yaml@4.2.0: ^4.3.2

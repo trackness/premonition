@@ -1,0 +1,5 @@
+src/client
+src/routeTree.gen.ts
+openapi.json
+pnpm-lock.yaml
+src/project.ts
