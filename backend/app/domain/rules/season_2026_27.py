@@ -279,6 +279,8 @@ CBIRT_THRESHOLD = 12
 def defensive_contribution_points(
     position: Position, cbit: int, recoveries: int
 ) -> int:
+    if cbit < 0 or recoveries < 0:
+        raise ValueError("counts must not be negative")
     if position is Position.GK:
         return 0
     if position is Position.DEF:
