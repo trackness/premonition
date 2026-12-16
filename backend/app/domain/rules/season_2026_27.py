@@ -511,4 +511,12 @@ def validate_my_team_payload(
                 ViolationCode.CAPTAINCY, "the captain cannot also be vice-captain"
             )
         )
+    violations.extend(
+        Violation(
+            ViolationCode.CAPTAIN_ON_BENCH,
+            f"player {pick.element} in slot {pick.position} is on the bench",
+        )
+        for pick in payload.picks
+        if (pick.is_captain or pick.is_vice_captain) and pick.position > STARTERS
+    )
     return tuple(violations)
