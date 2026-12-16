@@ -3,7 +3,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Annotated, Self
+from typing import Annotated, Self, cast
 
 import structlog
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
@@ -62,9 +62,10 @@ class Vault:
         return cls(VaultStatus.READY, key_fingerprint(secrets[0]), fernet)
 
     def _ready_fernet(self) -> MultiFernet:
-        if self.status is not VaultStatus.READY or self.fernet is None:
+        if self.status is not VaultStatus.READY:
             raise VaultUnavailable(self.status)
-        return self.fernet
+        # `from_secrets` makes every READY vault, always with a fernet.
+        return cast(MultiFernet, self.fernet)
 
     def encrypt(self, plaintext: str) -> bytes:
         return self._ready_fernet().encrypt(plaintext.encode())
