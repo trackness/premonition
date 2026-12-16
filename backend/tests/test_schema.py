@@ -293,6 +293,17 @@ def test_player_positions_are_one_to_four(model_engine, parents):
         insert(connection, "player", id=3, position=4)
 
 
+def test_scheduled_rules_run_after_a_positive_offset(model_engine):
+    for refused in (0, -5):
+        with (
+            pytest.raises(IntegrityError, match="CHECK constraint failed"),
+            model_engine.begin() as connection,
+        ):
+            insert(connection, "scheduled_rule", offset_minutes=refused)
+    with model_engine.begin() as connection:
+        insert(connection, "scheduled_rule", offset_minutes=1)
+
+
 def test_free_transfers_stay_within_zero_to_five(engine):
     with engine.begin() as connection:
         connection.execute(
