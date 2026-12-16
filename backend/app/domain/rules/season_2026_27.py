@@ -268,7 +268,19 @@ def validate_chip_plan(plays: Sequence[ChipPlay]) -> tuple[Violation, ...]:
     equality, so a play is never compared with itself and a genuine duplicate
     entry is still caught.
     """
-    return ()
+    violations: list[Violation] = []
+    used: set[tuple[Chip, int]] = set()
+    for play in plays:
+        chip_in_half = (play.chip, chip_half(play.gameweek))
+        if chip_in_half in used:
+            violations.append(
+                Violation(
+                    ViolationCode.CHIP_UNAVAILABLE,
+                    f"{play.chip} in gameweek {play.gameweek} was already played in this half",
+                )
+            )
+        used.add(chip_in_half)
+    return tuple(violations)
 
 
 TEAM_CHIPS = frozenset({Chip.BENCH_BOOST, Chip.TRIPLE_CAPTAIN})
