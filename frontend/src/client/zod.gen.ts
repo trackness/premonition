@@ -3,10 +3,207 @@
 import * as z from 'zod';
 
 /**
+ * CalibrationEntryOut
+ */
+export const zCalibrationEntryOut = z.object({
+    gameweek_id: z.int(),
+    projected_points: z.number(),
+    actual_points: z.number(),
+    rmse: z.number(),
+    regret: z.number(),
+    recorded_at: z.iso.datetime()
+});
+
+/**
+ * CollectorStatus
+ */
+export const zCollectorStatus = z.enum([
+    'ok',
+    'stale',
+    'failed',
+    'paused'
+]);
+
+/**
+ * CollectorSnapshotOut
+ */
+export const zCollectorSnapshotOut = z.object({
+    name: z.string(),
+    fetched_at: z.iso.datetime().nullable(),
+    expires_at: z.iso.datetime().nullable(),
+    status: zCollectorStatus,
+    detail: z.string().nullable()
+});
+
+/**
+ * ExecutionOutcome
+ */
+export const zExecutionOutcome = z.enum([
+    'dry_run',
+    'applied',
+    'aborted',
+    'failed'
+]);
+
+/**
+ * ExecutionAuditOut
+ */
+export const zExecutionAuditOut = z.object({
+    id: z.int(),
+    idempotency_key: z.string(),
+    gameweek_id: z.int(),
+    remote_user: z.string().nullable(),
+    dry_run: z.boolean(),
+    outcome: zExecutionOutcome,
+    detail: z.string().nullable(),
+    created_at: z.iso.datetime()
+});
+
+/**
+ * GameweekRef
+ */
+export const zGameweekRef = z.object({
+    id: z.int(),
+    name: z.string(),
+    deadline_time: z.iso.datetime()
+});
+
+/**
+ * GameweekStatus
+ */
+export const zGameweekStatus = z.enum(['PROVISIONAL', 'FINALIZED']);
+
+/**
+ * GameweekOut
+ */
+export const zGameweekOut = z.object({
+    id: z.int(),
+    name: z.string(),
+    deadline_time: z.iso.datetime(),
+    finished: z.boolean(),
+    data_checked: z.boolean(),
+    status: zGameweekStatus.readonly()
+});
+
+/**
  * Health
  */
 export const zHealth = z.object({
     status: z.literal('ok')
+});
+
+/**
+ * ProjectionSource
+ */
+export const zProjectionSource = z.enum([
+    'internal',
+    'solio',
+    'blend'
+]);
+
+/**
+ * ProjectionOut
+ */
+export const zProjectionOut = z.object({
+    player_id: z.int(),
+    gameweek_id: z.int(),
+    source: zProjectionSource,
+    expected_minutes: z.number(),
+    expected_points: z.number()
+});
+
+/**
+ * RuleAction
+ */
+export const zRuleAction = z.enum([
+    'sync',
+    'solve',
+    'apply',
+    'notify'
+]);
+
+/**
+ * ScheduledRuleOut
+ */
+export const zScheduledRuleOut = z.object({
+    id: z.int(),
+    offset_minutes: z.int(),
+    action: zRuleAction,
+    enabled: z.boolean()
+});
+
+/**
+ * Severity
+ */
+export const zSeverity = z.enum([
+    'INFO',
+    'WARNING',
+    'CRITICAL'
+]);
+
+/**
+ * SinkKind
+ */
+export const zSinkKind = z.enum(['ntfys', 'gotifys']);
+
+/**
+ * NotificationSinkOut
+ */
+export const zNotificationSinkOut = z.object({
+    id: z.int(),
+    kind: zSinkKind,
+    host: z.string(),
+    topic: z.string(),
+    min_severity: zSeverity,
+    enabled: z.boolean(),
+    has_secret: z.boolean()
+});
+
+/**
+ * SolveStatus
+ */
+export const zSolveStatus = z.enum([
+    'queued',
+    'running',
+    'completed',
+    'failed'
+]);
+
+/**
+ * SolveRunOut
+ */
+export const zSolveRunOut = z.object({
+    id: z.int(),
+    status: zSolveStatus,
+    created_at: z.iso.datetime(),
+    started_at: z.iso.datetime().nullable(),
+    completed_at: z.iso.datetime().nullable()
+});
+
+/**
+ * VaultStatus
+ */
+export const zVaultStatus = z.enum([
+    'READY',
+    'MISSING_KEY',
+    'KEY_MISMATCH'
+]);
+
+/**
+ * AuthStatus
+ */
+export const zAuthStatus = z.object({
+    vault_status: zVaultStatus,
+    key_fingerprint: z.string().nullable(),
+    entry_id: z.int().nullable()
+});
+
+/**
+ * DashboardSummary
+ */
+export const zDashboardSummary = z.object({
+    next_gameweek: zGameweekRef.nullable(),
+    vault_status: zVaultStatus
 });
 
 /**
@@ -46,6 +243,95 @@ export const zValidationProblem = z.object({
 });
 
 /**
+ * GameweekOut
+ */
+export const zGameweekOutWritable = z.object({
+    id: z.int(),
+    name: z.string(),
+    deadline_time: z.iso.datetime(),
+    finished: z.boolean(),
+    data_checked: z.boolean()
+});
+
+/**
+ * Successful Response
+ */
+export const zAuthStatusResponse = zAuthStatus;
+
+/**
+ * Response List Scheduled Rules
+ *
+ * Successful Response
+ */
+export const zListScheduledRulesResponse = z.array(zScheduledRuleOut);
+
+/**
+ * Response List Calibration Ledger
+ *
+ * Successful Response
+ */
+export const zListCalibrationLedgerResponse = z.array(zCalibrationEntryOut);
+
+/**
+ * Successful Response
+ */
+export const zDashboardSummaryResponse = zDashboardSummary;
+
+export const zListExecutionAuditQuery = z.object({
+    limit: z.int().gte(1).lte(100).optional().default(50)
+});
+
+/**
+ * Response List Execution Audit
+ *
+ * Successful Response
+ */
+export const zListExecutionAuditResponse = z.array(zExecutionAuditOut);
+
+/**
+ * Response List Gameweeks
+ *
+ * Successful Response
+ */
+export const zListGameweeksResponse = z.array(zGameweekOut);
+
+/**
  * Successful Response
  */
 export const zHealthzResponse = zHealth;
+
+/**
+ * Response List Notification Sinks
+ *
+ * Successful Response
+ */
+export const zListNotificationSinksResponse = z.array(zNotificationSinkOut);
+
+export const zListProjectionsQuery = z.object({
+    gameweek: z.int().gte(1).lte(38)
+});
+
+/**
+ * Response List Projections
+ *
+ * Successful Response
+ */
+export const zListProjectionsResponse = z.array(zProjectionOut);
+
+export const zListSolveRunsQuery = z.object({
+    limit: z.int().gte(1).lte(100).optional().default(20)
+});
+
+/**
+ * Response List Solve Runs
+ *
+ * Successful Response
+ */
+export const zListSolveRunsResponse = z.array(zSolveRunOut);
+
+/**
+ * Response List Collector Snapshots
+ *
+ * Successful Response
+ */
+export const zListCollectorSnapshotsResponse = z.array(zCollectorSnapshotOut);

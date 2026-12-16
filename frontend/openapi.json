@@ -5,6 +5,271 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/auth/status": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Auth Status",
+        "operationId": "auth_status",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthStatus"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/automation/rules": {
+      "get": {
+        "tags": [
+          "automation"
+        ],
+        "summary": "List Scheduled Rules",
+        "operationId": "list_scheduled_rules",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ScheduledRuleOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Scheduled Rules"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/calibration/ledger": {
+      "get": {
+        "tags": [
+          "calibration"
+        ],
+        "summary": "List Calibration Ledger",
+        "operationId": "list_calibration_ledger",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CalibrationEntryOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Calibration Ledger"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/dashboard/summary": {
+      "get": {
+        "tags": [
+          "dashboard"
+        ],
+        "summary": "Dashboard Summary",
+        "operationId": "dashboard_summary",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardSummary"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/execution/audit": {
+      "get": {
+        "tags": [
+          "execution"
+        ],
+        "summary": "List Execution Audit",
+        "operationId": "list_execution_audit",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ExecutionAuditOut"
+                  },
+                  "title": "Response List Execution Audit"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/fixtures/demo-season": {
+      "get": {
+        "tags": [
+          "fixtures"
+        ],
+        "summary": "Demo Season",
+        "operationId": "demo_season",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Not Implemented",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/fpl/gameweeks": {
+      "get": {
+        "tags": [
+          "fpl"
+        ],
+        "summary": "List Gameweeks",
+        "operationId": "list_gameweeks",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/GameweekOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Gameweeks"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/healthz": {
       "get": {
         "tags": [
@@ -35,10 +300,503 @@
           }
         }
       }
+    },
+    "/api/notifications/sinks": {
+      "get": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "List Notification Sinks",
+        "operationId": "list_notification_sinks",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/NotificationSinkOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Notification Sinks"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projections": {
+      "get": {
+        "tags": [
+          "projections"
+        ],
+        "summary": "List Projections",
+        "operationId": "list_projections",
+        "parameters": [
+          {
+            "name": "gameweek",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "maximum": 38,
+              "minimum": 1,
+              "title": "Gameweek"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectionOut"
+                  },
+                  "title": "Response List Projections"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/solver/runs": {
+      "get": {
+        "tags": [
+          "solver"
+        ],
+        "summary": "List Solve Runs",
+        "operationId": "list_solve_runs",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SolveRunOut"
+                  },
+                  "title": "Response List Solve Runs"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sync/collectors": {
+      "get": {
+        "tags": [
+          "sync"
+        ],
+        "summary": "List Collector Snapshots",
+        "operationId": "list_collector_snapshots",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CollectorSnapshotOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Collector Snapshots"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "AuthStatus": {
+        "properties": {
+          "vault_status": {
+            "$ref": "#/components/schemas/VaultStatus"
+          },
+          "key_fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Fingerprint"
+          },
+          "entry_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "vault_status",
+          "key_fingerprint",
+          "entry_id"
+        ],
+        "title": "AuthStatus"
+      },
+      "CalibrationEntryOut": {
+        "properties": {
+          "gameweek_id": {
+            "type": "integer",
+            "title": "Gameweek Id"
+          },
+          "projected_points": {
+            "type": "number",
+            "title": "Projected Points"
+          },
+          "actual_points": {
+            "type": "number",
+            "title": "Actual Points"
+          },
+          "rmse": {
+            "type": "number",
+            "title": "Rmse"
+          },
+          "regret": {
+            "type": "number",
+            "title": "Regret"
+          },
+          "recorded_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Recorded At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "gameweek_id",
+          "projected_points",
+          "actual_points",
+          "rmse",
+          "regret",
+          "recorded_at"
+        ],
+        "title": "CalibrationEntryOut"
+      },
+      "CollectorSnapshotOut": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "fetched_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetched At"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CollectorStatus"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "fetched_at",
+          "expires_at",
+          "status",
+          "detail"
+        ],
+        "title": "CollectorSnapshotOut"
+      },
+      "CollectorStatus": {
+        "type": "string",
+        "enum": [
+          "ok",
+          "stale",
+          "failed",
+          "paused"
+        ],
+        "title": "CollectorStatus"
+      },
+      "DashboardSummary": {
+        "properties": {
+          "next_gameweek": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GameweekRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vault_status": {
+            "$ref": "#/components/schemas/VaultStatus"
+          }
+        },
+        "type": "object",
+        "required": [
+          "next_gameweek",
+          "vault_status"
+        ],
+        "title": "DashboardSummary"
+      },
+      "ExecutionAuditOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "title": "Idempotency Key"
+          },
+          "gameweek_id": {
+            "type": "integer",
+            "title": "Gameweek Id"
+          },
+          "remote_user": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remote User"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/ExecutionOutcome"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "idempotency_key",
+          "gameweek_id",
+          "remote_user",
+          "dry_run",
+          "outcome",
+          "detail",
+          "created_at"
+        ],
+        "title": "ExecutionAuditOut"
+      },
+      "ExecutionOutcome": {
+        "type": "string",
+        "enum": [
+          "dry_run",
+          "applied",
+          "aborted",
+          "failed"
+        ],
+        "title": "ExecutionOutcome"
+      },
+      "GameweekOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "deadline_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Deadline Time"
+          },
+          "finished": {
+            "type": "boolean",
+            "title": "Finished"
+          },
+          "data_checked": {
+            "type": "boolean",
+            "title": "Data Checked"
+          },
+          "status": {
+            "$ref": "#/components/schemas/GameweekStatus",
+            "readOnly": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "deadline_time",
+          "finished",
+          "data_checked",
+          "status"
+        ],
+        "title": "GameweekOut"
+      },
+      "GameweekRef": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "deadline_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Deadline Time"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "deadline_time"
+        ],
+        "title": "GameweekRef"
+      },
+      "GameweekStatus": {
+        "type": "string",
+        "enum": [
+          "PROVISIONAL",
+          "FINALIZED"
+        ],
+        "title": "GameweekStatus"
+      },
       "Health": {
         "properties": {
           "status": {
@@ -52,6 +810,210 @@
           "status"
         ],
         "title": "Health"
+      },
+      "NotificationSinkOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SinkKind"
+          },
+          "host": {
+            "type": "string",
+            "title": "Host"
+          },
+          "topic": {
+            "type": "string",
+            "title": "Topic"
+          },
+          "min_severity": {
+            "$ref": "#/components/schemas/Severity"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "has_secret": {
+            "type": "boolean",
+            "title": "Has Secret"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "host",
+          "topic",
+          "min_severity",
+          "enabled",
+          "has_secret"
+        ],
+        "title": "NotificationSinkOut"
+      },
+      "ProjectionOut": {
+        "properties": {
+          "player_id": {
+            "type": "integer",
+            "title": "Player Id"
+          },
+          "gameweek_id": {
+            "type": "integer",
+            "title": "Gameweek Id"
+          },
+          "source": {
+            "$ref": "#/components/schemas/ProjectionSource"
+          },
+          "expected_minutes": {
+            "type": "number",
+            "title": "Expected Minutes"
+          },
+          "expected_points": {
+            "type": "number",
+            "title": "Expected Points"
+          }
+        },
+        "type": "object",
+        "required": [
+          "player_id",
+          "gameweek_id",
+          "source",
+          "expected_minutes",
+          "expected_points"
+        ],
+        "title": "ProjectionOut"
+      },
+      "ProjectionSource": {
+        "type": "string",
+        "enum": [
+          "internal",
+          "solio",
+          "blend"
+        ],
+        "title": "ProjectionSource"
+      },
+      "RuleAction": {
+        "type": "string",
+        "enum": [
+          "sync",
+          "solve",
+          "apply",
+          "notify"
+        ],
+        "title": "RuleAction"
+      },
+      "ScheduledRuleOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "offset_minutes": {
+            "type": "integer",
+            "title": "Offset Minutes"
+          },
+          "action": {
+            "$ref": "#/components/schemas/RuleAction"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "offset_minutes",
+          "action",
+          "enabled"
+        ],
+        "title": "ScheduledRuleOut"
+      },
+      "Severity": {
+        "type": "string",
+        "enum": [
+          "INFO",
+          "WARNING",
+          "CRITICAL"
+        ],
+        "title": "Severity"
+      },
+      "SinkKind": {
+        "type": "string",
+        "enum": [
+          "ntfys",
+          "gotifys"
+        ],
+        "title": "SinkKind"
+      },
+      "SolveRunOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SolveStatus"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "created_at",
+          "started_at",
+          "completed_at"
+        ],
+        "title": "SolveRunOut"
+      },
+      "SolveStatus": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "running",
+          "completed",
+          "failed"
+        ],
+        "title": "SolveStatus"
+      },
+      "VaultStatus": {
+        "type": "string",
+        "enum": [
+          "READY",
+          "MISSING_KEY",
+          "KEY_MISMATCH"
+        ],
+        "title": "VaultStatus"
       },
       "FieldError": {
         "properties": {

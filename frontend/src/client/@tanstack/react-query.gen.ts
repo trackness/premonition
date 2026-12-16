@@ -3,8 +3,8 @@
 import { queryOptions } from '@tanstack/react-query';
 
 import { client } from '../client.gen';
-import { healthz, type Options } from '../sdk.gen';
-import type { HealthzData, HealthzError, HealthzResponse } from '../types.gen';
+import { authStatus, dashboardSummary, demoSeason, healthz, listCalibrationLedger, listCollectorSnapshots, listExecutionAudit, listGameweeks, listNotificationSinks, listProjections, listScheduledRules, listSolveRuns, type Options } from '../sdk.gen';
+import type { AuthStatusData, AuthStatusError, AuthStatusResponse, DashboardSummaryData, DashboardSummaryError, DashboardSummaryResponse, DemoSeasonData, DemoSeasonError, HealthzData, HealthzError, HealthzResponse, ListCalibrationLedgerData, ListCalibrationLedgerError, ListCalibrationLedgerResponse, ListCollectorSnapshotsData, ListCollectorSnapshotsError, ListCollectorSnapshotsResponse, ListExecutionAuditData, ListExecutionAuditError, ListExecutionAuditResponse, ListGameweeksData, ListGameweeksError, ListGameweeksResponse, ListNotificationSinksData, ListNotificationSinksError, ListNotificationSinksResponse, ListProjectionsData, ListProjectionsError, ListProjectionsResponse, ListScheduledRulesData, ListScheduledRulesError, ListScheduledRulesResponse, ListSolveRunsData, ListSolveRunsError, ListSolveRunsResponse } from '../types.gen';
 
 export type QueryKey<TOptions extends Options> = [
     Pick<TOptions, 'baseUrl' | 'body' | 'headers' | 'path' | 'query'> & {
@@ -39,6 +39,132 @@ const createQueryKey = <TOptions extends Options>(id: string, options?: TOptions
     return [params];
 };
 
+export const authStatusQueryKey = (options?: Options<AuthStatusData>) => createQueryKey('authStatus', options);
+
+/**
+ * Auth Status
+ */
+export const authStatusOptions = (options?: Options<AuthStatusData>) => queryOptions<AuthStatusResponse, AuthStatusError, AuthStatusResponse, ReturnType<typeof authStatusQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await authStatus({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: authStatusQueryKey(options)
+});
+
+export const listScheduledRulesQueryKey = (options?: Options<ListScheduledRulesData>) => createQueryKey('listScheduledRules', options);
+
+/**
+ * List Scheduled Rules
+ */
+export const listScheduledRulesOptions = (options?: Options<ListScheduledRulesData>) => queryOptions<ListScheduledRulesResponse, ListScheduledRulesError, ListScheduledRulesResponse, ReturnType<typeof listScheduledRulesQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await listScheduledRules({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: listScheduledRulesQueryKey(options)
+});
+
+export const listCalibrationLedgerQueryKey = (options?: Options<ListCalibrationLedgerData>) => createQueryKey('listCalibrationLedger', options);
+
+/**
+ * List Calibration Ledger
+ */
+export const listCalibrationLedgerOptions = (options?: Options<ListCalibrationLedgerData>) => queryOptions<ListCalibrationLedgerResponse, ListCalibrationLedgerError, ListCalibrationLedgerResponse, ReturnType<typeof listCalibrationLedgerQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await listCalibrationLedger({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: listCalibrationLedgerQueryKey(options)
+});
+
+export const dashboardSummaryQueryKey = (options?: Options<DashboardSummaryData>) => createQueryKey('dashboardSummary', options);
+
+/**
+ * Dashboard Summary
+ */
+export const dashboardSummaryOptions = (options?: Options<DashboardSummaryData>) => queryOptions<DashboardSummaryResponse, DashboardSummaryError, DashboardSummaryResponse, ReturnType<typeof dashboardSummaryQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await dashboardSummary({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: dashboardSummaryQueryKey(options)
+});
+
+export const listExecutionAuditQueryKey = (options?: Options<ListExecutionAuditData>) => createQueryKey('listExecutionAudit', options);
+
+/**
+ * List Execution Audit
+ */
+export const listExecutionAuditOptions = (options?: Options<ListExecutionAuditData>) => queryOptions<ListExecutionAuditResponse, ListExecutionAuditError, ListExecutionAuditResponse, ReturnType<typeof listExecutionAuditQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await listExecutionAudit({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: listExecutionAuditQueryKey(options)
+});
+
+export const demoSeasonQueryKey = (options?: Options<DemoSeasonData>) => createQueryKey('demoSeason', options);
+
+/**
+ * Demo Season
+ */
+export const demoSeasonOptions = (options?: Options<DemoSeasonData>) => queryOptions<unknown, DemoSeasonError, unknown, ReturnType<typeof demoSeasonQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await demoSeason({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: demoSeasonQueryKey(options)
+});
+
+export const listGameweeksQueryKey = (options?: Options<ListGameweeksData>) => createQueryKey('listGameweeks', options);
+
+/**
+ * List Gameweeks
+ */
+export const listGameweeksOptions = (options?: Options<ListGameweeksData>) => queryOptions<ListGameweeksResponse, ListGameweeksError, ListGameweeksResponse, ReturnType<typeof listGameweeksQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await listGameweeks({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: listGameweeksQueryKey(options)
+});
+
 export const healthzQueryKey = (options?: Options<HealthzData>) => createQueryKey('healthz', options);
 
 /**
@@ -55,4 +181,76 @@ export const healthzOptions = (options?: Options<HealthzData>) => queryOptions<H
         return data;
     },
     queryKey: healthzQueryKey(options)
+});
+
+export const listNotificationSinksQueryKey = (options?: Options<ListNotificationSinksData>) => createQueryKey('listNotificationSinks', options);
+
+/**
+ * List Notification Sinks
+ */
+export const listNotificationSinksOptions = (options?: Options<ListNotificationSinksData>) => queryOptions<ListNotificationSinksResponse, ListNotificationSinksError, ListNotificationSinksResponse, ReturnType<typeof listNotificationSinksQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await listNotificationSinks({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: listNotificationSinksQueryKey(options)
+});
+
+export const listProjectionsQueryKey = (options: Options<ListProjectionsData>) => createQueryKey('listProjections', options);
+
+/**
+ * List Projections
+ */
+export const listProjectionsOptions = (options: Options<ListProjectionsData>) => queryOptions<ListProjectionsResponse, ListProjectionsError, ListProjectionsResponse, ReturnType<typeof listProjectionsQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await listProjections({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: listProjectionsQueryKey(options)
+});
+
+export const listSolveRunsQueryKey = (options?: Options<ListSolveRunsData>) => createQueryKey('listSolveRuns', options);
+
+/**
+ * List Solve Runs
+ */
+export const listSolveRunsOptions = (options?: Options<ListSolveRunsData>) => queryOptions<ListSolveRunsResponse, ListSolveRunsError, ListSolveRunsResponse, ReturnType<typeof listSolveRunsQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await listSolveRuns({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: listSolveRunsQueryKey(options)
+});
+
+export const listCollectorSnapshotsQueryKey = (options?: Options<ListCollectorSnapshotsData>) => createQueryKey('listCollectorSnapshots', options);
+
+/**
+ * List Collector Snapshots
+ */
+export const listCollectorSnapshotsOptions = (options?: Options<ListCollectorSnapshotsData>) => queryOptions<ListCollectorSnapshotsResponse, ListCollectorSnapshotsError, ListCollectorSnapshotsResponse, ReturnType<typeof listCollectorSnapshotsQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await listCollectorSnapshots({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: listCollectorSnapshotsQueryKey(options)
 });
