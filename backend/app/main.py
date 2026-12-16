@@ -3,6 +3,7 @@ from fastapi import Depends, FastAPI
 from app import health
 from app.auth.router import router as auth_router
 from app.auth.vault import get_vault
+from app.execution.router import router as execution_router
 from app.fpl.router import router as fpl_router
 from app.frontend import add_frontend
 from app.http_client import add_outbound_error_handlers
@@ -43,6 +44,7 @@ def create_app() -> FastAPI:
     add_problem_details(app)
     add_outbound_error_handlers(app)
     app.include_router(auth_router)
+    app.include_router(execution_router)
     app.include_router(fpl_router)
     app.include_router(health.router)
     app.include_router(projections_router)
