@@ -7,3 +7,6 @@ def test_the_demo_season_is_not_available_yet(client):
         "title": "Not Implemented",
         "status": 501,
     }
+    schema = client.get("/api/openapi.json").json()
+    operation = schema["paths"]["/api/fixtures/demo-season"]["get"]
+    assert "200" not in operation["responses"]
