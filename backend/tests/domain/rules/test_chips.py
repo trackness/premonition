@@ -49,3 +49,10 @@ def test_set_one_does_not_carry_into_set_two():
         )
     ]
     assert remaining_chips(21, played) == frozenset()
+
+
+def test_one_chip_per_gameweek():
+    violations = validate_chip_play(
+        Chip.BENCH_BOOST, 12, [ChipPlay(Chip.TRIPLE_CAPTAIN, 12)]
+    )
+    assert codes(violations) == {ViolationCode.ONE_CHIP_PER_GAMEWEEK}
