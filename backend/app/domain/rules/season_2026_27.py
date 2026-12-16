@@ -57,6 +57,7 @@ class SquadPlayer:
 
 
 SQUAD_SIZE = 15
+INITIAL_BUDGET = 1000
 MAX_PLAYERS_PER_CLUB = 3
 SQUAD_QUOTAS: Mapping[Position, int] = MappingProxyType(
     {Position.GK: 2, Position.DEF: 5, Position.MID: 5, Position.FWD: 3}
@@ -104,3 +105,7 @@ def validate_squad(players: Sequence[SquadPlayer]) -> tuple[Violation, ...]:
             if per_position[position] != quota
         )
     return tuple(violations)
+
+
+def within_budget(squad_cost: int, budget: int = INITIAL_BUDGET) -> bool:
+    return squad_cost <= budget
