@@ -45,7 +45,7 @@ class UtcDateTime(TypeDecorator[datetime]):
 
 
 class IntEnumType[E: IntEnum](TypeDecorator[E]):
-    """An integer column that loads as a member of `enum_class`."""
+    """An integer column that loads as a member of `enum_class`; null stays null."""
 
     impl = Integer
     cache_ok = True
