@@ -73,21 +73,20 @@ def get_vault(settings: SettingsDep, session_factory: SessionFactoryDep) -> Vaul
     vault = Vault.from_secrets(secrets)
     if not secrets:
         return vault
+    fingerprints = [key_fingerprint(secret) for secret in secrets]
     with session_factory.begin() as session:
         stored = session.get(VaultKey, 1)
         if stored is None:
             session.add(
                 VaultKey(
-                    id=1,
-                    key_fingerprint=key_fingerprint(secrets[0]),
-                    created_at=datetime.now(UTC),
+                    id=1, key_fingerprint=fingerprints[0], created_at=datetime.now(UTC)
                 )
             )
-        elif stored.key_fingerprint != key_fingerprint(secrets[0]):
+        elif stored.key_fingerprint != fingerprints[0]:
             logger.error(
                 "vault key mismatch",
                 stored_fingerprint=stored.key_fingerprint,
-                configured_fingerprints=[key_fingerprint(s) for s in secrets],
+                configured_fingerprints=fingerprints,
             )
             return Vault(VaultStatus.KEY_MISMATCH, None)
     return vault

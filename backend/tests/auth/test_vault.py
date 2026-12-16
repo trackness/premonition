@@ -24,6 +24,22 @@ def master_key(monkeypatch):
     monkeypatch.setenv("PREMONITION_MASTER_KEY", NEW_KEY)
 
 
+def stored_fingerprints(session_factory) -> list[str]:
+    with session_factory() as session:
+        return list(session.scalars(select(VaultKey.key_fingerprint)))
+
+
+def record_fingerprint(session_factory, secret: str) -> None:
+    with session_factory.begin() as session:
+        session.add(
+            VaultKey(
+                id=1,
+                key_fingerprint=key_fingerprint(secret),
+                created_at=datetime.now(UTC),
+            )
+        )
+
+
 def test_encrypted_text_decrypts():
     vault = Vault.from_secrets([NEW_KEY])
     token = vault.encrypt("an access token")
@@ -57,25 +73,7 @@ def test_without_a_key_the_vault_refuses_work():
 
 
 def test_first_start_records_the_fingerprint(master_key, client, session_factory):
-    with session_factory() as session:
-        stored = session.scalars(select(VaultKey.key_fingerprint)).all()
-    assert stored == [key_fingerprint(NEW_KEY)]
-
-
-def stored_fingerprints(session_factory) -> list[str]:
-    with session_factory() as session:
-        return list(session.scalars(select(VaultKey.key_fingerprint)))
-
-
-def record_fingerprint(session_factory, secret: str) -> None:
-    with session_factory.begin() as session:
-        session.add(
-            VaultKey(
-                id=1,
-                key_fingerprint=key_fingerprint(secret),
-                created_at=datetime.now(UTC),
-            )
-        )
+    assert stored_fingerprints(session_factory) == [key_fingerprint(NEW_KEY)]
 
 
 def test_a_start_under_another_key_is_a_key_mismatch(
