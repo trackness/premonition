@@ -1,0 +1,29 @@
+import pytest
+
+from app.domain.rules.season_2026_27 import (
+    Chip,
+    Transfer,
+    TransfersPayload,
+    validate_transfers_payload,
+)
+
+NEXT_GAMEWEEK = 10
+
+
+TRANSFERS = (
+    Transfer(element_in=11, element_out=21, purchase_price=60, selling_price=55),
+    Transfer(element_in=12, element_out=22, purchase_price=45, selling_price=45),
+)
+
+
+def payload(
+    event: int = NEXT_GAMEWEEK,
+    transfers: tuple[Transfer, ...] = TRANSFERS,
+    chip: Chip | None = None,
+):
+    return TransfersPayload(entry=1, event=event, transfers=transfers, chip=chip)
+
+
+@pytest.mark.parametrize("chip", [None, Chip.WILDCARD])
+def test_a_valid_batch_has_no_violations(chip):
+    assert validate_transfers_payload(payload(chip=chip), NEXT_GAMEWEEK) == ()
