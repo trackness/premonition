@@ -5,7 +5,8 @@ import pytest
 from sqlalchemy import Column, Integer, MetaData, Table, insert, select
 from sqlalchemy.exc import StatementError
 
-from app.db import UtcDateTime, get_engine, get_read_engine
+from app.db import IntEnumType, UtcDateTime, get_engine, get_read_engine
+from app.domain.rules.season_2026_27 import Position
 from app.settings import Settings
 
 
@@ -77,3 +78,38 @@ def test_utc_datetime_reads_back_aware_utc(engine, stamp):
         )
     assert read == [london, None]
     assert read[0].tzinfo == UTC
+
+
+@pytest.fixture
+def ranked(engine):
+    table = Table(
+        "ranked",
+        MetaData(),
+        Column("id", Integer, primary_key=True),
+        Column("position", IntEnumType(Position)),
+    )
+    with engine.begin() as connection:
+        table.create(connection)
+    yield table
+    with engine.begin() as connection:
+        table.drop(connection)
+
+
+def test_an_integer_enum_column_loads_its_enum_member(engine, ranked):
+    with engine.begin() as connection:
+        connection.execute(
+            insert(ranked),
+            [{"id": 1, "position": Position.MID}, {"id": 2, "position": 3}],
+        )
+        read = (
+            connection.execute(select(ranked.c.position).order_by(ranked.c.id))
+            .scalars()
+            .all()
+        )
+        raw = (
+            connection.exec_driver_sql("SELECT position FROM ranked ORDER BY id")
+            .scalars()
+            .all()
+        )
+    assert all(position is Position.MID for position in read)
+    assert raw == [3, 3]
