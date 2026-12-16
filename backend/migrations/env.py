@@ -4,6 +4,15 @@ from alembic import context
 from alembic.util import CommandError
 from sqlalchemy import event
 
+import app.auth.models
+import app.automation.models
+import app.calibration.models
+import app.execution.models
+import app.fpl.models
+import app.notifications.models
+import app.projections.models
+import app.solver.models
+import app.sync.models  # noqa: F401
 from app.db import Base, get_engine
 from app.logging import configure_logging
 from app.settings import get_settings

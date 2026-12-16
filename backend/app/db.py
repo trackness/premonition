@@ -1,7 +1,8 @@
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from enum import StrEnum
+from typing import Annotated, Any, ClassVar
 
 from fastapi import Depends
 from sqlalchemy import (
@@ -9,6 +10,7 @@ from sqlalchemy import (
     Connection,
     Dialect,
     Engine,
+    Enum,
     MetaData,
     String,
     TypeDecorator,
@@ -41,7 +43,20 @@ class UtcDateTime(TypeDecorator[datetime]):
         return None if value is None else datetime.fromisoformat(value)
 
 
+def enum_type(enum_class: type[StrEnum], name: str) -> Enum:
+    """A string column holding the enum's values, guarded by a CHECK constraint named `name`."""
+    return Enum(
+        enum_class,
+        native_enum=False,
+        create_constraint=True,
+        values_callable=lambda members: [member.value for member in members],
+        name=name,
+    )
+
+
 class Base(DeclarativeBase):
+    type_annotation_map: ClassVar[dict[Any, Any]] = {datetime: UtcDateTime}
+
     # SQLAlchemy's documented "Configuring Constraint Naming Conventions" recipe
     # (MetaData.naming_convention). Named constraints let Alembic's batch mode
     # drop or alter them on SQLite.
