@@ -54,3 +54,8 @@ def test_finalization_is_the_next_nine_am_uk_time(final_match_end, expected):
 
     assert result == expected
     assert result.utcoffset() == UTC.utcoffset(None)
+
+
+def test_finalization_needs_an_aware_time():
+    with pytest.raises(ValueError):
+        finalization_time(datetime(2026, 12, 20, 22, 0))
