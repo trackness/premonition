@@ -81,6 +81,8 @@ def _rotate_secrets(session: Session, vault: Vault) -> None:
     def rotate(
         row: FplCredential | NotificationSink, token: bytes | None
     ) -> bytes | None:
+        if token is None:
+            return None
         try:
             return vault.rotate(token)
         except InvalidToken as error:
