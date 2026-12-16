@@ -84,3 +84,9 @@ def test_negative_event_counts_are_rejected(field):
 def test_negative_minutes_are_rejected():
     with pytest.raises(ValueError, match="minutes must not be negative"):
         match_bonus([MatchBps(player_id=1, minutes=-1, bps=10)])
+
+
+def test_a_player_listed_twice_is_rejected():
+    players = [MatchBps(1, 90, 30), MatchBps(1, 90, 20)]
+    with pytest.raises(ValueError, match="player 1 is listed more than once"):
+        match_bonus(players)
