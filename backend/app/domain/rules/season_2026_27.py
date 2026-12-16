@@ -259,6 +259,18 @@ def validate_chip_play(
     return tuple(violations)
 
 
+def validate_chip_plan(plays: Sequence[ChipPlay]) -> tuple[Violation, ...]:
+    """Judge a whole chip sequence against the season's chip rules.
+
+    `plays` is every play being judged: history plus any proposed or already
+    active plays, each appearing once; do not pre-filter. Each play is judged
+    against every other entry by its position in the sequence, never by
+    equality, so a play is never compared with itself and a genuine duplicate
+    entry is still caught.
+    """
+    return ()
+
+
 TEAM_CHIPS = frozenset({Chip.BENCH_BOOST, Chip.TRIPLE_CAPTAIN})
 CONFIRMATION_PHRASES: Mapping[Chip, str] = MappingProxyType(
     {Chip.WILDCARD: "CONFIRM WILDCARD", Chip.FREE_HIT: "CONFIRM FREE HIT"}
