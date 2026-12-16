@@ -125,7 +125,7 @@ def get_vault(settings: SettingsDep, session_factory: SessionFactoryDep) -> Vaul
                 stored_fingerprint=stored.key_fingerprint,
                 configured_fingerprints=fingerprints,
             )
-            return Vault(VaultStatus.KEY_MISMATCH, vault.fingerprint, None)
+            vault.status = VaultStatus.KEY_MISMATCH
     return vault
 
 
