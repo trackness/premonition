@@ -8,6 +8,7 @@ from app.domain.rules.season_2026_27 import (
     confirmation_phrase,
     is_reversible,
     remaining_chips,
+    validate_chip_plan,
 )
 
 
@@ -30,6 +31,11 @@ def test_a_chip_played_in_a_half_is_gone_for_that_half_only():
     assert Chip.WILDCARD not in remaining_chips(10, played)
     assert Chip.WILDCARD in remaining_chips(20, played)
     assert remaining_chips(21, [ChipPlay(chip, 20) for chip in Chip]) == frozenset()
+
+
+@pytest.mark.parametrize("chip", [Chip.WILDCARD, Chip.BENCH_BOOST, Chip.TRIPLE_CAPTAIN])
+def test_only_a_free_hit_is_barred_from_gameweek_one(chip):
+    assert validate_chip_plan([ChipPlay(chip, 1)]) == ()
 
 
 @pytest.mark.parametrize(
