@@ -416,6 +416,35 @@ def test_natural_keys_are_unique(model_engine, parents):
         insert(connection, "rival", entry_id=8)
 
 
+@pytest.mark.parametrize(
+    ("table", "column"),
+    [
+        ("auto_apply_policy", "armed_chip_gameweek_id"),
+        ("calibration_entry", "gameweek_id"),
+        ("execution_audit", "gameweek_id"),
+        ("fixture", "gameweek_id"),
+        ("fixture", "team_a_id"),
+        ("fixture", "team_h_id"),
+        ("leak_override", "gameweek_id"),
+        ("leak_override", "player_id"),
+        ("notification_delivery", "sink_id"),
+        ("player", "team_id"),
+        ("player_projection", "gameweek_id"),
+        ("player_projection", "player_id"),
+        ("rival", "league_id"),
+        ("squad_snapshot", "gameweek_id"),
+    ],
+)
+def test_a_reference_to_a_missing_row_is_refused(model_engine, parents, table, column):
+    with (
+        pytest.raises(IntegrityError, match="FOREIGN KEY constraint failed"),
+        model_engine.begin() as connection,
+    ):
+        # The parents hold a player with the minimal row's id.
+        connection.execute(text(f"DELETE FROM {table}"))
+        insert(connection, table, **{column: 99})
+
+
 def test_money_columns_are_integers():
     assert isinstance(Player.__table__.c.now_cost.type, Integer)
     assert isinstance(SquadSnapshot.__table__.c.bank.type, Integer)
