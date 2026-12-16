@@ -390,3 +390,25 @@ def finalization_time(final_match_end: datetime) -> datetime:
         if candidate.astimezone(UTC) > final_match_end:
             return candidate.astimezone(UTC)
         day += timedelta(days=1)
+
+
+@dataclass(frozen=True, slots=True)
+class Transfer:
+    element_in: int
+    element_out: int
+    purchase_price: int
+    selling_price: int
+
+
+@dataclass(frozen=True, slots=True)
+class TransfersPayload:
+    entry: int
+    event: int
+    transfers: tuple[Transfer, ...]
+    chip: Chip | None = None
+
+
+def validate_transfers_payload(
+    payload: TransfersPayload, next_gameweek: int
+) -> tuple[Violation, ...]:
+    return ()
