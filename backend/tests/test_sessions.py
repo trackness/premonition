@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import QueuePool
 
 from app.db import get_read_engine, get_read_session, get_session
 from app.fpl.models import Gameweek
@@ -106,3 +107,11 @@ def test_a_read_session_closes_after_the_request(read_engine):
     session.execute(select(1))
     sessions.close()
     assert not session.in_transaction()
+
+
+def test_the_read_engine_closes_its_connections_at_shutdown(app, settings):
+    with get_read_engine(settings) as engine:
+        pool = engine.pool
+        assert isinstance(pool, QueuePool)
+        engine.connect().close()
+    assert pool.checkedin() == 0
