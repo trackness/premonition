@@ -39,8 +39,15 @@ def test_each_transfer_beyond_the_bank_costs_four(banked, transfers, chip, expec
     assert hit_cost(banked, transfers, chip) == expected
 
 
-@pytest.mark.parametrize(("banked", "transfers"), [(-1, 0), (6, 0), (0, -1)])
+@pytest.mark.parametrize(
+    ("banked", "transfers", "message"),
+    [
+        (-1, 0, "banked must be between 0 and 5"),
+        (6, 0, "banked must be between 0 and 5"),
+        (0, -1, "transfers must not be negative"),
+    ],
+)
 @pytest.mark.parametrize("function", [next_free_transfers, hit_cost])
-def test_out_of_range_inputs_are_rejected(function, banked, transfers):
-    with pytest.raises(ValueError):
+def test_out_of_range_inputs_are_rejected(function, banked, transfers, message):
+    with pytest.raises(ValueError, match=message):
         function(banked, transfers, None)
