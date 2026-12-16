@@ -529,4 +529,13 @@ def validate_my_team_payload(
         and (positions[pick.element] is Position.GK)
         != (pick.position in GOALKEEPER_SLOTS)
     )
+    starters = sorted(
+        (pick for pick in payload.picks if pick.position in STARTING_SLOTS),
+        key=lambda pick: pick.position,
+    )
+    violations.extend(
+        validate_starting_xi(
+            [positions[pick.element] for pick in starters if pick.element in positions]
+        )
+    )
     return tuple(violations)
