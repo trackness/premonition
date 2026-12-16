@@ -50,14 +50,16 @@ def key_fingerprint(secret: str) -> str:
 @dataclass
 class Vault:
     status: VaultStatus
+    # The newest configured key's.
+    fingerprint: str | None
     fernet: MultiFernet | None
 
     @classmethod
     def from_secrets(cls, secrets: Sequence[str]) -> Self:
         if not secrets:
-            return cls(VaultStatus.MISSING_KEY, None)
+            return cls(VaultStatus.MISSING_KEY, None, None)
         fernet = MultiFernet(Fernet(derive_fernet_key(s)) for s in secrets)
-        return cls(VaultStatus.READY, fernet)
+        return cls(VaultStatus.READY, key_fingerprint(secrets[0]), fernet)
 
     def _ready_fernet(self) -> MultiFernet:
         if self.status is not VaultStatus.READY or self.fernet is None:
@@ -114,7 +116,7 @@ def get_vault(settings: SettingsDep, session_factory: SessionFactoryDep) -> Vaul
                 stored_fingerprint=stored.key_fingerprint,
                 configured_fingerprints=fingerprints,
             )
-            return Vault(VaultStatus.KEY_MISMATCH, None)
+            return Vault(VaultStatus.KEY_MISMATCH, vault.fingerprint, None)
     return vault
 
 
