@@ -5,12 +5,14 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from app.auth.vault import key_fingerprint
+from app.db import get_read_engine
 from app.fpl.models import Gameweek
 from app.main import create_app
 from app.restore import SQLITE_HEADER
-from app.settings import get_settings
+from app.settings import Settings, get_settings
 
 
 def add_gameweek(session_factory) -> None:
@@ -137,3 +139,21 @@ def test_restore_rejects_a_snapshot_that_lost_its_last_byte(
     )
     assert result.returncode == 1
     assert not any(target.parent.iterdir())
+
+
+def test_server_backup_and_restore_agree_on_a_path_with_url_characters(
+    settings, request, run_module, tmp_path
+):
+    settings.database_path = tmp_path / "a%20b?c.db"
+    request.getfixturevalue("client")
+    add_gameweek(request.getfixturevalue("session_factory"))
+    backup = run_module("app.backup", DATABASE_PATH=str(settings.database_path))
+    assert backup.returncode == 0, backup.stderr
+    target = tmp_path / "restored" / "a%20b?c.db"
+    restore = run_module("app.restore", DATABASE_PATH=str(target), stdin=backup.stdout)
+    assert restore.returncode == 0, restore.stderr
+    with (
+        get_read_engine(Settings(database_path=target)) as engine,
+        engine.connect() as connection,
+    ):
+        assert connection.scalars(select(Gameweek.name)).all() == ["Gameweek 1"]
