@@ -215,6 +215,13 @@ def remaining_chips(gameweek: int, played: Iterable[ChipPlay]) -> frozenset[Chip
 def validate_chip_play(
     chip: Chip, gameweek: int, played: Sequence[ChipPlay]
 ) -> tuple[Violation, ...]:
+    if not FIRST_GAMEWEEK <= gameweek <= LAST_GAMEWEEK:
+        return (
+            Violation(
+                ViolationCode.INVALID_GAMEWEEK,
+                f"gameweek must be between {FIRST_GAMEWEEK} and {LAST_GAMEWEEK}",
+            ),
+        )
     violations: list[Violation] = []
     if chip not in remaining_chips(gameweek, played):
         violations.append(
