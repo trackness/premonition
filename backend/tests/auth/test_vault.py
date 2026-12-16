@@ -1,4 +1,6 @@
-from app.auth.vault import Vault
+import re
+
+from app.auth.vault import Vault, derive_fernet_key, key_fingerprint
 
 OLD_KEY = "o" * 32
 NEW_KEY = "n" * 32
@@ -9,3 +11,11 @@ def test_encrypted_text_decrypts():
     token = vault.encrypt("an access token")
     assert token != b"an access token"
     assert vault.decrypt(token) == "an access token"
+
+
+def test_the_fingerprint_is_sixteen_hex_characters_per_key():
+    fingerprint = key_fingerprint(NEW_KEY)
+    assert re.fullmatch("[0-9a-f]{16}", fingerprint)
+    assert key_fingerprint(NEW_KEY) == fingerprint
+    assert key_fingerprint(OLD_KEY) != fingerprint
+    assert fingerprint not in derive_fernet_key(NEW_KEY).decode()
