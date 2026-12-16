@@ -1,4 +1,9 @@
-from app.domain.rules.season_2026_27 import Position, SquadPlayer, validate_squad
+from app.domain.rules.season_2026_27 import (
+    Position,
+    SquadPlayer,
+    ViolationCode,
+    validate_squad,
+)
 
 
 def make_squad(gk=2, defenders=5, midfielders=5, forwards=3, clubs=8):
@@ -16,3 +21,13 @@ def make_squad(gk=2, defenders=5, midfielders=5, forwards=3, clubs=8):
 
 def test_a_legal_squad_has_no_violations():
     assert validate_squad(make_squad()) == ()
+
+
+def codes(violations):
+    return {violation.code for violation in violations}
+
+
+def test_a_squad_must_have_fifteen_players():
+    squad = make_squad(midfielders=4)
+
+    assert codes(validate_squad(squad)) == {ViolationCode.SQUAD_SIZE}
