@@ -125,7 +125,7 @@ def validate_starting_xi(positions: Sequence[Position]) -> tuple[Violation, ...]
                 f"expected {STARTERS} starters, got {len(positions)}",
             )
         )
-    goalkeepers = sum(1 for position in positions if position is Position.GK)
+    goalkeepers = sum(1 for position in positions if position == Position.GK)
     if goalkeepers != 1:
         violations.append(
             Violation(
@@ -229,7 +229,7 @@ def validate_chip_play(
         violations.append(
             Violation(
                 ViolationCode.CHIP_UNAVAILABLE,
-                f"{chip.value} already played in this half",
+                f"{Chip(chip).value} already played in this half",
             )
         )
     if any(play.gameweek == gameweek for play in played):
@@ -239,15 +239,15 @@ def validate_chip_play(
                 f"a chip is already played in gameweek {gameweek}",
             )
         )
-    if chip is Chip.FREE_HIT and gameweek == FIRST_GAMEWEEK:
+    if chip == Chip.FREE_HIT and gameweek == FIRST_GAMEWEEK:
         violations.append(
             Violation(
                 ViolationCode.FREE_HIT_GAMEWEEK_ONE,
                 "free hit cannot be played in gameweek 1",
             )
         )
-    if chip is Chip.FREE_HIT and any(
-        play.chip is Chip.FREE_HIT and abs(play.gameweek - gameweek) == 1
+    if chip == Chip.FREE_HIT and any(
+        play.chip == Chip.FREE_HIT and abs(play.gameweek - gameweek) == 1
         for play in played
     ):
         violations.append(
@@ -283,9 +283,9 @@ def defensive_contribution_points(
 ) -> int:
     if cbit < 0 or recoveries < 0:
         raise ValueError("counts must not be negative")
-    if position is Position.GK:
+    if position == Position.GK:
         return 0
-    if position is Position.DEF:
+    if position == Position.DEF:
         earned = cbit >= DEFENDER_CBIT_THRESHOLD
     else:
         earned = cbit + recoveries >= CBIRT_THRESHOLD
@@ -522,11 +522,11 @@ def validate_my_team_payload(
     violations.extend(
         Violation(
             ViolationCode.SLOT_POSITION,
-            f"player {pick.element} in slot {pick.position} is a {positions[pick.element].name}",
+            f"player {pick.element} in slot {pick.position} is a {Position(positions[pick.element]).name}",
         )
         for pick in payload.picks
         if pick.element in positions
-        and (positions[pick.element] is Position.GK)
+        and (positions[pick.element] == Position.GK)
         != (pick.position in GOALKEEPER_SLOTS)
     )
     starters = [pick for pick in payload.picks if pick.position in STARTING_SLOTS]
