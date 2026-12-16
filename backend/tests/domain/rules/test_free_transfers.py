@@ -6,3 +6,8 @@ from app.domain.rules.season_2026_27 import next_free_transfers
 @pytest.mark.parametrize(("banked", "expected"), [(1, 2), (0, 1)])
 def test_an_unused_free_transfer_banks_one_more(banked, expected):
     assert next_free_transfers(banked, 0, None) == expected
+
+
+@pytest.mark.parametrize(("banked", "transfers", "expected"), [(3, 2, 2), (2, 5, 1)])
+def test_spent_free_transfers_leave_the_rest_plus_one(banked, transfers, expected):
+    assert next_free_transfers(banked, transfers, None) == expected
