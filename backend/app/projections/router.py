@@ -23,7 +23,7 @@ class ProjectionOut(BaseModel):
 
 @router.get("", responses=error_responses(422))
 def list_projections(
-    gameweek: Annotated[int, Query(ge=1, le=38)], session: ReadSessionDep
+    gameweek: Annotated[int, Query(ge=1)], session: ReadSessionDep
 ) -> list[ProjectionOut]:
     return [
         ProjectionOut.model_validate(projection)
