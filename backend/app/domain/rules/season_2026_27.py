@@ -530,7 +530,7 @@ def validate_my_team_payload(
     )
     captains = [pick for pick in payload.picks if pick.is_captain]
     vices = [pick for pick in payload.picks if pick.is_vice_captain]
-    if len(captains) > 1:
+    if len(captains) != 1:
         violations.append(
             Violation(
                 ViolationCode.CAPTAINCY,
