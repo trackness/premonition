@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from fastapi import Depends
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app.auth.models import FplCredential, VaultKey
 from app.db import SessionFactoryDep
@@ -69,6 +70,21 @@ class Vault:
     def decrypt(self, token: bytes) -> str:
         return self._ready_fernet().decrypt(token).decode()
 
+    def rotate(self, token: bytes) -> bytes:
+        """Re-encrypt a token under the newest key."""
+        return self._ready_fernet().rotate(token)
+
+
+def _rotate_secrets(session: Session, vault: Vault) -> None:
+    def rotate(token: bytes | None) -> bytes | None:
+        return None if token is None else vault.rotate(token)
+
+    for credential in session.scalars(select(FplCredential)):
+        credential.access_token = rotate(credential.access_token)
+        credential.refresh_token = rotate(credential.refresh_token)
+    for sink in session.scalars(select(NotificationSink)):
+        sink.secret = rotate(sink.secret)
+
 
 def get_vault(settings: SettingsDep, session_factory: SessionFactoryDep) -> Vault:
     secrets = settings.master_keys()
@@ -90,19 +106,7 @@ def get_vault(settings: SettingsDep, session_factory: SessionFactoryDep) -> Vaul
                 "vault key missing", stored_fingerprint=stored.key_fingerprint
             )
         elif stored.key_fingerprint in fingerprints[1:]:
-            assert vault.fernet is not None
-            for credential in session.scalars(select(FplCredential)):
-                if credential.access_token is not None:
-                    credential.access_token = vault.fernet.rotate(
-                        credential.access_token
-                    )
-                if credential.refresh_token is not None:
-                    credential.refresh_token = vault.fernet.rotate(
-                        credential.refresh_token
-                    )
-            for sink in session.scalars(select(NotificationSink)):
-                if sink.secret is not None:
-                    sink.secret = vault.fernet.rotate(sink.secret)
+            _rotate_secrets(session, vault)
             stored.key_fingerprint = fingerprints[0]
         elif stored.key_fingerprint != fingerprints[0]:
             logger.error(
