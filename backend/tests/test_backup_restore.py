@@ -108,8 +108,8 @@ def test_a_restore_under_another_key_is_a_key_mismatch(
 
     mismatch = status_under(key_b)
     assert mismatch["vault_status"] == "KEY_MISMATCH"
-    # The status names the configured key; the backup keeps the one it was made under.
-    assert mismatch["key_fingerprint"] == key_fingerprint(key_b)
+    # The status names the key the data is encrypted under, not the configured one.
+    assert mismatch["key_fingerprint"] == key_fingerprint(key_a)
     with closing(sqlite3.connect(restored)) as db:
         assert db.execute("SELECT key_fingerprint FROM vault_key").fetchall() == [
             (key_fingerprint(key_a),)
