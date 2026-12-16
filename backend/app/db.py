@@ -139,6 +139,7 @@ def get_read_engine(settings: SettingsDep) -> Generator[Engine]:
     @event.listens_for(engine, "connect")
     def query_only(dbapi_connection: Any, connection_record: Any) -> None:
         dbapi_connection.execute("PRAGMA trusted_schema=OFF")
+        dbapi_connection.execute("PRAGMA query_only=1")
 
     try:
         yield engine
