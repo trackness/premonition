@@ -111,6 +111,7 @@ def get_engine(settings: SettingsDep) -> Generator[Engine]:
         dbapi_connection.execute("PRAGMA trusted_schema=OFF")
         dbapi_connection.execute("PRAGMA journal_mode=WAL")
         dbapi_connection.execute("PRAGMA synchronous=NORMAL")
+        dbapi_connection.execute("PRAGMA foreign_keys=ON")
 
     @event.listens_for(engine, "begin")
     def begin_immediate(connection: Connection) -> None:
