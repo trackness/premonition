@@ -293,6 +293,7 @@ def defensive_contribution_points(
 @dataclass(frozen=True, slots=True)
 class BpsWeights:
     cbi_actions_per_point: int = 3
+    times_tackled: int = 0
 
 
 BPS_WEIGHTS = BpsWeights()
@@ -301,7 +302,11 @@ BPS_WEIGHTS = BpsWeights()
 @dataclass(frozen=True, slots=True)
 class BpsEvents:
     cbi: int = 0
+    times_tackled: int = 0
 
 
 def rebalanced_bps(events: BpsEvents, weights: BpsWeights = BPS_WEIGHTS) -> int:
-    return events.cbi // weights.cbi_actions_per_point
+    return (
+        events.cbi // weights.cbi_actions_per_point
+        + events.times_tackled * weights.times_tackled
+    )
