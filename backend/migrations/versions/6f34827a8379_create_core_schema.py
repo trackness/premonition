@@ -1,8 +1,8 @@
 """create core schema
 
-Revision ID: 11c2784f0c32
+Revision ID: 6f34827a8379
 Revises:
-Create Date: 2026-12-16 14:18:07.493217
+Create Date: 2026-12-16 17:05:30.377443
 
 """
 
@@ -14,7 +14,7 @@ from alembic import op
 import app.db
 
 # revision identifiers, used by Alembic.
-revision: str = "11c2784f0c32"
+revision: str = "6f34827a8379"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -31,13 +31,7 @@ def upgrade() -> None:
         sa.Column(
             "status",
             sa.Enum(
-                "ok",
-                "stale",
-                "failed",
-                "paused",
-                name="status",
-                native_enum=False,
-                create_constraint=True,
+                "ok", "stale", "failed", "paused", name="status", create_constraint=True
             ),
             nullable=False,
         ),
@@ -75,13 +69,7 @@ def upgrade() -> None:
         sa.Column("name", sa.String(), nullable=False),
         sa.Column(
             "league_type",
-            sa.Enum(
-                "classic",
-                "h2h",
-                name="league_type",
-                native_enum=False,
-                create_constraint=True,
-            ),
+            sa.Enum("classic", "h2h", name="league_type", create_constraint=True),
             nullable=False,
         ),
         sa.Column("selected", sa.Boolean(), nullable=False),
@@ -92,13 +80,7 @@ def upgrade() -> None:
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column(
             "kind",
-            sa.Enum(
-                "ntfys",
-                "gotifys",
-                name="kind",
-                native_enum=False,
-                create_constraint=True,
-            ),
+            sa.Enum("ntfys", "gotifys", name="kind", create_constraint=True),
             nullable=False,
         ),
         sa.Column("host", sa.String(), nullable=False),
@@ -111,7 +93,6 @@ def upgrade() -> None:
                 "WARNING",
                 "CRITICAL",
                 name="min_severity",
-                native_enum=False,
                 create_constraint=True,
             ),
             nullable=False,
@@ -131,7 +112,6 @@ def upgrade() -> None:
                 "apply",
                 "notify",
                 name="action",
-                native_enum=False,
                 create_constraint=True,
             ),
             nullable=False,
@@ -151,7 +131,6 @@ def upgrade() -> None:
                 "completed",
                 "failed",
                 name="status",
-                native_enum=False,
                 create_constraint=True,
             ),
             nullable=False,
@@ -184,13 +163,7 @@ def upgrade() -> None:
         sa.Column("id", sa.Integer(), nullable=False),
         sa.Column(
             "mode",
-            sa.Enum(
-                "dry_run_only",
-                "armed",
-                name="mode",
-                native_enum=False,
-                create_constraint=True,
-            ),
+            sa.Enum("dry_run_only", "armed", name="mode", create_constraint=True),
             server_default="dry_run_only",
             nullable=False,
         ),
@@ -262,7 +235,6 @@ def upgrade() -> None:
                 "aborted",
                 "failed",
                 name="outcome",
-                native_enum=False,
                 create_constraint=True,
             ),
             nullable=False,
@@ -314,12 +286,7 @@ def upgrade() -> None:
         sa.Column(
             "severity",
             sa.Enum(
-                "INFO",
-                "WARNING",
-                "CRITICAL",
-                name="severity",
-                native_enum=False,
-                create_constraint=True,
+                "INFO", "WARNING", "CRITICAL", name="severity", create_constraint=True
             ),
             nullable=False,
         ),
@@ -407,7 +374,6 @@ def upgrade() -> None:
                 "bboost",
                 "3xc",
                 name="active_chip",
-                native_enum=False,
                 create_constraint=True,
             ),
             nullable=True,
@@ -439,26 +405,14 @@ def upgrade() -> None:
         sa.Column("gameweek_id", sa.Integer(), nullable=False),
         sa.Column(
             "kind",
-            sa.Enum(
-                "starts",
-                "cameo",
-                "out",
-                name="kind",
-                native_enum=False,
-                create_constraint=True,
-            ),
+            sa.Enum("starts", "cameo", "out", name="kind", create_constraint=True),
             nullable=False,
         ),
         sa.Column("minutes", sa.Integer(), nullable=False),
         sa.Column(
             "source",
             sa.Enum(
-                "quick_bar",
-                "webhook",
-                "news",
-                name="source",
-                native_enum=False,
-                create_constraint=True,
+                "quick_bar", "webhook", "news", name="source", create_constraint=True
             ),
             nullable=False,
         ),
@@ -484,12 +438,7 @@ def upgrade() -> None:
         sa.Column(
             "source",
             sa.Enum(
-                "internal",
-                "solio",
-                "blend",
-                name="source",
-                native_enum=False,
-                create_constraint=True,
+                "internal", "solio", "blend", name="source", create_constraint=True
             ),
             nullable=False,
         ),
