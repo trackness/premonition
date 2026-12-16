@@ -48,3 +48,9 @@ def test_only_wildcard_or_free_hit_ride_on_transfers():
     )
 
     assert codes(violations) == {ViolationCode.CHIP_NOT_ALLOWED}
+
+
+def test_a_batch_needs_a_transfer():
+    violations = validate_transfers_payload(payload(transfers=()), NEXT_GAMEWEEK)
+
+    assert codes(violations) == {ViolationCode.NO_TRANSFERS}
