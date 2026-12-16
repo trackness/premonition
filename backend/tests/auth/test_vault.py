@@ -187,6 +187,20 @@ def test_rotation_leaves_an_absent_secret_absent(monkeypatch, session_factory):
     assert credential.refresh_token is None
 
 
+def test_a_start_under_the_recorded_key_leaves_secrets_as_stored(
+    master_key, settings, session_factory
+):
+    token = Vault.from_secrets([NEW_KEY]).encrypt("an access token")
+    record_fingerprint(session_factory, NEW_KEY)
+    with session_factory.begin() as session:
+        session.add(a_credential(token))
+
+    assert get_vault(settings, session_factory).status is VaultStatus.READY
+
+    with session_factory() as session:
+        assert session.get_one(FplCredential, 1).access_token == token
+
+
 @pytest.mark.parametrize(
     ("table", "row"),
     [("fpl_credential", a_credential), ("notification_sink", a_sink)],
