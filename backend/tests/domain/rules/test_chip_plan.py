@@ -59,3 +59,14 @@ def test_no_free_hit_in_gameweek_one():
     assert codes(validate_chip_plan([ChipPlay(Chip.FREE_HIT, 1)])) == (
         ViolationCode.FREE_HIT_GAMEWEEK_ONE,
     )
+
+
+def test_no_free_hit_in_consecutive_gameweeks_even_across_halves():
+    def free_hits(*gameweeks):
+        return validate_chip_plan(
+            [ChipPlay(Chip.FREE_HIT, gameweek) for gameweek in gameweeks]
+        )
+
+    assert codes(free_hits(19, 20)) == (ViolationCode.CONSECUTIVE_FREE_HIT,)
+    assert free_hits(19, 21) == ()
+    assert codes(free_hits(19, 20, 21)).count(ViolationCode.CONSECUTIVE_FREE_HIT) == 2
