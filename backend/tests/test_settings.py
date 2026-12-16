@@ -95,6 +95,14 @@ def test_a_master_key_of_31_characters_is_rejected(monkeypatch):
         Settings()
 
 
+def test_spaces_around_a_master_key_do_not_count(monkeypatch):
+    monkeypatch.setenv("PREMONITION_MASTER_KEY", f"{'n' * 32}, {'o' * 31} ")
+    with pytest.raises(
+        ValidationError, match="each master key needs at least 32 characters"
+    ):
+        Settings()
+
+
 def test_the_master_key_is_never_shown(monkeypatch):
     monkeypatch.setenv("PREMONITION_MASTER_KEY", "k" * 40)
     settings = Settings()
