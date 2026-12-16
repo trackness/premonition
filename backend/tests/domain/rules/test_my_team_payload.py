@@ -168,3 +168,9 @@ def test_the_starting_eleven_is_a_legal_formation():
     violations = validate_my_team_payload(payload(), two_five_three)
 
     assert codes(violations) == {ViolationCode.FORMATION}
+
+
+def test_only_bench_boost_or_triple_captain_ride_on_my_team():
+    violations = validate_my_team_payload(payload(chip=Chip.WILDCARD), POSITIONS)
+
+    assert codes(violations) == {ViolationCode.CHIP_NOT_ALLOWED}
