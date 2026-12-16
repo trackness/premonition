@@ -457,7 +457,7 @@ def validate_transfers_payload(
         Violation(
             ViolationCode.DUPLICATE_PLAYER, f"player {element} moves {count} times"
         )
-        for element, count in moves.items()
+        for element, count in sorted(moves.items())
         if count > 1
     )
     if payload.event != next_gameweek:
