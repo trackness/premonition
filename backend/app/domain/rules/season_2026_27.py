@@ -365,3 +365,10 @@ YELLOW_CARD_RISK_COUNTS = frozenset({4, 9, 14})
 
 def yellow_card_risk(yellow_cards: int) -> bool:
     return yellow_cards in YELLOW_CARD_RISK_COUNTS
+
+
+PROVISIONAL_BONUS_MINUTE = 20
+
+
+def provisional_bonus_available(match_minute: int) -> bool:
+    return match_minute >= PROVISIONAL_BONUS_MINUTE
