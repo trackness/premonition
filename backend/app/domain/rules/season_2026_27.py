@@ -237,4 +237,14 @@ def validate_chip_play(
                 "free hit cannot be played in gameweek 1",
             )
         )
+    if chip is Chip.FREE_HIT and any(
+        play.chip is Chip.FREE_HIT and abs(play.gameweek - gameweek) == 1
+        for play in played
+    ):
+        violations.append(
+            Violation(
+                ViolationCode.CONSECUTIVE_FREE_HIT,
+                "free hit cannot be played in consecutive gameweeks",
+            )
+        )
     return tuple(violations)
