@@ -1,6 +1,14 @@
 import re
 
-from app.auth.vault import Vault, derive_fernet_key, key_fingerprint
+import pytest
+
+from app.auth.vault import (
+    Vault,
+    VaultStatus,
+    VaultUnavailable,
+    derive_fernet_key,
+    key_fingerprint,
+)
 
 OLD_KEY = "o" * 32
 NEW_KEY = "n" * 32
@@ -27,3 +35,12 @@ def test_older_keys_still_decrypt_and_the_newest_encrypts():
     assert rotated.decrypt(old_token) == "an old token"
     new_token = rotated.encrypt("a new token")
     assert Vault.from_secrets([NEW_KEY]).decrypt(new_token) == "a new token"
+
+
+def test_without_a_key_the_vault_refuses_work():
+    vault = Vault.from_secrets([])
+    assert vault.status is VaultStatus.MISSING_KEY
+    with pytest.raises(VaultUnavailable):
+        vault.encrypt("an access token")
+    with pytest.raises(VaultUnavailable):
+        vault.decrypt(Vault.from_secrets([NEW_KEY]).encrypt("an access token"))
