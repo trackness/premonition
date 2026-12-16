@@ -151,7 +151,7 @@ ReadEngineDep = Annotated[Engine, Depends(get_read_engine, scope="lifespan")]
 
 
 def get_session_factory(engine: EngineDep) -> sessionmaker[Session]:
-    return sessionmaker(engine, expire_on_commit=False)
+    return sessionmaker(engine)
 
 
 SessionFactoryDep = Annotated[

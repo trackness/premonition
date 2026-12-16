@@ -81,3 +81,9 @@ def test_an_open_read_session_does_not_block_a_writer(read_engine, session_facto
             add_gameweek(writer)
         assert time.monotonic() - started < 1
         assert reader.scalars(select(Gameweek)).all() == []
+
+
+def test_objects_stay_readable_after_their_transaction_commits(session_factory):
+    with session_factory.begin() as session:
+        gameweek = add_gameweek(session)
+    assert gameweek.name == "Gameweek 1"
