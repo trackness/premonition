@@ -1,7 +1,7 @@
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from enum import StrEnum
+from enum import IntEnum, StrEnum
 from typing import Annotated, Any, ClassVar
 
 from fastapi import Depends
@@ -11,6 +11,7 @@ from sqlalchemy import (
     Dialect,
     Engine,
     Enum,
+    Integer,
     MetaData,
     String,
     TypeDecorator,
@@ -41,6 +42,23 @@ class UtcDateTime(TypeDecorator[datetime]):
         self, value: str | None, dialect: Dialect
     ) -> datetime | None:
         return None if value is None else datetime.fromisoformat(value)
+
+
+class IntEnumType[E: IntEnum](TypeDecorator[E]):
+    """An integer column that loads as a member of `enum_class`."""
+
+    impl = Integer
+    cache_ok = True
+
+    def __init__(self, enum_class: type[E]) -> None:
+        super().__init__()
+        self.enum_class = enum_class
+
+    def process_bind_param(self, value: E | None, dialect: Dialect) -> int | None:
+        return None if value is None else int(value)
+
+    def process_result_value(self, value: int | None, dialect: Dialect) -> E | None:
+        return self.enum_class(value)
 
 
 def enum_type(enum_class: type[StrEnum], name: str) -> Enum:
