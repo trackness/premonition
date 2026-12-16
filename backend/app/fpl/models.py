@@ -91,7 +91,9 @@ class SquadSnapshot(Base):
     active_chip: Mapped[Chip | None] = mapped_column(enum_type(Chip, "active_chip"))
     # Per pick: element, slot, purchase_price, selling_price, is_captain, is_vice_captain.
     picks: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
-    pre_fh_picks: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
+    pre_fh_picks: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSON(none_as_null=True)
+    )
     # Chip inventory per half of the season.
     chips: Mapped[dict[str, Any]] = mapped_column(JSON)
     state_hash: Mapped[str] = mapped_column(String(64))

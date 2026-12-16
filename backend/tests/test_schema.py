@@ -1,8 +1,10 @@
+from datetime import UTC, datetime
+
 import pytest
-from sqlalchemy import Integer, text
+from sqlalchemy import Integer, func, select, text
 from sqlalchemy.exc import IntegrityError
 
-from app.fpl.models import Player, SquadSnapshot
+from app.fpl.models import Gameweek, Player, SquadSnapshot
 
 TABLES = {
     "vault_key",
@@ -73,3 +75,39 @@ def test_free_transfers_stay_within_zero_to_five(engine):
 def test_money_columns_are_integers():
     assert isinstance(Player.__table__.c.now_cost.type, Integer)
     assert isinstance(SquadSnapshot.__table__.c.bank.type, Integer)
+
+
+def test_a_none_json_value_is_stored_as_sql_null(session_factory):
+    now = datetime(2026, 8, 1, tzinfo=UTC)
+    with session_factory.begin() as session:
+        session.add(
+            Gameweek(
+                id=1,
+                name="Gameweek 1",
+                deadline_time=now,
+                is_current=False,
+                is_next=False,
+                finished=False,
+                data_checked=False,
+            )
+        )
+        session.flush()
+        session.add(
+            SquadSnapshot(
+                entry_id=1,
+                gameweek_id=1,
+                fetched_at=now,
+                bank=0,
+                free_transfers=1,
+                picks=[],
+                pre_fh_picks=None,
+                chips={},
+                state_hash="h",
+            )
+        )
+        session.flush()
+        unset = session.scalar(
+            select(func.count()).where(SquadSnapshot.pre_fh_picks.is_(None))
+        )
+
+    assert unset == 1
