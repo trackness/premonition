@@ -160,4 +160,4 @@ HIT_COST = 4
 
 def next_free_transfers(banked: int, transfers: int, chip: Chip | None) -> int:
     used = min(transfers, banked)
-    return banked - used + 1
+    return min(MAX_FREE_TRANSFERS, banked - used + 1)
