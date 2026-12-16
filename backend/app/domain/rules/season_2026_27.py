@@ -349,3 +349,12 @@ def match_bonus(players: Iterable[MatchBps]) -> dict[int, int]:
         if rank in BONUS_BY_RANK:
             bonus[player.player_id] = BONUS_BY_RANK[rank]
     return bonus
+
+
+class GameweekStatus(StrEnum):
+    PROVISIONAL = "PROVISIONAL"
+    FINALIZED = "FINALIZED"
+
+
+def gameweek_status(data_checked: bool) -> GameweekStatus:
+    return GameweekStatus.FINALIZED if data_checked else GameweekStatus.PROVISIONAL
