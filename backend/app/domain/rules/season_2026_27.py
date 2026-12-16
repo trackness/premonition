@@ -104,7 +104,7 @@ def validate_squad(players: Sequence[SquadPlayer]) -> tuple[Violation, ...]:
             ViolationCode.CLUB_LIMIT,
             f"club {club_id} supplies {count}, at most {MAX_PLAYERS_PER_CLUB}",
         )
-        for club_id, count in per_club.items()
+        for club_id, count in sorted(per_club.items())
         if count > MAX_PLAYERS_PER_CLUB
     )
     return tuple(violations)
