@@ -170,8 +170,7 @@ SessionDep = Annotated[Session, Depends(get_session)]
 
 def get_read_session(engine: ReadEngineDep) -> Iterator[Session]:
     """Yield a request-scoped session that cannot write and whose reads neither wait for nor block a writer."""
-    with Session(engine, expire_on_commit=False) as session:
-        yield session
+    yield Session(engine, expire_on_commit=False)
 
 
 ReadSessionDep = Annotated[Session, Depends(get_read_session)]
