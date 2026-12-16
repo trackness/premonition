@@ -6,7 +6,7 @@ from enum import StrEnum
 from typing import Annotated, Self
 
 import structlog
-from cryptography.fernet import Fernet, MultiFernet
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from fastapi import Depends
@@ -78,14 +78,23 @@ class Vault:
 
 
 def _rotate_secrets(session: Session, vault: Vault) -> None:
-    def rotate(token: bytes | None) -> bytes | None:
-        return None if token is None else vault.rotate(token)
+    def rotate(
+        row: FplCredential | NotificationSink, token: bytes | None
+    ) -> bytes | None:
+        if token is None:
+            return None
+        try:
+            return vault.rotate(token)
+        except InvalidToken as error:
+            raise InvalidToken(
+                f"{row.__tablename__} row {row.id} holds a secret no configured key decrypts"
+            ) from error
 
     for credential in session.scalars(select(FplCredential)):
-        credential.access_token = rotate(credential.access_token)
-        credential.refresh_token = rotate(credential.refresh_token)
+        credential.access_token = rotate(credential, credential.access_token)
+        credential.refresh_token = rotate(credential, credential.refresh_token)
     for sink in session.scalars(select(NotificationSink)):
-        sink.secret = rotate(sink.secret)
+        sink.secret = rotate(sink, sink.secret)
 
 
 def get_vault(settings: SettingsDep, session_factory: SessionFactoryDep) -> Vault:
