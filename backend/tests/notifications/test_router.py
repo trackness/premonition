@@ -19,6 +19,16 @@ def test_sinks_never_expose_their_secret(client, session_factory):
                 enabled=True,
             )
         )
+        session.add(
+            NotificationSink(
+                kind=SinkKind.GOTIFYS,
+                host="gotify.example.com",
+                topic="alerts",
+                secret=None,
+                min_severity=Severity.CRITICAL,
+                enabled=False,
+            )
+        )
     response = client.get("/api/notifications/sinks")
     assert response.json() == [
         {
@@ -29,6 +39,15 @@ def test_sinks_never_expose_their_secret(client, session_factory):
             "min_severity": "WARNING",
             "enabled": True,
             "has_secret": True,
-        }
+        },
+        {
+            "id": 2,
+            "kind": "gotifys",
+            "host": "gotify.example.com",
+            "topic": "alerts",
+            "min_severity": "CRITICAL",
+            "enabled": False,
+            "has_secret": False,
+        },
     ]
     assert "fernet-token" not in response.text

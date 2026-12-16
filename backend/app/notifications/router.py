@@ -28,7 +28,7 @@ def list_notification_sinks(session: ReadSessionDep) -> list[NotificationSinkOut
             topic=sink.topic,
             min_severity=sink.min_severity,
             enabled=sink.enabled,
-            has_secret=sink.secret is not None,
+            has_secret=True,
         )
         for sink in session.scalars(
             select(NotificationSink).order_by(NotificationSink.id)
