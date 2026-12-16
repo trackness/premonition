@@ -164,3 +164,9 @@ def next_free_transfers(banked: int, transfers: int, chip: Chip | None) -> int:
         return banked
     used = min(transfers, banked)
     return min(MAX_FREE_TRANSFERS, banked - used + 1)
+
+
+def hit_cost(banked: int, transfers: int, chip: Chip | None) -> int:
+    if chip in UNLIMITED_TRANSFER_CHIPS:
+        return 0
+    return HIT_COST * max(0, transfers - banked)
