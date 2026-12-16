@@ -288,3 +288,20 @@ def defensive_contribution_points(
     else:
         earned = cbit + recoveries >= CBIRT_THRESHOLD
     return DEFENSIVE_CONTRIBUTION_POINTS if earned else 0
+
+
+@dataclass(frozen=True, slots=True)
+class BpsWeights:
+    cbi_actions_per_point: int = 3
+
+
+BPS_WEIGHTS = BpsWeights()
+
+
+@dataclass(frozen=True, slots=True)
+class BpsEvents:
+    cbi: int = 0
+
+
+def rebalanced_bps(events: BpsEvents, weights: BpsWeights = BPS_WEIGHTS) -> int:
+    return events.cbi // weights.cbi_actions_per_point
