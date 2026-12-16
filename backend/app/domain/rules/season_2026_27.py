@@ -537,7 +537,7 @@ def validate_my_team_payload(
                 f"expected 1 captain, got {len(captains)}",
             )
         )
-    if len(vices) < 1:
+    if len(vices) != 1:
         violations.append(
             Violation(
                 ViolationCode.CAPTAINCY,
