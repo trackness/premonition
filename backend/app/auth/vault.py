@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Annotated, Self
 
+import structlog
 from cryptography.fernet import Fernet, MultiFernet
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
@@ -13,6 +14,8 @@ from fastapi import Depends
 from app.auth.models import VaultKey
 from app.db import SessionFactoryDep
 from app.settings import SettingsDep
+
+logger = structlog.get_logger(__name__)
 
 
 class VaultStatus(StrEnum):
@@ -71,7 +74,8 @@ def get_vault(settings: SettingsDep, session_factory: SessionFactoryDep) -> Vaul
     if not secrets:
         return vault
     with session_factory.begin() as session:
-        if session.get(VaultKey, 1) is None:
+        stored = session.get(VaultKey, 1)
+        if stored is None:
             session.add(
                 VaultKey(
                     id=1,
@@ -79,6 +83,13 @@ def get_vault(settings: SettingsDep, session_factory: SessionFactoryDep) -> Vaul
                     created_at=datetime.now(UTC),
                 )
             )
+        elif stored.key_fingerprint != key_fingerprint(secrets[0]):
+            logger.error(
+                "vault key mismatch",
+                stored_fingerprint=stored.key_fingerprint,
+                configured_fingerprints=[key_fingerprint(s) for s in secrets],
+            )
+            return Vault(VaultStatus.KEY_MISMATCH, None)
     return vault
 
 
