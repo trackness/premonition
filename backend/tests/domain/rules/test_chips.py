@@ -38,6 +38,11 @@ def test_only_a_free_hit_is_barred_from_gameweek_one(chip):
     assert validate_chip_plan([ChipPlay(chip, 1)]) == ()
 
 
+def test_other_chips_may_be_played_next_to_a_free_hit():
+    plan = [ChipPlay(Chip.WILDCARD, 5), ChipPlay(Chip.FREE_HIT, 6)]
+    assert validate_chip_plan(plan) == ()
+
+
 @pytest.mark.parametrize(
     ("chip", "reversible", "phrase"),
     [
