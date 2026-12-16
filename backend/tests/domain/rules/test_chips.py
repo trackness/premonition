@@ -62,3 +62,17 @@ def test_no_free_hit_in_gameweek_one():
     assert codes(validate_chip_play(Chip.FREE_HIT, 1, [])) == {
         ViolationCode.FREE_HIT_GAMEWEEK_ONE
     }
+
+
+@pytest.mark.parametrize(
+    ("gameweek", "played", "expected"),
+    [
+        (20, [ChipPlay(Chip.FREE_HIT, 19)], {ViolationCode.CONSECUTIVE_FREE_HIT}),
+        (19, [ChipPlay(Chip.FREE_HIT, 20)], {ViolationCode.CONSECUTIVE_FREE_HIT}),
+        (21, [ChipPlay(Chip.FREE_HIT, 19)], set()),
+    ],
+)
+def test_no_free_hit_in_consecutive_gameweeks_even_across_halves(
+    gameweek, played, expected
+):
+    assert codes(validate_chip_play(Chip.FREE_HIT, gameweek, played)) == expected
