@@ -3,10 +3,19 @@ import threading
 import time
 from datetime import UTC, datetime
 
+import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from app.db import get_read_engine
 from app.fpl.models import Gameweek
+
+
+@pytest.fixture
+def read_engine(app, settings):
+    with get_read_engine(settings) as engine:
+        yield engine
 
 
 def add_gameweek(session: Session, id: int = 1, name: str = "Gameweek 1") -> Gameweek:
@@ -53,3 +62,12 @@ def test_a_read_session_does_not_wait_for_a_writer(client, settings):
         assert time.monotonic() - started < 1
     finally:
         other.close()
+
+
+def test_a_read_session_refuses_writes(read_engine):
+    with (
+        pytest.raises(OperationalError, match="readonly database"),
+        Session(read_engine) as session,
+    ):
+        add_gameweek(session)
+        session.commit()
