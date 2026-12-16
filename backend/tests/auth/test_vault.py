@@ -169,6 +169,21 @@ def test_a_rotated_key_reencrypts_secrets_and_moves_the_fingerprint(
     assert new.decrypt(sink.secret) == "a sink secret"
 
 
+def test_rotation_leaves_an_absent_secret_absent(monkeypatch, session_factory):
+    record_fingerprint(session_factory, OLD_KEY)
+    with session_factory.begin() as session:
+        session.add(FplCredential(id=1, updated_at=datetime.now(UTC)))
+    monkeypatch.setenv("PREMONITION_MASTER_KEY", f"{NEW_KEY},{OLD_KEY}")
+    get_settings.cache_clear()
+
+    assert get_vault(get_settings(), session_factory).status is VaultStatus.READY
+
+    with session_factory() as session:
+        credential = session.get_one(FplCredential, 1)
+    assert credential.access_token is None
+    assert credential.refresh_token is None
+
+
 @pytest.mark.parametrize(
     ("table", "row"),
     [("fpl_credential", a_credential), ("notification_sink", a_sink)],
