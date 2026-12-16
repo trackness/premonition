@@ -27,3 +27,12 @@ def test_midfielders_and_forwards_score_at_twelve_cbirt(
 
 def test_goalkeepers_never_score_defensive_contributions():
     assert defensive_contribution_points(Position.GK, 30, 30) == 0
+
+
+@pytest.mark.parametrize(
+    ("cbit", "recoveries"),
+    [(-1, 0), (0, -1)],
+)
+def test_negative_counts_are_rejected(cbit, recoveries):
+    with pytest.raises(ValueError):
+        defensive_contribution_points(Position.MID, cbit, recoveries)
