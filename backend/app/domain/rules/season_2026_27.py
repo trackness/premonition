@@ -255,3 +255,18 @@ def validate_chip_play(
             )
         )
     return tuple(violations)
+
+
+TRANSFER_CHIPS = frozenset({Chip.WILDCARD, Chip.FREE_HIT})
+TEAM_CHIPS = frozenset({Chip.BENCH_BOOST, Chip.TRIPLE_CAPTAIN})
+CONFIRMATION_PHRASES: Mapping[Chip, str] = MappingProxyType(
+    {Chip.WILDCARD: "CONFIRM WILDCARD", Chip.FREE_HIT: "CONFIRM FREE HIT"}
+)
+
+
+def is_reversible(chip: Chip) -> bool:
+    return chip in TEAM_CHIPS
+
+
+def confirmation_phrase(chip: Chip) -> str | None:
+    return CONFIRMATION_PHRASES.get(chip)
