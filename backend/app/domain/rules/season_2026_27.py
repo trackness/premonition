@@ -270,7 +270,8 @@ def validate_chip_plan(plays: Sequence[ChipPlay]) -> tuple[Violation, ...]:
     """
     violations: list[Violation] = []
     used: set[tuple[Chip, int]] = set()
-    for play in sorted(plays, key=lambda play: play.gameweek):
+    # A stable sort: the earlier gameweek, then the earlier entry, is the first use.
+    for play in sorted(plays, key=lambda entry: entry.gameweek):
         chip_in_half = (play.chip, chip_half(play.gameweek))
         if chip_in_half in used:
             violations.append(
