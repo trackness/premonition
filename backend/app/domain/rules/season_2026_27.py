@@ -95,7 +95,7 @@ def validate_squad(players: Sequence[SquadPlayer]) -> tuple[Violation, ...]:
             f"club {club_id} supplies {count}, at most {MAX_PLAYERS_PER_CLUB}",
         )
         for club_id, count in sorted(per_club.items())
-        if count >= MAX_PLAYERS_PER_CLUB
+        if count > MAX_PLAYERS_PER_CLUB
     )
     if len(players) == SQUAD_SIZE:
         per_position = Counter(player.position for player in players)
