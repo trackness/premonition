@@ -133,6 +133,7 @@ def get_read_engine(settings: SettingsDep) -> Generator[Engine]:
         URL.create("sqlite", database=str(settings.database_path)),
         connect_args={"autocommit": False},
         # Names the pool apart from the write engine's in telemetry.
+        pool_logging_name="read",
     )
 
     @event.listens_for(engine, "connect")
