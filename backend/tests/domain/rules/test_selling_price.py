@@ -18,5 +18,5 @@ def test_a_fall_or_no_change_sells_at_the_current_price(purchase_price, now_cost
 
 @pytest.mark.parametrize(("purchase_price", "now_cost"), [(0, 50), (50, -1)])
 def test_prices_must_be_positive(purchase_price, now_cost):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="prices must be positive"):
         selling_price(purchase_price, now_cost)
