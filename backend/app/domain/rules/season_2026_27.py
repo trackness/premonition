@@ -1,5 +1,5 @@
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import IntEnum, StrEnum
 from types import MappingProxyType
@@ -197,3 +197,13 @@ def chip_half(gameweek: int) -> Literal[1, 2]:
 
 def chip_expiry(gameweek: int) -> int:
     return HALF_ONE_LAST_GAMEWEEK if chip_half(gameweek) == 1 else LAST_GAMEWEEK
+
+
+@dataclass(frozen=True, slots=True)
+class ChipPlay:
+    chip: Chip
+    gameweek: int
+
+
+def remaining_chips(gameweek: int, played: Iterable[ChipPlay]) -> frozenset[Chip]:
+    return frozenset(Chip)
