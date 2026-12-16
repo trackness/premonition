@@ -393,6 +393,9 @@ def match_bonus(players: Iterable[MatchBps]) -> dict[int, int]:
     players = list(players)
     if any(player.minutes < 0 for player in players):
         raise ValueError("minutes must not be negative")
+    for player_id, count in Counter(player.player_id for player in players).items():
+        if count > 1:
+            raise ValueError(f"player {player_id} is listed more than once")
     scores = [player for player in players if player.minutes > 0]
     bonus: dict[int, int] = {}
     for player in scores:
