@@ -159,7 +159,15 @@ HIT_COST = 4
 UNLIMITED_TRANSFER_CHIPS = frozenset({Chip.WILDCARD, Chip.FREE_HIT})
 
 
+def _check_transfer_counts(banked: int, transfers: int) -> None:
+    if not 0 <= banked <= MAX_FREE_TRANSFERS:
+        raise ValueError(f"banked must be between 0 and {MAX_FREE_TRANSFERS}")
+    if transfers < 0:
+        raise ValueError("transfers must not be negative")
+
+
 def next_free_transfers(banked: int, transfers: int, chip: Chip | None) -> int:
+    _check_transfer_counts(banked, transfers)
     if chip in UNLIMITED_TRANSFER_CHIPS:
         return banked
     used = min(transfers, banked)
@@ -167,6 +175,7 @@ def next_free_transfers(banked: int, transfers: int, chip: Chip | None) -> int:
 
 
 def hit_cost(banked: int, transfers: int, chip: Chip | None) -> int:
+    _check_transfer_counts(banked, transfers)
     if chip in UNLIMITED_TRANSFER_CHIPS:
         return 0
     return HIT_COST * max(0, transfers - banked)
