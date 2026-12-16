@@ -31,3 +31,14 @@ def test_a_squad_must_have_fifteen_players():
     squad = make_squad(midfielders=4)
 
     assert codes(validate_squad(squad)) == {ViolationCode.SQUAD_SIZE}
+
+
+def test_a_player_may_appear_once():
+    squad = make_squad()
+    squad[1] = SquadPlayer(
+        player_id=squad[0].player_id,
+        position=squad[1].position,
+        club_id=squad[1].club_id,
+    )
+
+    assert ViolationCode.DUPLICATE_PLAYER in codes(validate_squad(squad))
