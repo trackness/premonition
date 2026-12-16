@@ -20,6 +20,7 @@ class AutoApplyMode(StrEnum):
 
 class ScheduledRule(Base):
     __tablename__ = "scheduled_rule"
+    __table_args__ = (CheckConstraint("offset_minutes > 0", name="offset"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     offset_minutes: Mapped[int]
