@@ -21,7 +21,7 @@ class SolveRun(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     status: Mapped[SolveStatus] = mapped_column(enum_type(SolveStatus, "status"))
     params: Mapped[dict[str, Any]] = mapped_column(JSON)
-    result: Mapped[dict[str, Any] | None] = mapped_column(JSON())
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
     error: Mapped[str | None]
     created_at: Mapped[datetime]
     started_at: Mapped[datetime | None]

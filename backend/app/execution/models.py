@@ -23,8 +23,12 @@ class ExecutionAudit(Base):
     gameweek_id: Mapped[int] = mapped_column(ForeignKey("gameweek.id"))
     remote_user: Mapped[str | None]
     dry_run: Mapped[bool]
-    transfers_payload: Mapped[dict[str, Any] | None] = mapped_column(JSON())
-    my_team_payload: Mapped[dict[str, Any] | None] = mapped_column(JSON())
+    transfers_payload: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON(none_as_null=True)
+    )
+    my_team_payload: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON(none_as_null=True)
+    )
     expected_state_hash: Mapped[str] = mapped_column(String(64))
     outcome: Mapped[ExecutionOutcome] = mapped_column(
         enum_type(ExecutionOutcome, "outcome")
