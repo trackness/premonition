@@ -40,3 +40,11 @@ def test_the_batch_targets_the_next_gameweek():
     )
 
     assert codes(violations) == {ViolationCode.WRONG_GAMEWEEK}
+
+
+def test_only_wildcard_or_free_hit_ride_on_transfers():
+    violations = validate_transfers_payload(
+        payload(chip=Chip.BENCH_BOOST), NEXT_GAMEWEEK
+    )
+
+    assert codes(violations) == {ViolationCode.CHIP_NOT_ALLOWED}
