@@ -1,6 +1,6 @@
 import pytest
 
-from app.domain.rules.season_2026_27 import Chip, next_free_transfers
+from app.domain.rules.season_2026_27 import Chip, hit_cost, next_free_transfers
 
 
 @pytest.mark.parametrize(("banked", "expected"), [(1, 2), (0, 1)])
@@ -24,3 +24,16 @@ def test_banking_caps_at_five(banked):
 )
 def test_wildcard_and_free_hit_preserve_the_bank(banked, transfers, chip):
     assert next_free_transfers(banked, transfers, chip) == banked
+
+
+@pytest.mark.parametrize(
+    ("banked", "transfers", "chip", "expected"),
+    [
+        (1, 3, None, 8),
+        (2, 2, None, 0),
+        (0, 12, Chip.WILDCARD, 0),
+        (1, 4, Chip.BENCH_BOOST, 12),
+    ],
+)
+def test_each_transfer_beyond_the_bank_costs_four(banked, transfers, chip, expected):
+    assert hit_cost(banked, transfers, chip) == expected
