@@ -37,3 +37,10 @@ def test_wildcard_and_free_hit_preserve_the_bank(banked, transfers, chip):
 )
 def test_each_transfer_beyond_the_bank_costs_four(banked, transfers, chip, expected):
     assert hit_cost(banked, transfers, chip) == expected
+
+
+@pytest.mark.parametrize(("banked", "transfers"), [(-1, 0), (6, 0), (0, -1)])
+@pytest.mark.parametrize("function", [next_free_transfers, hit_cost])
+def test_out_of_range_inputs_are_rejected(function, banked, transfers):
+    with pytest.raises(ValueError):
+        function(banked, transfers, None)
