@@ -461,6 +461,19 @@ def test_deleting_a_parent_deletes_its_children(model_engine, parents):
     assert (rivals, deliveries) == (0, 0)
 
 
+def test_a_new_auto_apply_policy_starts_dry_run_and_disarmed(model_engine):
+    with model_engine.begin() as connection:
+        insert(connection, "auto_apply_policy")
+        policy = connection.execute(
+            text(
+                "SELECT mode, window_start_minutes, window_end_minutes, max_hits,"
+                " min_gain, kill_switch FROM auto_apply_policy"
+            )
+        ).one()
+
+    assert tuple(policy) == ("dry_run_only", 120, 2, 0, 0.0, 0)
+
+
 def test_money_columns_are_integers():
     assert isinstance(Player.__table__.c.now_cost.type, Integer)
     assert isinstance(SquadSnapshot.__table__.c.bank.type, Integer)
