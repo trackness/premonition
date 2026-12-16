@@ -16,6 +16,20 @@ def derive_fernet_key(secret: str) -> bytes:
     return base64.urlsafe_b64encode(key)
 
 
+def key_fingerprint(secret: str) -> str:
+    """16 hex characters naming a master key, derived apart from its Fernet key."""
+    return (
+        HKDF(
+            algorithm=hashes.SHA256(),
+            length=8,
+            salt=None,
+            info=b"premonition key fingerprint",
+        )
+        .derive(secret.encode())
+        .hex()
+    )
+
+
 @dataclass
 class Vault:
     fernet: MultiFernet
