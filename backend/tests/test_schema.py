@@ -1,11 +1,23 @@
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
-from sqlalchemy import Integer, func, select, text
+from sqlalchemy import Engine, Integer, func, inspect, select, text
 from sqlalchemy.exc import IntegrityError
 
+import app.auth.models
+import app.automation.models
+import app.calibration.models
+import app.execution.models
+import app.fpl.models
+import app.notifications.models
+import app.projections.models
+import app.solver.models
+import app.sync.models  # noqa: F401
+from app.db import Base, get_engine
 from app.domain.rules.season_2026_27 import Position
 from app.fpl.models import Gameweek, Player, SquadSnapshot, Team
+from app.settings import Settings
 
 TABLES = {
     "vault_key",
@@ -28,6 +40,61 @@ TABLES = {
     "calibration_entry",
     "collector_snapshot",
 }
+
+
+@pytest.fixture
+def model_engine(tmp_path):
+    """An engine on a database built from the models alone, without migrations."""
+    with get_engine(Settings(database_path=tmp_path / "models.db")) as engine:
+        Base.metadata.create_all(engine)
+        yield engine
+
+
+def describe(engine: Engine) -> dict[str, Any]:
+    """Every table's columns, keys, constraints and indexes, as SQLite reports them."""
+    inspector = inspect(engine)
+    return {
+        table: {
+            "columns": [
+                (
+                    column["name"],
+                    str(column["type"]),
+                    column["nullable"],
+                    column["default"],
+                )
+                for column in inspector.get_columns(table)
+            ],
+            "primary_key": inspector.get_pk_constraint(table)["constrained_columns"],
+            "foreign_keys": sorted(
+                (
+                    key["constrained_columns"],
+                    key["referred_table"],
+                    key["referred_columns"],
+                    key["options"].get("ondelete"),
+                    key["name"],
+                )
+                for key in inspector.get_foreign_keys(table)
+            ),
+            "unique": sorted(
+                (unique["name"], unique["column_names"])
+                for unique in inspector.get_unique_constraints(table)
+            ),
+            "checks": sorted(
+                (check["name"], " ".join(check["sqltext"].split()))
+                for check in inspector.get_check_constraints(table)
+            ),
+            "indexes": sorted(
+                (index["name"], index["column_names"], index["unique"])
+                for index in inspector.get_indexes(table)
+            ),
+        }
+        for table in inspector.get_table_names()
+        if table != "alembic_version"
+    }
+
+
+def test_head_builds_the_schema_the_models_declare(engine, model_engine):
+    assert describe(engine) == describe(model_engine)
 
 
 def test_head_creates_the_core_tables(engine):
