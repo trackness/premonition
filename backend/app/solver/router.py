@@ -27,5 +27,7 @@ def list_solve_runs(
 ) -> list[SolveRunOut]:
     return [
         SolveRunOut.model_validate(run)
-        for run in session.scalars(select(SolveRun).order_by(SolveRun.id.desc()))
+        for run in session.scalars(
+            select(SolveRun).order_by(SolveRun.id.desc()).limit(limit)
+        )
     ]
