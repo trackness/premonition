@@ -88,15 +88,6 @@ def validate_squad(players: Sequence[SquadPlayer]) -> tuple[Violation, ...]:
         )
         for player_id in sorted(repeated)
     )
-    per_club = Counter(player.club_id for player in players)
-    violations.extend(
-        Violation(
-            ViolationCode.CLUB_LIMIT,
-            f"club {club_id} supplies {count}, at most {MAX_PLAYERS_PER_CLUB}",
-        )
-        for club_id, count in sorted(per_club.items())
-        if count > MAX_PLAYERS_PER_CLUB
-    )
     if len(players) == SQUAD_SIZE:
         per_position = Counter(player.position for player in players)
         violations.extend(
@@ -107,6 +98,15 @@ def validate_squad(players: Sequence[SquadPlayer]) -> tuple[Violation, ...]:
             for position, quota in SQUAD_QUOTAS.items()
             if per_position[position] != quota
         )
+    per_club = Counter(player.club_id for player in players)
+    violations.extend(
+        Violation(
+            ViolationCode.CLUB_LIMIT,
+            f"club {club_id} supplies {count}, at most {MAX_PLAYERS_PER_CLUB}",
+        )
+        for club_id, count in sorted(per_club.items())
+        if count > MAX_PLAYERS_PER_CLUB
+    )
     return tuple(violations)
 
 
