@@ -80,6 +80,16 @@ def test_utc_datetime_reads_back_aware_utc(engine, stamp):
     assert read[0].tzinfo == UTC
 
 
+def test_utc_datetime_reads_a_stored_offset_back_as_utc(engine, stamp):
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            "INSERT INTO stamp (id, at) VALUES (1, '2026-08-22T12:00:00+01:00')"
+        )
+        read = connection.execute(select(stamp.c.at)).scalar_one()
+    assert read == datetime(2026, 8, 22, 11, 0, tzinfo=UTC)
+    assert read.tzinfo == UTC
+
+
 @pytest.fixture
 def ranked(engine):
     table = Table(
