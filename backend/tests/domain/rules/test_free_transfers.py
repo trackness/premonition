@@ -48,6 +48,7 @@ def test_each_transfer_beyond_the_bank_costs_four(banked, transfers, chip, expec
     ],
 )
 @pytest.mark.parametrize("function", [next_free_transfers, hit_cost])
-def test_out_of_range_inputs_are_rejected(function, banked, transfers, message):
+@pytest.mark.parametrize("chip", [None, Chip.WILDCARD, Chip.FREE_HIT])
+def test_out_of_range_inputs_are_rejected(function, chip, banked, transfers, message):
     with pytest.raises(ValueError, match=message):
-        function(banked, transfers, None)
+        function(banked, transfers, chip)

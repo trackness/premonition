@@ -170,17 +170,17 @@ def _check_transfer_counts(banked: int, transfers: int) -> None:
 
 
 def next_free_transfers(banked: int, transfers: int, chip: Chip | None) -> int:
-    _check_transfer_counts(banked, transfers)
     if chip in TRANSFER_CHIPS:
         return banked
+    _check_transfer_counts(banked, transfers)
     used = min(transfers, banked)
     return min(MAX_FREE_TRANSFERS, banked - used + 1)
 
 
 def hit_cost(banked: int, transfers: int, chip: Chip | None) -> int:
-    _check_transfer_counts(banked, transfers)
     if chip in TRANSFER_CHIPS:
         return 0
+    _check_transfer_counts(banked, transfers)
     return HIT_COST * max(0, transfers - banked)
 
 
