@@ -115,7 +115,7 @@ def get_engine(settings: SettingsDep) -> Generator[Engine]:
 
     @event.listens_for(engine, "begin")
     def begin_immediate(connection: Connection) -> None:
-        connection.exec_driver_sql("BEGIN")
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
 
     try:
         yield engine
