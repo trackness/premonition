@@ -1,6 +1,11 @@
-import pytest
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
-from app.db import get_engine, get_read_engine
+import pytest
+from sqlalchemy import Column, Integer, MetaData, Table, insert, select
+from sqlalchemy.exc import StatementError
+
+from app.db import UtcDateTime, get_engine, get_read_engine
 from app.settings import Settings
 
 
@@ -28,3 +33,47 @@ def test_the_write_engine_syncs_at_normal_in_write_ahead_log_mode(engine):
 def test_the_schema_cannot_call_unsafe_functions(request, name):
     with request.getfixturevalue(name).connect() as connection:
         assert connection.exec_driver_sql("PRAGMA trusted_schema").scalar_one() == 0
+
+
+@pytest.fixture
+def stamp(engine):
+    table = Table(
+        "stamp",
+        MetaData(),
+        Column("id", Integer, primary_key=True),
+        Column("at", UtcDateTime),
+    )
+    with engine.begin() as connection:
+        table.create(connection)
+    yield table
+    with engine.begin() as connection:
+        table.drop(connection)
+
+
+def test_utc_datetime_stores_iso_8601_utc_text(engine, stamp):
+    london = datetime(2026, 8, 22, 12, 0, tzinfo=ZoneInfo("Europe/London"))
+    with engine.begin() as connection:
+        connection.execute(insert(stamp).values(id=1, at=london))
+        raw = connection.exec_driver_sql("SELECT at FROM stamp").scalar_one()
+    assert raw == "2026-08-22T11:00:00+00:00"
+
+
+def test_utc_datetime_rejects_naive_values(engine, stamp):
+    with (
+        pytest.raises(StatementError, match="timezone-aware"),
+        engine.begin() as connection,
+    ):
+        connection.execute(insert(stamp).values(id=1, at=datetime(2026, 8, 22, 12, 0)))
+
+
+def test_utc_datetime_reads_back_aware_utc(engine, stamp):
+    london = datetime(2026, 8, 22, 12, 0, tzinfo=ZoneInfo("Europe/London"))
+    with engine.begin() as connection:
+        connection.execute(
+            insert(stamp), [{"id": 1, "at": london}, {"id": 2, "at": None}]
+        )
+        read = (
+            connection.execute(select(stamp.c.at).order_by(stamp.c.id)).scalars().all()
+        )
+    assert read == [london, None]
+    assert read[0].tzinfo == UTC
