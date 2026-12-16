@@ -34,3 +34,21 @@ def test_top_three_get_three_two_one():
         MatchBps(player_id=4, minutes=90, bps=10),
     ]
     assert match_bonus(players) == {1: 3, 2: 2, 3: 1}
+
+
+@pytest.mark.parametrize(
+    ("scores", "expected"),
+    [
+        ([30, 30, 20], [3, 3, 1]),
+        ([30, 20, 20, 10], [3, 2, 2]),
+        ([30, 30, 30, 20], [3, 3, 3]),
+    ],
+)
+def test_ties_share_the_higher_bonus(scores, expected):
+    players = [
+        MatchBps(player_id=index, minutes=90, bps=bps)
+        for index, bps in enumerate(scores)
+    ]
+    want = {index: bonus for index, bonus in enumerate(expected)}
+    assert match_bonus(players) == want
+    assert match_bonus(reversed(players)) == want
