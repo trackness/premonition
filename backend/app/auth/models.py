@@ -17,6 +17,7 @@ class VaultKey(Base):
 
 class FplCredential(Base):
     __tablename__ = "fpl_credential"
+    __table_args__ = (CheckConstraint("id = 1", name="singleton"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     entry_id: Mapped[int | None]
