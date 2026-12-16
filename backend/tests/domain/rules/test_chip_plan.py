@@ -38,6 +38,14 @@ def test_a_chip_is_used_once_per_half():
     assert ViolationCode.CHIP_UNAVAILABLE in codes(validate_chip_plan(duplicate))
 
 
+def test_the_first_use_of_a_chip_is_judged_by_gameweek():
+    (violation,) = validate_chip_plan(
+        [ChipPlay(Chip.WILDCARD, 10), ChipPlay(Chip.WILDCARD, 5)]
+    )
+    assert violation.code == ViolationCode.CHIP_UNAVAILABLE
+    assert "gameweek 10" in violation.detail
+
+
 def test_one_chip_per_gameweek():
     shared = [ChipPlay(Chip.BENCH_BOOST, 12), ChipPlay(Chip.TRIPLE_CAPTAIN, 12)]
     crowded = [*shared, ChipPlay(Chip.WILDCARD, 12)]
