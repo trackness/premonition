@@ -81,3 +81,18 @@ def test_no_player_moves_twice(transfers):
     violations = validate_transfers_payload(payload(transfers=transfers), NEXT_GAMEWEEK)
 
     assert codes(violations) == {ViolationCode.DUPLICATE_PLAYER}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        Transfer(element_in=13, element_out=23, purchase_price=0, selling_price=50),
+        Transfer(element_in=13, element_out=23, purchase_price=50, selling_price=-5),
+    ],
+)
+def test_prices_are_positive_tenths(bad):
+    violations = validate_transfers_payload(
+        payload(transfers=(*TRANSFERS, bad)), NEXT_GAMEWEEK
+    )
+
+    assert codes(violations) == {ViolationCode.INVALID_PRICE}
