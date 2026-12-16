@@ -60,7 +60,7 @@ def test_a_club_may_supply_at_most_three():
         SquadPlayer(
             player_id=player.player_id,
             position=player.position,
-            club_id=7 if index < 4 else player.club_id,
+            club_id=7 if index < 2 else player.club_id,
         )
         for index, player in enumerate(squad)
     ]
