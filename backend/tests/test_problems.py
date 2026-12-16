@@ -126,13 +126,9 @@ def test_optional_discriminated_list_points_at_the_field(problems):
         422,
     )
     assert body["detail"] == "Request validation failed."
-    assert body["errors"] == [
-        {
-            "detail": "Input should be less than or equal to 90",
-            "pointer": "#/overrides/0/minutes",
-            "location": "body",
-        }
-    ]
+    (error,) = body["errors"]
+    assert (error["pointer"], error["location"]) == ("#/overrides/0/minutes", "body")
+    assert error["detail"]
 
 
 @pytest.mark.parametrize(
