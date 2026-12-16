@@ -297,6 +297,7 @@ class BpsWeights:
     save: int = 2
     save_inside_box: int = 1
     big_chance_save: int = 1
+    penalty_save: int = 7
 
 
 BPS_WEIGHTS = BpsWeights()
@@ -304,11 +305,19 @@ BPS_WEIGHTS = BpsWeights()
 
 @dataclass(frozen=True, slots=True)
 class BpsEvents:
+    """Counted events of one player in one match.
+
+    `saves` excludes penalty saves. `saves_inside_box` and `big_chance_saves`
+    are subsets of `saves`, not extra saves. Every penalty save is also a
+    big-chance save, so `penalty_saves` earns the big-chance bonus as well.
+    """
+
     cbi: int = 0
     times_tackled: int = 0
     saves: int = 0
     saves_inside_box: int = 0
     big_chance_saves: int = 0
+    penalty_saves: int = 0
 
 
 def rebalanced_bps(events: BpsEvents, weights: BpsWeights = BPS_WEIGHTS) -> int:
@@ -318,4 +327,5 @@ def rebalanced_bps(events: BpsEvents, weights: BpsWeights = BPS_WEIGHTS) -> int:
         + events.saves * weights.save
         + events.saves_inside_box * weights.save_inside_box
         + events.big_chance_saves * weights.big_chance_save
+        + events.penalty_saves * (weights.penalty_save + weights.big_chance_save)
     )
