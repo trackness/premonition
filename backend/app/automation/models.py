@@ -37,7 +37,6 @@ class AutoApplyPolicy(Base):
             " AND window_end_minutes < window_start_minutes",
             name="window",
         ),
-        CheckConstraint("max_hits BETWEEN 0 AND 3", name="max_hits"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)

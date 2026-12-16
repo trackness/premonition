@@ -327,6 +327,19 @@ def test_the_auto_apply_window_closes_after_it_opens(model_engine):
             connection.rollback()
 
 
+def test_auto_apply_allows_zero_to_three_hits(model_engine):
+    for refused in (-1, 4):
+        with (
+            pytest.raises(IntegrityError, match="CHECK constraint failed"),
+            model_engine.begin() as connection,
+        ):
+            insert(connection, "auto_apply_policy", max_hits=refused)
+    for accepted in (0, 3):
+        with model_engine.connect() as connection:
+            insert(connection, "auto_apply_policy", max_hits=accepted)
+            connection.rollback()
+
+
 def test_free_transfers_stay_within_zero_to_five(engine):
     with engine.begin() as connection:
         connection.execute(
