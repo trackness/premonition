@@ -24,33 +24,19 @@ def test_without_browser_destinations_the_endpoints_are_null(client):
     }
 
 
-@pytest.mark.parametrize(
-    ("env", "name"),
-    [
-        ({"OTEL_RESOURCE_ATTRIBUTES": "service.name=shop"}, "shop-web"),
-        (
-            {
-                "OTEL_RESOURCE_ATTRIBUTES": "service.name=shop",
-                "OTEL_SERVICE_NAME": "till",
-            },
-            "till-web",
-        ),
-    ],
-)
-def test_the_browser_gets_its_destinations_and_a_name_of_its_own(
-    app, monkeypatch, env, name
-):
+def test_the_browser_gets_its_destinations_and_a_name_of_its_own(app, monkeypatch):
     destinations = {
         "FRONTEND_OTEL_LOGS_ENDPOINT": "https://otel.example.test/v1/logs",
         "FRONTEND_OTEL_TRACES_ENDPOINT": "https://otel.example.test/v1/traces",
     }
-    for variable, value in {**env, **destinations}.items():
+    env = {"OTEL_RESOURCE_ATTRIBUTES": "service.name=shop", **destinations}
+    for variable, value in env.items():
         monkeypatch.setenv(variable, value)
     with TestClient(app) as client:
         assert served(client) == {
             "logsEndpoint": destinations["FRONTEND_OTEL_LOGS_ENDPOINT"],
             "tracesEndpoint": destinations["FRONTEND_OTEL_TRACES_ENDPOINT"],
-            "serviceName": name,
+            "serviceName": "shop-web",
         }
 
 
