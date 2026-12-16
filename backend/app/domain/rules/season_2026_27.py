@@ -419,4 +419,11 @@ def validate_transfers_payload(
                 f"event {payload.event} is not the next gameweek {next_gameweek}",
             )
         )
+    if payload.chip is not None and payload.chip not in TRANSFER_CHIPS:
+        violations.append(
+            Violation(
+                ViolationCode.CHIP_NOT_ALLOWED,
+                f"chip {payload.chip} cannot be played with transfers",
+            )
+        )
     return tuple(violations)
