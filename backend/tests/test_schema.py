@@ -97,6 +97,20 @@ def test_head_builds_the_schema_the_models_declare(engine, model_engine):
     assert describe(engine) == describe(model_engine)
 
 
+def test_unique_constraints_are_named_after_all_their_columns(model_engine):
+    inspector = inspect(model_engine)
+    names = {
+        table: {unique["name"] for unique in inspector.get_unique_constraints(table)}
+        for table in ("execution_audit", "rival", "player_projection")
+    }
+
+    assert names == {
+        "execution_audit": {"uq_execution_audit_idempotency_key"},
+        "rival": {"uq_rival_league_id_entry_id"},
+        "player_projection": {"uq_player_projection_player_id_gameweek_id_source"},
+    }
+
+
 def test_head_creates_the_core_tables(engine):
     with engine.connect() as connection:
         names = set(
