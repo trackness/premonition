@@ -23,7 +23,7 @@ class SolveRunOut(BaseModel):
 
 @router.get("/runs", responses=error_responses(422))
 def list_solve_runs(
-    session: ReadSessionDep, limit: Annotated[int, Query()] = 20
+    session: ReadSessionDep, limit: Annotated[int, Query(ge=1, le=100)] = 20
 ) -> list[SolveRunOut]:
     return [
         SolveRunOut.model_validate(run)
