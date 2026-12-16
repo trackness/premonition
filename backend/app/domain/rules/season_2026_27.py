@@ -426,4 +426,8 @@ def validate_transfers_payload(
                 f"chip {payload.chip} cannot be played with transfers",
             )
         )
+    if not payload.transfers:
+        violations.append(
+            Violation(ViolationCode.NO_TRANSFERS, "the batch has no transfers")
+        )
     return tuple(violations)
