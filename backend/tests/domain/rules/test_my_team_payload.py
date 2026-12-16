@@ -174,3 +174,17 @@ def test_only_bench_boost_or_triple_captain_ride_on_my_team():
     violations = validate_my_team_payload(payload(chip=Chip.WILDCARD), POSITIONS)
 
     assert codes(violations) == {ViolationCode.CHIP_NOT_ALLOWED}
+
+
+def test_formation_is_judged_only_on_a_complete_known_eleven():
+    unknown_starter = {
+        element: position for element, position in POSITIONS.items() if element != 5
+    }
+    missing_starter = [pick for pick in picks() if pick.position != 3]
+
+    assert codes(validate_my_team_payload(payload(), unknown_starter)) == {
+        ViolationCode.UNKNOWN_PLAYER
+    }
+    assert codes(validate_my_team_payload(payload(missing_starter), POSITIONS)) == {
+        ViolationCode.PICK_SLOTS
+    }
