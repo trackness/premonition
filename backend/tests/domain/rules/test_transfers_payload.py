@@ -30,30 +30,26 @@ def test_a_valid_batch_has_no_violations(chip):
     assert validate_transfers_payload(payload(chip=chip), NEXT_GAMEWEEK) == ()
 
 
-def codes(violations):
-    return {violation.code for violation in violations}
-
-
-def test_the_batch_targets_the_next_gameweek():
+def test_the_batch_targets_the_next_gameweek(codes):
     violations = validate_transfers_payload(
         payload(event=NEXT_GAMEWEEK + 1), NEXT_GAMEWEEK
     )
 
-    assert codes(violations) == {ViolationCode.WRONG_GAMEWEEK}
+    assert codes(violations) == (ViolationCode.WRONG_GAMEWEEK,)
 
 
-def test_only_wildcard_or_free_hit_ride_on_transfers():
+def test_only_wildcard_or_free_hit_ride_on_transfers(codes):
     violations = validate_transfers_payload(
         payload(chip=Chip.BENCH_BOOST), NEXT_GAMEWEEK
     )
 
-    assert codes(violations) == {ViolationCode.CHIP_NOT_ALLOWED}
+    assert codes(violations) == (ViolationCode.CHIP_NOT_ALLOWED,)
 
 
-def test_a_batch_needs_a_transfer():
+def test_a_batch_needs_a_transfer(codes):
     violations = validate_transfers_payload(payload(transfers=()), NEXT_GAMEWEEK)
 
-    assert codes(violations) == {ViolationCode.NO_TRANSFERS}
+    assert codes(violations) == (ViolationCode.NO_TRANSFERS,)
 
 
 @pytest.mark.parametrize(
@@ -77,10 +73,10 @@ def test_a_batch_needs_a_transfer():
         ),
     ],
 )
-def test_no_player_moves_twice(transfers):
+def test_no_player_moves_twice(transfers, codes):
     violations = validate_transfers_payload(payload(transfers=transfers), NEXT_GAMEWEEK)
 
-    assert codes(violations) == {ViolationCode.DUPLICATE_PLAYER}
+    assert codes(violations) == (ViolationCode.DUPLICATE_PLAYER,)
 
 
 @pytest.mark.parametrize(
@@ -90,15 +86,15 @@ def test_no_player_moves_twice(transfers):
         Transfer(element_in=13, element_out=23, purchase_price=50, selling_price=0),
     ],
 )
-def test_prices_are_positive_tenths(bad):
+def test_prices_are_positive_tenths(bad, codes):
     violations = validate_transfers_payload(
         payload(transfers=(*TRANSFERS, bad)), NEXT_GAMEWEEK
     )
 
-    assert codes(violations) == {ViolationCode.INVALID_PRICE}
+    assert codes(violations) == (ViolationCode.INVALID_PRICE,)
 
 
-def test_transfer_violations_follow_the_code_order():
+def test_transfer_violations_follow_the_code_order(codes):
     violations = validate_transfers_payload(
         payload(
             event=NEXT_GAMEWEEK + 1,
@@ -107,7 +103,7 @@ def test_transfer_violations_follow_the_code_order():
         NEXT_GAMEWEEK,
     )
 
-    assert tuple(violation.code for violation in violations) == (
+    assert codes(violations) == (
         ViolationCode.DUPLICATE_PLAYER,
         ViolationCode.WRONG_GAMEWEEK,
     )

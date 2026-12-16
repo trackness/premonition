@@ -49,10 +49,6 @@ TWO_FIVE_THREE = {
 }
 
 
-def codes(violations):
-    return {violation.code for violation in violations}
-
-
 CAPTAIN_SLOT = 7
 VICE_SLOT = 9
 
@@ -100,20 +96,20 @@ def repeated_element() -> list[Pick]:
 
 
 @pytest.mark.parametrize("team", [repeated_slot, fourteen_picks, repeated_element])
-def test_picks_fill_slots_one_to_fifteen_once(team):
+def test_picks_fill_slots_one_to_fifteen_once(team, codes):
     violations = validate_my_team_payload(payload(team()), POSITIONS)
 
-    assert codes(violations) == {ViolationCode.PICK_SLOTS}
+    assert codes(violations) == (ViolationCode.PICK_SLOTS,)
 
 
-def test_every_pick_is_a_known_player():
+def test_every_pick_is_a_known_player(codes):
     known = {
         element: position for element, position in POSITIONS.items() if element != 15
     }
 
     violations = validate_my_team_payload(payload(), known)
 
-    assert codes(violations) == {ViolationCode.UNKNOWN_PLAYER}
+    assert codes(violations) == (ViolationCode.UNKNOWN_PLAYER,)
 
 
 def no_captain() -> list[Pick]:
@@ -140,10 +136,10 @@ def two_vices() -> list[Pick]:
 @pytest.mark.parametrize(
     "team", [no_captain, two_captains, captain_is_vice, no_vice, two_vices]
 )
-def test_one_captain_and_one_distinct_vice(team):
+def test_one_captain_and_one_distinct_vice(team, codes):
     violations = validate_my_team_payload(payload(team()), POSITIONS)
 
-    assert codes(violations) == {ViolationCode.CAPTAINCY}
+    assert codes(violations) == (ViolationCode.CAPTAINCY,)
 
 
 def captain_on_bench() -> list[Pick]:
@@ -157,10 +153,10 @@ def vice_on_bench() -> list[Pick]:
 
 
 @pytest.mark.parametrize("team", [captain_on_bench, vice_on_bench])
-def test_captain_and_vice_start(team):
+def test_captain_and_vice_start(team, codes):
     violations = validate_my_team_payload(payload(team()), POSITIONS)
 
-    assert codes(violations) == {ViolationCode.CAPTAIN_ON_BENCH}
+    assert codes(violations) == (ViolationCode.CAPTAIN_ON_BENCH,)
 
 
 def test_a_captain_may_start_in_slot_eleven():
@@ -194,38 +190,38 @@ def test_goalkeepers_sit_in_slots_one_and_twelve(swapped, details):
     assert [violation.detail for violation in violations] == details
 
 
-def test_the_starting_eleven_is_a_legal_formation():
+def test_the_starting_eleven_is_a_legal_formation(codes):
     violations = validate_my_team_payload(payload(), TWO_FIVE_THREE)
 
-    assert codes(violations) == {ViolationCode.FORMATION}
+    assert codes(violations) == (ViolationCode.FORMATION,)
 
 
-def test_only_bench_boost_or_triple_captain_ride_on_my_team():
+def test_only_bench_boost_or_triple_captain_ride_on_my_team(codes):
     violations = validate_my_team_payload(payload(chip=Chip.WILDCARD), POSITIONS)
 
-    assert codes(violations) == {ViolationCode.CHIP_NOT_ALLOWED}
+    assert codes(violations) == (ViolationCode.CHIP_NOT_ALLOWED,)
 
 
-def test_formation_is_judged_only_on_a_complete_known_eleven():
+def test_formation_is_judged_only_on_a_complete_known_eleven(codes):
     unknown_starter = {
         element: position for element, position in POSITIONS.items() if element != 5
     }
     missing_starter = [pick for pick in picks() if pick.position != 3]
 
-    assert codes(validate_my_team_payload(payload(), unknown_starter)) == {
-        ViolationCode.UNKNOWN_PLAYER
-    }
-    assert codes(validate_my_team_payload(payload(missing_starter), POSITIONS)) == {
-        ViolationCode.PICK_SLOTS
-    }
+    assert codes(validate_my_team_payload(payload(), unknown_starter)) == (
+        ViolationCode.UNKNOWN_PLAYER,
+    )
+    assert codes(validate_my_team_payload(payload(missing_starter), POSITIONS)) == (
+        ViolationCode.PICK_SLOTS,
+    )
 
 
-def test_team_violations_follow_the_code_order():
+def test_team_violations_follow_the_code_order(codes):
     violations = validate_my_team_payload(
         payload(no_vice(), chip=Chip.WILDCARD), TWO_FIVE_THREE
     )
 
-    assert tuple(violation.code for violation in violations) == (
+    assert codes(violations) == (
         ViolationCode.FORMATION,
         ViolationCode.CHIP_NOT_ALLOWED,
         ViolationCode.CAPTAINCY,

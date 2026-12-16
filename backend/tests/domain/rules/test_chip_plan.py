@@ -6,10 +6,6 @@ from app.domain.rules.season_2026_27 import (
 )
 
 
-def codes(violations):
-    return tuple(violation.code for violation in violations)
-
-
 def test_a_legal_plan_has_no_violations():
     set_one = [
         ChipPlay(Chip.WILDCARD, 3),
@@ -29,7 +25,7 @@ def test_a_legal_plan_has_no_violations():
     assert validate_chip_plan([*history, active]) == ()
 
 
-def test_a_chip_is_used_once_per_half():
+def test_a_chip_is_used_once_per_half(codes):
     repeated = [ChipPlay(Chip.WILDCARD, 5), ChipPlay(Chip.WILDCARD, 10)]
     across_halves = [ChipPlay(Chip.WILDCARD, 5), ChipPlay(Chip.WILDCARD, 25)]
     duplicate = [ChipPlay(Chip.WILDCARD, 5), ChipPlay(Chip.WILDCARD, 5)]
@@ -46,7 +42,7 @@ def test_the_first_use_of_a_chip_is_judged_by_gameweek():
     assert "gameweek 10" in violation.detail
 
 
-def test_one_chip_per_gameweek():
+def test_one_chip_per_gameweek(codes):
     shared = [ChipPlay(Chip.BENCH_BOOST, 12), ChipPlay(Chip.TRIPLE_CAPTAIN, 12)]
     crowded = [*shared, ChipPlay(Chip.WILDCARD, 12)]
     duplicate = [ChipPlay(Chip.WILDCARD, 5), ChipPlay(Chip.WILDCARD, 5)]
@@ -55,13 +51,13 @@ def test_one_chip_per_gameweek():
     assert ViolationCode.ONE_CHIP_PER_GAMEWEEK in codes(validate_chip_plan(duplicate))
 
 
-def test_no_free_hit_in_gameweek_one():
+def test_no_free_hit_in_gameweek_one(codes):
     assert codes(validate_chip_plan([ChipPlay(Chip.FREE_HIT, 1)])) == (
         ViolationCode.FREE_HIT_GAMEWEEK_ONE,
     )
 
 
-def test_no_free_hit_in_consecutive_gameweeks_even_across_halves():
+def test_no_free_hit_in_consecutive_gameweeks_even_across_halves(codes):
     def free_hits(*gameweeks):
         return validate_chip_plan(
             [ChipPlay(Chip.FREE_HIT, gameweek) for gameweek in gameweeks]
@@ -72,7 +68,7 @@ def test_no_free_hit_in_consecutive_gameweeks_even_across_halves():
     assert codes(free_hits(19, 20, 21)).count(ViolationCode.CONSECUTIVE_FREE_HIT) == 2
 
 
-def test_a_play_outside_the_season_is_reported():
+def test_a_play_outside_the_season_is_reported(codes):
     invalid = (ViolationCode.INVALID_GAMEWEEK,)
     assert codes(validate_chip_plan([ChipPlay(Chip.WILDCARD, 0)])) == invalid
     assert (
@@ -93,7 +89,7 @@ def test_a_play_outside_the_season_is_reported():
     )
 
 
-def test_violations_are_ordered_by_gameweek_then_code():
+def test_violations_are_ordered_by_gameweek_then_code(codes):
     plan = [
         ChipPlay(Chip.WILDCARD, 40),
         ChipPlay(Chip.FREE_HIT, 21),
