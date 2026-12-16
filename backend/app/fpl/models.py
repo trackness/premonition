@@ -75,7 +75,9 @@ class Fixture(Base):
 
 class SquadSnapshot(Base):
     __tablename__ = "squad_snapshot"
-    __table_args__ = (CheckConstraint("free_transfers <= 5", name="free_transfers"),)
+    __table_args__ = (
+        CheckConstraint("free_transfers BETWEEN 0 AND 5", name="free_transfers"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     entry_id: Mapped[int] = mapped_column(index=True)
