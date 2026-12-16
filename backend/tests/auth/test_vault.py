@@ -2,6 +2,7 @@ import re
 from datetime import UTC, datetime
 
 import pytest
+from cryptography.fernet import Fernet, MultiFernet
 from sqlalchemy import select
 
 from app.auth.models import FplCredential, VaultKey
@@ -72,6 +73,18 @@ def test_without_a_key_the_vault_refuses_work():
         vault.encrypt("an access token")
     with pytest.raises(VaultUnavailable):
         vault.decrypt(Vault.from_secrets([NEW_KEY]).encrypt("an access token"))
+
+
+@pytest.mark.parametrize("status", [VaultStatus.MISSING_KEY, VaultStatus.KEY_MISMATCH])
+def test_a_vault_that_is_not_ready_refuses_work_even_holding_a_key(status):
+    vault = Vault(status, None, MultiFernet([Fernet(derive_fernet_key(NEW_KEY))]))
+    token = Vault.from_secrets([NEW_KEY]).encrypt("an access token")
+    with pytest.raises(VaultUnavailable, match=status.value):
+        vault.encrypt("an access token")
+    with pytest.raises(VaultUnavailable, match=status.value):
+        vault.decrypt(token)
+    with pytest.raises(VaultUnavailable, match=status.value):
+        vault.rotate(token)
 
 
 def test_first_start_records_the_fingerprint(master_key, client, session_factory):

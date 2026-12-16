@@ -62,7 +62,7 @@ class Vault:
         return cls(VaultStatus.READY, key_fingerprint(secrets[0]), fernet)
 
     def _ready_fernet(self) -> MultiFernet:
-        if self.status is not VaultStatus.READY or self.fernet is None:
+        if self.fernet is None:
             raise VaultUnavailable(self.status)
         return self.fernet
 
