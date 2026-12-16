@@ -23,3 +23,7 @@ def test_midfielders_and_forwards_score_at_twelve_cbirt(
     position, cbit, recoveries, expected
 ):
     assert defensive_contribution_points(position, cbit, recoveries) == expected
+
+
+def test_goalkeepers_never_score_defensive_contributions():
+    assert defensive_contribution_points(Position.GK, 30, 30) == 0
