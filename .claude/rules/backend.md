@@ -5,7 +5,7 @@ paths:
 
 # Backend
 
-- Request bodies that accept one of several shapes use a discriminated union, named with `type` (`type AnyPet = Annotated[A | B, Field(discriminator="kind")]`), so validation errors, the generated schema's included, point at the field and not at a union branch.
+- Request bodies that accept one of several shapes use a discriminated union, named with `type` (`type AnyLeakOverride = Annotated[Starts | Cameo | Out, Field(discriminator="kind")]`), so validation errors, the generated schema's included, point at the field and not at a union branch.
 - Every route declares its error statuses with `error_responses(...)` from `app.problems`.
 - Database-backed endpoints are plain `def` handlers that take `SessionDep`.
 - The handler or service that writes owns the transaction with `with session.begin():`.
@@ -22,7 +22,7 @@ paths:
 ## Telemetry
 
 - `backend/app/telemetry.py` follows [FastAPI's documented setup](https://fastapi.tiangolo.com/advanced/opentelemetry/). The libraries read the `OTEL_*` variables: add no setting or exporter of our own.
-- Log with structlog and keyword fields (`log.info("owner created", owner_id=owner.id)`); fields become OTLP attributes. Pass plain values, because OpenTelemetry logs a warning for a `UUID` or a `date`.
+- Log with structlog and keyword fields (`log.info("squad synced", entry_id=snapshot.entry_id)`); fields become OTLP attributes. Pass plain values, because OpenTelemetry logs a warning for a `UUID` or a `date`.
 - Bind request-scoped fields with `structlog.contextvars.bind_contextvars`; every request starts with none.
 - Never log credentials, tokens, cookies or form values. A new sensitive query parameter goes into both `SENSITIVE_QUERY_PARAMETERS` lists, in `backend/app/logging.py` and `frontend/src/telemetry/redact.ts`.
 
