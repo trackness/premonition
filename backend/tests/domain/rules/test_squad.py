@@ -99,3 +99,12 @@ def test_duplicates_are_reported_by_player_id():
         "player 9 appears more than once",
         "player 16 appears more than once",
     ]
+
+
+def test_club_limits_are_reported_by_club_id():
+    squad = with_club(with_club(make_squad(), 8, range(4)), 7, range(4, 8))
+
+    assert [violation.detail for violation in validate_squad(squad)] == [
+        "club 7 supplies 5, at most 3",
+        "club 8 supplies 4, at most 3",
+    ]
