@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import time
+import uuid
 
 import httpx2
 import pytest
@@ -71,6 +72,38 @@ def test_a_stop_right_after_the_start_is_not_ignored(compose, inspect, restore_s
     compose("stop")
     # 137 is Docker's kill once stop_grace_period has run out.
     assert inspect("{{.State.ExitCode}}") == "143"
+
+
+def test_a_backup_restores_into_a_fresh_volume(compose, up, tmp_path, restore_stack):
+    name = f"Restored {uuid.uuid4()}"
+    compose(
+        "exec",
+        "-T",
+        "app",
+        "python",
+        "-c",
+        "import sqlite3, sys; db = sqlite3.connect('/data/app.db'); db.execute('INSERT INTO gameweek VALUES (?, ?, ?, ?, ?, ?, ?)', (1, sys.argv[1], '2026-08-15T17:30:00+00:00', 0, 1, 0, 0)); db.commit()",
+        name,
+    )
+    snapshot = tmp_path / "app-backup.db"
+    with snapshot.open("wb") as out:
+        compose("exec", "-T", "app", "python", "-m", "app.backup", stdout=out)
+    assert snapshot.read_bytes().startswith(b"SQLite format 3\x00")
+    compose("down", "--volumes")
+    with snapshot.open("rb") as backup:
+        compose(
+            "run",
+            "--rm",
+            "--no-deps",
+            "-T",
+            "app",
+            "python",
+            "-m",
+            "app.restore",
+            stdin=backup,
+        )
+    up()
+    assert any(g["name"] == name for g in api("GET", "/api/fpl/gameweeks").json())
 
 
 def test_a_failed_migration_starts_no_server(compose, restore_stack):

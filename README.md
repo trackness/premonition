@@ -31,7 +31,7 @@ Node.js needs no separate install: pnpm installs the version `devEngines.runtime
 - `task frontend:e2e` runs Playwright's development tests against `task dev`, which it starts unless it is already running, or against the instance that `BASE_URL` names.
 - `task image:check` builds the production image (`task image:build`) and runs the packaged checks against it through `compose.yaml`:
   - the Playwright `packaged` project: UI and API together, and a nested-route direct link;
-  - the pytest `packaged` suite: non-root user, one process whatever `WEB_CONCURRENCY` says, stop within the budget, no server after a failed migration.
+  - the pytest `packaged` suite: non-root user, one process whatever `WEB_CONCURRENCY` says, stop within the budget, backup and restore, no server after a failed migration.
 
   It publishes the application on a free port, and removes its containers and volume afterwards. `CHECK_IMAGE=<image> task image:check` checks an existing image instead of building one.
 
