@@ -9,6 +9,7 @@ from app.http_client import add_outbound_error_handlers
 from app.logging import configure_logging
 from app.problems import add_problem_details, error_responses
 from app.project import PROJECT_NAME
+from app.projections.router import router as projections_router
 from app.runtime_config import get_frontend_telemetry_settings
 from app.runtime_config import router as runtime_config_router
 from app.scheduler.jobs import register_jobs
@@ -43,6 +44,7 @@ def create_app() -> FastAPI:
     app.include_router(auth_router)
     app.include_router(fpl_router)
     app.include_router(health.router)
+    app.include_router(projections_router)
     app.include_router(runtime_config_router)
     if settings.static_dir is not None:
         add_frontend(app, settings.static_dir)
