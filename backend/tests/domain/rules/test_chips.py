@@ -1,6 +1,11 @@
 import pytest
 
-from app.domain.rules.season_2026_27 import chip_expiry, chip_half
+from app.domain.rules.season_2026_27 import (
+    Chip,
+    chip_expiry,
+    chip_half,
+    remaining_chips,
+)
 
 
 def test_gameweeks_split_into_two_halves():
@@ -11,3 +16,7 @@ def test_gameweeks_split_into_two_halves():
     for gameweek in (0, 39):
         with pytest.raises(ValueError, match="gameweek"):
             chip_half(gameweek)
+
+
+def test_each_half_has_all_four_chips():
+    assert remaining_chips(1, []) == remaining_chips(20, []) == frozenset(Chip)
