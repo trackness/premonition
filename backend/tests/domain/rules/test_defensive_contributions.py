@@ -13,3 +13,13 @@ def test_defenders_score_at_ten_cbit(cbit, expected):
 
 def test_defender_recoveries_do_not_count():
     assert defensive_contribution_points(Position.DEF, 9, 5) == 0
+
+
+@pytest.mark.parametrize(
+    ("position", "cbit", "recoveries", "expected"),
+    [(Position.MID, 8, 4, 2), (Position.FWD, 11, 0, 0), (Position.FWD, 6, 6, 2)],
+)
+def test_midfielders_and_forwards_score_at_twelve_cbirt(
+    position, cbit, recoveries, expected
+):
+    assert defensive_contribution_points(position, cbit, recoveries) == expected
