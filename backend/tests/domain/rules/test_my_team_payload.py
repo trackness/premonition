@@ -134,8 +134,20 @@ def test_captain_and_vice_start(team):
     assert codes(violations) == {ViolationCode.CAPTAIN_ON_BENCH}
 
 
-def test_goalkeepers_sit_in_slots_one_and_twelve():
-    swapped = {12: 13, 13: 12}
+@pytest.mark.parametrize(
+    ("swapped", "details"),
+    [
+        (
+            {12: 13, 13: 12},
+            ["player 12 in slot 13 is a GK", "player 13 in slot 12 is a DEF"],
+        ),
+        (
+            {1: 5, 5: 1},
+            ["player 1 in slot 5 is a GK", "player 5 in slot 1 is a DEF"],
+        ),
+    ],
+)
+def test_goalkeepers_sit_in_slots_one_and_twelve(swapped, details):
     team = [
         replace(pick, position=swapped.get(pick.position, pick.position))
         for pick in picks()
@@ -143,7 +155,7 @@ def test_goalkeepers_sit_in_slots_one_and_twelve():
 
     violations = validate_my_team_payload(payload(team), POSITIONS)
 
-    assert ViolationCode.SLOT_POSITION in codes(violations)
+    assert [violation.detail for violation in violations] == details
 
 
 def test_the_starting_eleven_is_a_legal_formation():
