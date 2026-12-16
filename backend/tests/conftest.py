@@ -186,6 +186,14 @@ def start_server(server_env, tmp_path):
         **env: str,
     ) -> Server:
         log = tmp_path / f"server-{len(started)}.log"
+        # As the image does, the server starts on a migrated database.
+        subprocess.run(
+            [sys.executable, "-m", "alembic", "-q", "upgrade", "head"],
+            cwd=BACKEND,
+            env=server_env(**env),
+            check=True,
+            timeout=60,
+        )
         # Uvicorn gets the open socket: another process could take a port that is only chosen here.
         with (
             socket.create_server(("127.0.0.1", 0)) as listener,
