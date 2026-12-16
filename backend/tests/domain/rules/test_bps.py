@@ -10,3 +10,8 @@ def test_cbi_earns_one_bps_per_three_actions(cbi, expected):
 
 def test_being_tackled_costs_nothing():
     assert rebalanced_bps(BpsEvents(times_tackled=5)) == 0
+
+
+def test_saves_earn_two_plus_inside_box_and_big_chance():
+    events = BpsEvents(saves=3, saves_inside_box=2, big_chance_saves=1)
+    assert rebalanced_bps(events) == 9
