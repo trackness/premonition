@@ -69,7 +69,7 @@ def enum_type(enum_class: type[StrEnum], name: str) -> Enum:
     return Enum(
         enum_class,
         native_enum=False,
-        create_constraint=True,
+        create_constraint=False,
         values_callable=lambda members: [member.value for member in members],
         name=name,
     )

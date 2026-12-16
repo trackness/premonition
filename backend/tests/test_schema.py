@@ -14,10 +14,16 @@ import app.notifications.models
 import app.projections.models
 import app.solver.models
 import app.sync.models  # noqa: F401
+from app.automation.models import AutoApplyMode, RuleAction
 from app.db import Base, get_engine
-from app.domain.rules.season_2026_27 import Position
-from app.fpl.models import Gameweek, Player, SquadSnapshot, Team
+from app.domain.rules.season_2026_27 import Chip, Position
+from app.execution.models import ExecutionOutcome
+from app.fpl.models import Gameweek, LeagueType, Player, SquadSnapshot, Team
+from app.notifications.models import Severity, SinkKind
+from app.projections.models import LeakKind, LeakSource, ProjectionSource
 from app.settings import Settings
+from app.solver.models import SolveStatus
+from app.sync.models import CollectorStatus
 
 TABLES = {
     "vault_key",
@@ -358,6 +364,41 @@ def test_free_transfers_stay_within_zero_to_five(model_engine, parents, free_tra
         model_engine.begin() as connection,
     ):
         insert(connection, "squad_snapshot", free_transfers=free_transfers)
+
+
+@pytest.mark.parametrize(
+    ("table", "column", "enum"),
+    [
+        ("auto_apply_policy", "mode", AutoApplyMode),
+        ("collector_snapshot", "status", CollectorStatus),
+        ("execution_audit", "outcome", ExecutionOutcome),
+        ("league", "league_type", LeagueType),
+        ("leak_override", "kind", LeakKind),
+        ("leak_override", "source", LeakSource),
+        ("notification_delivery", "severity", Severity),
+        ("notification_sink", "kind", SinkKind),
+        ("notification_sink", "min_severity", Severity),
+        ("player_projection", "source", ProjectionSource),
+        ("scheduled_rule", "action", RuleAction),
+        ("solve_run", "status", SolveStatus),
+        ("squad_snapshot", "active_chip", Chip),
+    ],
+)
+def test_enum_columns_accept_exactly_their_values(
+    model_engine, parents, table, column, enum
+):
+    # Each write starts from an empty table: the parents hold a league with the
+    # minimal row's id.
+    empty = text(f"DELETE FROM {table}")
+    for member in enum:
+        with model_engine.connect() as connection:
+            connection.execute(empty)
+            insert(connection, table, **{column: member.value})
+            connection.rollback()
+    with model_engine.connect() as connection:
+        connection.execute(empty)
+        with pytest.raises(IntegrityError, match="CHECK constraint failed"):
+            insert(connection, table, **{column: "bogus"})
 
 
 def test_money_columns_are_integers():
