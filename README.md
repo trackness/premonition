@@ -31,7 +31,7 @@ Node.js needs no separate install: pnpm installs the version `devEngines.runtime
 - `task frontend:e2e` runs Playwright's development tests against `task dev`, which it starts unless it is already running, or against the instance that `BASE_URL` names.
 - `task image:check` builds the production image (`task image:build`) and runs the packaged checks against it through `compose.yaml`:
   - the Playwright `packaged` project: UI and API together, and a nested-route direct link;
-  - the pytest `packaged` suite: non-root user, one process whatever `WEB_CONCURRENCY` says, stop within the budget, backup and restore, no server after a failed migration.
+  - the pytest `packaged` suite: non-root user, one process whatever `WEB_CONCURRENCY` says, stop within the budget, no server after a failed migration.
 
   It publishes the application on a free port, and removes its containers and volume afterwards. `CHECK_IMAGE=<image> task image:check` checks an existing image instead of building one.
 
@@ -55,6 +55,7 @@ An invalid value in this table stops startup with an error, except in `FORWARDED
 | `SHUTDOWN_CLEANUP_TIMEOUT` | `15` | Seconds that scheduled jobs get to finish after in-flight requests drain; see [Shutdown budget](#shutdown-budget). |
 | `FORWARDED_ALLOW_IPS` | see [Reverse proxy](#reverse-proxy) | The proxies whose forwarded headers are trusted. |
 | `STATIC_DIR` | unset | The directory of the built SPA that FastAPI serves at every path the API does not claim. It stays unset in development, where Vite serves the SPA. |
+| `PREMONITION_MASTER_KEY` | unset | The keys that encrypt stored credentials: comma-separated, newest first, each at least 32 characters. Unset, the application starts without the vault and cannot store credentials. To change keys, put the new key first and keep the old one after it until the application has started once. Generate one with `python -c "import secrets; print(secrets.token_urlsafe(32))"`. |
 
 Each feature keeps its own prefixed settings, described in its own section. An empty `OTEL_*` or `FRONTEND_OTEL_*` variable counts as unset, but empty `OTEL_EXPORTER_OTLP_TIMEOUT` and `OTEL_SEMCONV_STABILITY_OPT_IN` mean OpenTelemetry's default, not this application's.
 
@@ -165,7 +166,7 @@ If you keep the database in a host directory instead of the named volume (see Da
 | 3 | `docker compose up -d` | Starts the service. If step 2 failed, do not run this step: starting the service would create a new empty database, and restore would then refuse. Fix the cause and run step 2 again. |
 | 4 | Wait until `docker compose ps` shows `healthy`, then open `http://<docker-host>:<HOST_PORT>/` | Confirms the recovered data. |
 
-`restore` refuses to overwrite an existing database and rejects input that is empty or not an intact SQLite database. In each case it exits with status 1 and leaves nothing behind.
+`restore` refuses to overwrite an existing database and rejects input that is empty or not an intact SQLite database. In each case it exits with status 1 and leaves nothing behind. A restored database must be started with the same `PREMONITION_MASTER_KEY` it was backed up under; otherwise `GET /api/auth/status` reports `KEY_MISMATCH` and stored credentials stay unreadable until the right key is set.
 
 ### Behind a reverse proxy
 
