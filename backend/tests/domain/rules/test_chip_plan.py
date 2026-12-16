@@ -40,6 +40,8 @@ def test_a_chip_is_used_once_per_half():
 
 def test_one_chip_per_gameweek():
     shared = [ChipPlay(Chip.BENCH_BOOST, 12), ChipPlay(Chip.TRIPLE_CAPTAIN, 12)]
+    crowded = [*shared, ChipPlay(Chip.WILDCARD, 12)]
     duplicate = [ChipPlay(Chip.WILDCARD, 5), ChipPlay(Chip.WILDCARD, 5)]
     assert codes(validate_chip_plan(shared)) == (ViolationCode.ONE_CHIP_PER_GAMEWEEK,)
+    assert codes(validate_chip_plan(crowded)) == (ViolationCode.ONE_CHIP_PER_GAMEWEEK,)
     assert ViolationCode.ONE_CHIP_PER_GAMEWEEK in codes(validate_chip_plan(duplicate))
