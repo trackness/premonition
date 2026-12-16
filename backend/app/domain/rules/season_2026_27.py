@@ -181,7 +181,7 @@ def hit_cost(banked: int, transfers: int, chip: Chip | None) -> int:
     _check_transfer_counts(banked, transfers)
     if chip in TRANSFER_CHIPS:
         return 0
-    return HIT_COST * max(0, transfers - banked)
+    return HIT_COST * (transfers - banked)
 
 
 FIRST_GAMEWEEK = 1

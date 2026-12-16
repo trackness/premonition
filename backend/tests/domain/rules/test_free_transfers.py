@@ -39,6 +39,11 @@ def test_each_transfer_beyond_the_bank_costs_four(banked, transfers, chip, expec
     assert hit_cost(banked, transfers, chip) == expected
 
 
+@pytest.mark.parametrize(("banked", "transfers"), [(3, 1), (5, 0)])
+def test_transfers_within_the_bank_cost_nothing(banked, transfers):
+    assert hit_cost(banked, transfers, None) == 0
+
+
 @pytest.mark.parametrize(
     ("banked", "transfers", "message"),
     [
