@@ -475,4 +475,14 @@ class MyTeamPayload:
 def validate_my_team_payload(
     payload: MyTeamPayload, positions: Mapping[int, Position]
 ) -> tuple[Violation, ...]:
-    return ()
+    violations: list[Violation] = []
+    slots = sorted(pick.position for pick in payload.picks)
+    elements = {pick.element for pick in payload.picks}
+    if slots != list(range(1, SQUAD_SIZE + 1)) or len(elements) != SQUAD_SIZE:
+        violations.append(
+            Violation(
+                ViolationCode.PICK_SLOTS,
+                f"picks must fill slots 1 to {SQUAD_SIZE} once with {SQUAD_SIZE} different players",
+            )
+        )
+    return tuple(violations)
