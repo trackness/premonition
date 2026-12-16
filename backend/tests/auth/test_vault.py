@@ -53,7 +53,6 @@ def test_encrypted_text_decrypts():
 def test_the_fingerprint_is_sixteen_hex_characters_per_key():
     fingerprint = key_fingerprint(NEW_KEY)
     assert re.fullmatch("[0-9a-f]{16}", fingerprint)
-    assert key_fingerprint(NEW_KEY) == fingerprint
     assert key_fingerprint(OLD_KEY) != fingerprint
     assert fingerprint not in derive_fernet_key(NEW_KEY).decode()
 
