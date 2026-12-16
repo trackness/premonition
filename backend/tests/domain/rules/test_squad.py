@@ -44,7 +44,7 @@ def test_a_player_may_appear_once():
         club_id=squad[1].club_id,
     )
 
-    assert ViolationCode.DUPLICATE_PLAYER in codes(validate_squad(squad))
+    assert codes(validate_squad(squad)) == {ViolationCode.DUPLICATE_PLAYER}
 
 
 def test_a_squad_needs_two_five_five_three():

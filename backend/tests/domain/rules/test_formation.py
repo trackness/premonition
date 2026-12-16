@@ -38,7 +38,7 @@ def codes(violations):
 
 
 def test_a_lineup_has_eleven_starters():
-    assert ViolationCode.STARTER_COUNT in codes(validate_starting_xi(lineup(4, 4, 1)))
+    assert codes(validate_starting_xi(lineup(4, 4, 1))) == {ViolationCode.STARTER_COUNT}
 
 
 @pytest.mark.parametrize(
@@ -46,7 +46,7 @@ def test_a_lineup_has_eleven_starters():
     [lineup(4, 3, 2, goalkeepers=2), lineup(4, 4, 3, goalkeepers=0)],
 )
 def test_a_lineup_has_exactly_one_goalkeeper(positions):
-    assert ViolationCode.GOALKEEPER_COUNT in codes(validate_starting_xi(positions))
+    assert codes(validate_starting_xi(positions)) == {ViolationCode.GOALKEEPER_COUNT}
 
 
 @pytest.mark.parametrize(
@@ -55,4 +55,4 @@ def test_a_lineup_has_exactly_one_goalkeeper(positions):
 )
 def test_outfield_minimums_hold(defenders, midfielders, forwards):
     violations = validate_starting_xi(lineup(defenders, midfielders, forwards))
-    assert ViolationCode.FORMATION in codes(violations)
+    assert codes(violations) == {ViolationCode.FORMATION}
