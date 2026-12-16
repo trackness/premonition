@@ -116,7 +116,7 @@ def get_vault(settings: SettingsDep, session_factory: SessionFactoryDep) -> Vaul
             logger.warning(
                 "vault key missing", stored_fingerprint=stored.key_fingerprint
             )
-        elif stored.key_fingerprint in fingerprints[0:]:
+        elif stored.key_fingerprint in fingerprints[1:]:
             _rotate_secrets(session, vault)
             stored.key_fingerprint = fingerprints[0]
         elif stored.key_fingerprint != fingerprints[0]:
