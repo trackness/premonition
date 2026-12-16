@@ -54,3 +54,30 @@ def test_a_batch_needs_a_transfer():
     violations = validate_transfers_payload(payload(transfers=()), NEXT_GAMEWEEK)
 
     assert codes(violations) == {ViolationCode.NO_TRANSFERS}
+
+
+@pytest.mark.parametrize(
+    "transfers",
+    [
+        (
+            Transfer(
+                element_in=11, element_out=21, purchase_price=60, selling_price=55
+            ),
+            Transfer(
+                element_in=11, element_out=22, purchase_price=60, selling_price=45
+            ),
+        ),
+        (
+            Transfer(
+                element_in=11, element_out=21, purchase_price=60, selling_price=55
+            ),
+            Transfer(
+                element_in=12, element_out=11, purchase_price=45, selling_price=45
+            ),
+        ),
+    ],
+)
+def test_no_player_moves_twice(transfers):
+    violations = validate_transfers_payload(payload(transfers=transfers), NEXT_GAMEWEEK)
+
+    assert codes(violations) == {ViolationCode.DUPLICATE_PLAYER}
