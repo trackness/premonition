@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Literal
 
 from alembic import context
 from alembic.util import CommandError
@@ -13,7 +13,7 @@ import app.notifications.models
 import app.projections.models
 import app.solver.models
 import app.sync.models  # noqa: F401
-from app.db import Base, get_engine
+from app.db import Base, IntEnumType, get_engine
 from app.logging import configure_logging
 from app.settings import get_settings
 
@@ -23,6 +23,13 @@ def check_foreign_keys(ctx: Any, step: Any, heads: Any, run_args: Any) -> None:
     rows = ctx.connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall()
     if rows:
         raise CommandError(f"broken foreign keys after {step.up_revision_id}: {rows}")
+
+
+def render_item(type_: str, obj: Any, autogen_context: Any) -> str | Literal[False]:
+    """Render an integer enum column by its storage type, so a revision never imports a season's enum."""
+    if type_ == "type" and isinstance(obj, IntEnumType):
+        return f"sa.{obj.impl_instance!r}"
+    return False
 
 
 if context.is_offline_mode():
@@ -47,6 +54,7 @@ with get_engine(settings) as engine:
             render_as_batch=True,
             transactional_ddl=True,
             on_version_apply=check_foreign_keys,
+            render_item=render_item,
         )
         with context.begin_transaction():
             context.run_migrations()
