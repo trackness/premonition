@@ -2,6 +2,7 @@ import pytest
 
 from app.domain.rules.season_2026_27 import (
     BpsEvents,
+    BpsWeights,
     MatchBps,
     match_bonus,
     rebalanced_bps,
@@ -15,6 +16,11 @@ def test_cbi_earns_one_bps_per_three_actions(cbi, expected):
 
 def test_being_tackled_costs_nothing():
     assert rebalanced_bps(BpsEvents(times_tackled=5)) == 0
+
+
+def test_being_tackled_scores_by_the_given_weight():
+    weights = BpsWeights(times_tackled=-1)
+    assert rebalanced_bps(BpsEvents(times_tackled=5), weights) == -5
 
 
 def test_saves_earn_two_plus_inside_box_and_big_chance():
