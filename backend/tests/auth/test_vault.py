@@ -69,9 +69,9 @@ def test_older_keys_still_decrypt_and_the_newest_encrypts():
 def test_without_a_key_the_vault_refuses_work():
     vault = Vault.from_secrets([])
     assert vault.status is VaultStatus.MISSING_KEY
-    with pytest.raises(VaultUnavailable):
+    with pytest.raises(VaultUnavailable, match="MISSING_KEY"):
         vault.encrypt("an access token")
-    with pytest.raises(VaultUnavailable):
+    with pytest.raises(VaultUnavailable, match="MISSING_KEY"):
         vault.decrypt(Vault.from_secrets([NEW_KEY]).encrypt("an access token"))
 
 
@@ -102,9 +102,9 @@ def test_a_start_under_another_key_is_a_key_mismatch(
     assert event["level"] == "error"
     assert event["stored_fingerprint"] == key_fingerprint(OLD_KEY)
     assert event["configured_fingerprints"] == [key_fingerprint(NEW_KEY)]
-    with pytest.raises(VaultUnavailable):
+    with pytest.raises(VaultUnavailable, match="KEY_MISMATCH"):
         vault.encrypt("an access token")
-    with pytest.raises(VaultUnavailable):
+    with pytest.raises(VaultUnavailable, match="KEY_MISMATCH"):
         vault.decrypt(Vault.from_secrets([NEW_KEY]).encrypt("an access token"))
 
 
