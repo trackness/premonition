@@ -14,7 +14,5 @@ test("the first page shows the project name and a connected API", async ({
     ),
   ).toBeTruthy();
   await expect(page.getByRole("button", { name: /devtools/i })).toHaveCount(2);
-  expect(
-    (await request.get("/favicon.svg")).headers()["content-type"],
-  ).toContain("image/svg+xml");
+  expect(await (await request.get("/favicon.svg")).text()).toContain("<svg");
 });

@@ -1,22 +1,89 @@
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
-from typing import Annotated, Any
+from datetime import UTC, datetime
+from enum import IntEnum, StrEnum
+from typing import Annotated, Any, ClassVar
 
 from fastapi import Depends
-from sqlalchemy import URL, Connection, Engine, MetaData, create_engine, event
+from sqlalchemy import (
+    URL,
+    Connection,
+    Dialect,
+    Engine,
+    Enum,
+    Integer,
+    MetaData,
+    String,
+    TypeDecorator,
+    create_engine,
+    event,
+)
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.settings import SettingsDep
 
 
+class UtcDateTime(TypeDecorator[datetime]):
+    """A timezone-aware datetime stored as ISO 8601 text in UTC."""
+
+    impl = String
+    cache_ok = True
+
+    def process_bind_param(
+        self, value: datetime | None, dialect: Dialect
+    ) -> str | None:
+        if value is None:
+            return None
+        if value.utcoffset() is None:
+            raise ValueError("UtcDateTime needs a timezone-aware datetime")
+        return value.astimezone(UTC).isoformat()
+
+    def process_result_value(
+        self, value: str | None, dialect: Dialect
+    ) -> datetime | None:
+        return None if value is None else datetime.fromisoformat(value).astimezone(UTC)
+
+
+class IntEnumType[E: IntEnum](TypeDecorator[E]):
+    """An integer column holding values of `enum_class`, which loads as its members.
+
+    Writing a value outside the enum raises `ValueError`; null stays null.
+    """
+
+    impl = Integer
+    cache_ok = True
+
+    def __init__(self, enum_class: type[E]) -> None:
+        super().__init__()
+        self.enum_class = enum_class
+
+    def process_bind_param(self, value: E | None, dialect: Dialect) -> int | None:
+        return None if value is None else int(self.enum_class(value))
+
+    def process_result_value(self, value: int | None, dialect: Dialect) -> E | None:
+        return None if value is None else self.enum_class(value)
+
+
+def enum_type(enum_class: type[StrEnum], name: str) -> Enum:
+    """A string column holding the enum's values, guarded by a CHECK constraint named `name`."""
+    return Enum(
+        enum_class,
+        create_constraint=True,
+        values_callable=lambda members: [member.value for member in members],
+        name=name,
+    )
+
+
 class Base(DeclarativeBase):
+    type_annotation_map: ClassVar[dict[Any, Any]] = {datetime: UtcDateTime}
+
     # SQLAlchemy's documented "Configuring Constraint Naming Conventions" recipe
     # (MetaData.naming_convention). Named constraints let Alembic's batch mode
     # drop or alter them on SQLite.
     metadata = MetaData(
         naming_convention={
             "ix": "ix_%(column_0_label)s",
-            "uq": "uq_%(table_name)s_%(column_0_name)s",
+            "uq": "uq_%(table_name)s_%(column_0_N_name)s",
             "ck": "ck_%(table_name)s_%(constraint_name)s",
             "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
             "pk": "pk_%(table_name)s",
@@ -102,7 +169,7 @@ SessionDep = Annotated[Session, Depends(get_session)]
 
 def get_read_session(engine: ReadEngineDep) -> Iterator[Session]:
     """Yield a request-scoped session that cannot write and whose reads neither wait for nor block a writer."""
-    with Session(engine, expire_on_commit=False) as session:
+    with Session(engine) as session:
         yield session
 
 

@@ -4,43 +4,176 @@ export type ClientOptions = {
     baseUrl: `${string}://${string}` | (string & {});
 };
 
-export type AnyPet = ({
-    kind: 'cat';
-} & Cat) | ({
-    kind: 'dog';
-} & Dog);
+/**
+ * AuthStatus
+ */
+export type AuthStatus = {
+    vault_status: VaultStatus;
+    /**
+     * Key Fingerprint
+     */
+    key_fingerprint: string | null;
+    /**
+     * Entry Id
+     */
+    entry_id: number | null;
+};
 
 /**
- * Cat
+ * CalibrationEntryOut
  */
-export type Cat = {
+export type CalibrationEntryOut = {
     /**
-     * Kind
+     * Gameweek Id
      */
-    kind: 'cat';
+    gameweek_id: number;
+    /**
+     * Projected Points
+     */
+    projected_points: number;
+    /**
+     * Actual Points
+     */
+    actual_points: number;
+    /**
+     * Rmse
+     */
+    rmse: number;
+    /**
+     * Regret
+     */
+    regret: number;
+    /**
+     * Recorded At
+     */
+    recorded_at: string;
+};
+
+/**
+ * CollectorSnapshotOut
+ */
+export type CollectorSnapshotOut = {
     /**
      * Name
      */
     name: string;
     /**
-     * Lives
+     * Fetched At
      */
-    lives: number;
+    fetched_at: string | null;
+    /**
+     * Expires At
+     */
+    expires_at: string | null;
+    status: CollectorStatus;
+    /**
+     * Detail
+     */
+    detail: string | null;
 };
 
 /**
- * Dog
+ * CollectorStatus
  */
-export type Dog = {
+export type CollectorStatus = 'ok' | 'stale' | 'failed' | 'paused';
+
+/**
+ * DashboardSummary
+ */
+export type DashboardSummary = {
+    next_gameweek: GameweekRef | null;
+    vault_status: VaultStatus;
+};
+
+/**
+ * ExecutionAuditOut
+ */
+export type ExecutionAuditOut = {
     /**
-     * Kind
+     * Id
      */
-    kind: 'dog';
+    id: number;
+    /**
+     * Idempotency Key
+     */
+    idempotency_key: string;
+    /**
+     * Gameweek Id
+     */
+    gameweek_id: number;
+    /**
+     * Remote User
+     */
+    remote_user: string | null;
+    /**
+     * Dry Run
+     */
+    dry_run: boolean;
+    outcome: ExecutionOutcome;
+    /**
+     * Detail
+     */
+    detail: string | null;
+    /**
+     * Created At
+     */
+    created_at: string;
+};
+
+/**
+ * ExecutionOutcome
+ */
+export type ExecutionOutcome = 'dry_run' | 'applied' | 'aborted' | 'failed';
+
+/**
+ * GameweekOut
+ */
+export type GameweekOut = {
+    /**
+     * Id
+     */
+    id: number;
     /**
      * Name
      */
     name: string;
+    /**
+     * Deadline Time
+     */
+    deadline_time: string;
+    /**
+     * Finished
+     */
+    finished: boolean;
+    /**
+     * Data Checked
+     */
+    data_checked: boolean;
+    readonly status: GameweekStatus;
 };
+
+/**
+ * GameweekRef
+ */
+export type GameweekRef = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Deadline Time
+     */
+    deadline_time: string;
+};
+
+/**
+ * GameweekStatus
+ */
+export type GameweekStatus = 'PROVISIONAL' | 'FINALIZED';
 
 /**
  * Health
@@ -53,36 +186,127 @@ export type Health = {
 };
 
 /**
- * Owner
+ * NotificationSinkOut
  */
-export type Owner = {
+export type NotificationSinkOut = {
+    /**
+     * Id
+     */
+    id: number;
+    kind: SinkKind;
+    /**
+     * Host
+     */
+    host: string;
+    /**
+     * Topic
+     */
+    topic: string;
+    min_severity: Severity;
+    /**
+     * Enabled
+     */
+    enabled: boolean;
+    /**
+     * Has Secret
+     */
+    has_secret: boolean;
+};
+
+/**
+ * ProjectionOut
+ */
+export type ProjectionOut = {
+    /**
+     * Player Id
+     */
+    player_id: number;
+    /**
+     * Gameweek Id
+     */
+    gameweek_id: number;
+    source: ProjectionSource;
+    /**
+     * Expected Minutes
+     */
+    expected_minutes: number;
+    /**
+     * Expected Points
+     */
+    expected_points: number;
+};
+
+/**
+ * ProjectionSource
+ */
+export type ProjectionSource = 'internal' | 'solio' | 'blend';
+
+/**
+ * RuleAction
+ */
+export type RuleAction = 'sync' | 'solve' | 'apply' | 'notify';
+
+/**
+ * ScheduledRuleOut
+ */
+export type ScheduledRuleOut = {
     /**
      * Id
      */
     id: number;
     /**
-     * Name
+     * Offset Minutes
      */
-    name: string;
+    offset_minutes: number;
+    action: RuleAction;
     /**
-     * Pets
+     * Enabled
      */
-    pets: Array<AnyPet>;
+    enabled: boolean;
 };
 
 /**
- * OwnerCreate
+ * Severity
  */
-export type OwnerCreate = {
+export type Severity = 'INFO' | 'WARNING' | 'CRITICAL';
+
+/**
+ * SinkKind
+ */
+export type SinkKind = 'ntfys' | 'gotifys';
+
+/**
+ * SolveRunOut
+ */
+export type SolveRunOut = {
     /**
-     * Name
+     * Id
      */
-    name: string;
+    id: number;
+    status: SolveStatus;
     /**
-     * Pets
+     * Created At
      */
-    pets: Array<AnyPet>;
+    created_at: string;
+    /**
+     * Started At
+     */
+    started_at: string | null;
+    /**
+     * Completed At
+     */
+    completed_at: string | null;
 };
+
+/**
+ * SolveStatus
+ */
+export type SolveStatus = 'queued' | 'running' | 'completed' | 'failed';
+
+/**
+ * VaultStatus
+ */
+export type VaultStatus = 'READY' | 'MISSING_KEY' | 'KEY_MISMATCH';
 
 /**
  * FieldError
@@ -150,6 +374,219 @@ export type ValidationProblem = {
     errors: Array<FieldError>;
 };
 
+/**
+ * GameweekOut
+ */
+export type GameweekOutWritable = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Deadline Time
+     */
+    deadline_time: string;
+    /**
+     * Finished
+     */
+    finished: boolean;
+    /**
+     * Data Checked
+     */
+    data_checked: boolean;
+};
+
+export type AuthStatusData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/auth/status';
+};
+
+export type AuthStatusErrors = {
+    /**
+     * Internal Server Error
+     */
+    500: Problem;
+};
+
+export type AuthStatusError = AuthStatusErrors[keyof AuthStatusErrors];
+
+export type AuthStatusResponses = {
+    /**
+     * Successful Response
+     */
+    200: AuthStatus;
+};
+
+export type AuthStatusResponse = AuthStatusResponses[keyof AuthStatusResponses];
+
+export type ListScheduledRulesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/automation/rules';
+};
+
+export type ListScheduledRulesErrors = {
+    /**
+     * Internal Server Error
+     */
+    500: Problem;
+};
+
+export type ListScheduledRulesError = ListScheduledRulesErrors[keyof ListScheduledRulesErrors];
+
+export type ListScheduledRulesResponses = {
+    /**
+     * Response List Scheduled Rules
+     *
+     * Successful Response
+     */
+    200: Array<ScheduledRuleOut>;
+};
+
+export type ListScheduledRulesResponse = ListScheduledRulesResponses[keyof ListScheduledRulesResponses];
+
+export type ListCalibrationLedgerData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/calibration/ledger';
+};
+
+export type ListCalibrationLedgerErrors = {
+    /**
+     * Internal Server Error
+     */
+    500: Problem;
+};
+
+export type ListCalibrationLedgerError = ListCalibrationLedgerErrors[keyof ListCalibrationLedgerErrors];
+
+export type ListCalibrationLedgerResponses = {
+    /**
+     * Response List Calibration Ledger
+     *
+     * Successful Response
+     */
+    200: Array<CalibrationEntryOut>;
+};
+
+export type ListCalibrationLedgerResponse = ListCalibrationLedgerResponses[keyof ListCalibrationLedgerResponses];
+
+export type DashboardSummaryData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/dashboard/summary';
+};
+
+export type DashboardSummaryErrors = {
+    /**
+     * Internal Server Error
+     */
+    500: Problem;
+};
+
+export type DashboardSummaryError = DashboardSummaryErrors[keyof DashboardSummaryErrors];
+
+export type DashboardSummaryResponses = {
+    /**
+     * Successful Response
+     */
+    200: DashboardSummary;
+};
+
+export type DashboardSummaryResponse = DashboardSummaryResponses[keyof DashboardSummaryResponses];
+
+export type ListExecutionAuditData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Limit
+         */
+        limit?: number;
+    };
+    url: '/api/execution/audit';
+};
+
+export type ListExecutionAuditErrors = {
+    /**
+     * Unprocessable Content
+     */
+    422: ValidationProblem;
+    /**
+     * Internal Server Error
+     */
+    500: Problem;
+};
+
+export type ListExecutionAuditError = ListExecutionAuditErrors[keyof ListExecutionAuditErrors];
+
+export type ListExecutionAuditResponses = {
+    /**
+     * Response List Execution Audit
+     *
+     * Successful Response
+     */
+    200: Array<ExecutionAuditOut>;
+};
+
+export type ListExecutionAuditResponse = ListExecutionAuditResponses[keyof ListExecutionAuditResponses];
+
+export type DemoSeasonData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/fixtures/demo-season';
+};
+
+export type DemoSeasonErrors = {
+    /**
+     * Internal Server Error
+     */
+    500: Problem;
+    /**
+     * Not Implemented
+     */
+    501: Problem;
+};
+
+export type DemoSeasonError = DemoSeasonErrors[keyof DemoSeasonErrors];
+
+export type ListGameweeksData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/fpl/gameweeks';
+};
+
+export type ListGameweeksErrors = {
+    /**
+     * Internal Server Error
+     */
+    500: Problem;
+};
+
+export type ListGameweeksError = ListGameweeksErrors[keyof ListGameweeksErrors];
+
+export type ListGameweeksResponses = {
+    /**
+     * Response List Gameweeks
+     *
+     * Successful Response
+     */
+    200: Array<GameweekOut>;
+};
+
+export type ListGameweeksResponse = ListGameweeksResponses[keyof ListGameweeksResponses];
+
 export type HealthzData = {
     body?: never;
     path?: never;
@@ -175,45 +612,46 @@ export type HealthzResponses = {
 
 export type HealthzResponse = HealthzResponses[keyof HealthzResponses];
 
-export type ListOwnersData = {
+export type ListNotificationSinksData = {
     body?: never;
     path?: never;
     query?: never;
-    url: '/api/owners';
+    url: '/api/notifications/sinks';
 };
 
-export type ListOwnersErrors = {
+export type ListNotificationSinksErrors = {
     /**
      * Internal Server Error
      */
     500: Problem;
 };
 
-export type ListOwnersError = ListOwnersErrors[keyof ListOwnersErrors];
+export type ListNotificationSinksError = ListNotificationSinksErrors[keyof ListNotificationSinksErrors];
 
-export type ListOwnersResponses = {
+export type ListNotificationSinksResponses = {
     /**
-     * Response List Owners
+     * Response List Notification Sinks
      *
      * Successful Response
      */
-    200: Array<Owner>;
+    200: Array<NotificationSinkOut>;
 };
 
-export type ListOwnersResponse = ListOwnersResponses[keyof ListOwnersResponses];
+export type ListNotificationSinksResponse = ListNotificationSinksResponses[keyof ListNotificationSinksResponses];
 
-export type CreateOwnerData = {
-    body: OwnerCreate;
+export type ListProjectionsData = {
+    body?: never;
     path?: never;
-    query?: never;
-    url: '/api/owners';
+    query: {
+        /**
+         * Gameweek
+         */
+        gameweek: number;
+    };
+    url: '/api/projections';
 };
 
-export type CreateOwnerErrors = {
-    /**
-     * Conflict
-     */
-    409: Problem;
+export type ListProjectionsErrors = {
     /**
      * Unprocessable Content
      */
@@ -224,13 +662,78 @@ export type CreateOwnerErrors = {
     500: Problem;
 };
 
-export type CreateOwnerError = CreateOwnerErrors[keyof CreateOwnerErrors];
+export type ListProjectionsError = ListProjectionsErrors[keyof ListProjectionsErrors];
 
-export type CreateOwnerResponses = {
+export type ListProjectionsResponses = {
     /**
+     * Response List Projections
+     *
      * Successful Response
      */
-    201: Owner;
+    200: Array<ProjectionOut>;
 };
 
-export type CreateOwnerResponse = CreateOwnerResponses[keyof CreateOwnerResponses];
+export type ListProjectionsResponse = ListProjectionsResponses[keyof ListProjectionsResponses];
+
+export type ListSolveRunsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Limit
+         */
+        limit?: number;
+    };
+    url: '/api/solver/runs';
+};
+
+export type ListSolveRunsErrors = {
+    /**
+     * Unprocessable Content
+     */
+    422: ValidationProblem;
+    /**
+     * Internal Server Error
+     */
+    500: Problem;
+};
+
+export type ListSolveRunsError = ListSolveRunsErrors[keyof ListSolveRunsErrors];
+
+export type ListSolveRunsResponses = {
+    /**
+     * Response List Solve Runs
+     *
+     * Successful Response
+     */
+    200: Array<SolveRunOut>;
+};
+
+export type ListSolveRunsResponse = ListSolveRunsResponses[keyof ListSolveRunsResponses];
+
+export type ListCollectorSnapshotsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/sync/collectors';
+};
+
+export type ListCollectorSnapshotsErrors = {
+    /**
+     * Internal Server Error
+     */
+    500: Problem;
+};
+
+export type ListCollectorSnapshotsError = ListCollectorSnapshotsErrors[keyof ListCollectorSnapshotsErrors];
+
+export type ListCollectorSnapshotsResponses = {
+    /**
+     * Response List Collector Snapshots
+     *
+     * Successful Response
+     */
+    200: Array<CollectorSnapshotOut>;
+};
+
+export type ListCollectorSnapshotsResponse = ListCollectorSnapshotsResponses[keyof ListCollectorSnapshotsResponses];

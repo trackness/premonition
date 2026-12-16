@@ -14,10 +14,6 @@ def api(method: str, path: str, **kwargs) -> httpx2.Response:
     return httpx2.request(method, os.environ["BASE_URL"] + path, **kwargs)
 
 
-def owner_exists(name: str) -> bool:
-    return any(owner["name"] == name for owner in api("GET", "/api/owners").json())
-
-
 def test_the_application_and_its_migrations_run_as_the_dedicated_user(compose):
     status = compose("exec", "-T", "app", "cat", "/proc/1/status")
     assert "Uid:\t10001\t10001\t10001\t10001" in status
@@ -80,8 +76,14 @@ def test_a_stop_right_after_the_start_is_not_ignored(compose, inspect, restore_s
 
 def test_a_backup_restores_into_a_fresh_volume(compose, up, tmp_path, restore_stack):
     name = f"Restored {uuid.uuid4()}"
-    assert (
-        api("POST", "/api/owners", json={"name": name, "pets": []}).status_code == 201
+    compose(
+        "exec",
+        "-T",
+        "app",
+        "python",
+        "-c",
+        "import sqlite3, sys; db = sqlite3.connect('/data/app.db'); db.execute('INSERT INTO gameweek VALUES (?, ?, ?, ?, ?, ?, ?)', (1, sys.argv[1], '2026-08-15T17:30:00+00:00', 0, 1, 0, 0)); db.commit()",
+        name,
     )
     snapshot = tmp_path / "app-backup.db"
     with snapshot.open("wb") as out:
@@ -101,7 +103,7 @@ def test_a_backup_restores_into_a_fresh_volume(compose, up, tmp_path, restore_st
             stdin=backup,
         )
     up()
-    assert owner_exists(name)
+    assert any(g["name"] == name for g in api("GET", "/api/fpl/gameweeks").json())
 
 
 def test_a_failed_migration_starts_no_server(compose, restore_stack):

@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { CreateOwnerData, CreateOwnerErrors, CreateOwnerResponses, HealthzData, HealthzErrors, HealthzResponses, ListOwnersData, ListOwnersErrors, ListOwnersResponses } from './types.gen';
+import type { AuthStatusData, AuthStatusErrors, AuthStatusResponses, DashboardSummaryData, DashboardSummaryErrors, DashboardSummaryResponses, DemoSeasonData, DemoSeasonErrors, HealthzData, HealthzErrors, HealthzResponses, ListCalibrationLedgerData, ListCalibrationLedgerErrors, ListCalibrationLedgerResponses, ListCollectorSnapshotsData, ListCollectorSnapshotsErrors, ListCollectorSnapshotsResponses, ListExecutionAuditData, ListExecutionAuditErrors, ListExecutionAuditResponses, ListGameweeksData, ListGameweeksErrors, ListGameweeksResponses, ListNotificationSinksData, ListNotificationSinksErrors, ListNotificationSinksResponses, ListProjectionsData, ListProjectionsErrors, ListProjectionsResponses, ListScheduledRulesData, ListScheduledRulesErrors, ListScheduledRulesResponses, ListSolveRunsData, ListSolveRunsErrors, ListSolveRunsResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -19,23 +19,61 @@ export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends 
 };
 
 /**
+ * Auth Status
+ */
+export const authStatus = <ThrowOnError extends boolean = false>(options?: Options<AuthStatusData, ThrowOnError>): RequestResult<AuthStatusResponses, AuthStatusErrors, ThrowOnError> => (options?.client ?? client).get<AuthStatusResponses, AuthStatusErrors, ThrowOnError>({ url: '/api/auth/status', ...options });
+
+/**
+ * List Scheduled Rules
+ */
+export const listScheduledRules = <ThrowOnError extends boolean = false>(options?: Options<ListScheduledRulesData, ThrowOnError>): RequestResult<ListScheduledRulesResponses, ListScheduledRulesErrors, ThrowOnError> => (options?.client ?? client).get<ListScheduledRulesResponses, ListScheduledRulesErrors, ThrowOnError>({ url: '/api/automation/rules', ...options });
+
+/**
+ * List Calibration Ledger
+ */
+export const listCalibrationLedger = <ThrowOnError extends boolean = false>(options?: Options<ListCalibrationLedgerData, ThrowOnError>): RequestResult<ListCalibrationLedgerResponses, ListCalibrationLedgerErrors, ThrowOnError> => (options?.client ?? client).get<ListCalibrationLedgerResponses, ListCalibrationLedgerErrors, ThrowOnError>({ url: '/api/calibration/ledger', ...options });
+
+/**
+ * Dashboard Summary
+ */
+export const dashboardSummary = <ThrowOnError extends boolean = false>(options?: Options<DashboardSummaryData, ThrowOnError>): RequestResult<DashboardSummaryResponses, DashboardSummaryErrors, ThrowOnError> => (options?.client ?? client).get<DashboardSummaryResponses, DashboardSummaryErrors, ThrowOnError>({ url: '/api/dashboard/summary', ...options });
+
+/**
+ * List Execution Audit
+ */
+export const listExecutionAudit = <ThrowOnError extends boolean = false>(options?: Options<ListExecutionAuditData, ThrowOnError>): RequestResult<ListExecutionAuditResponses, ListExecutionAuditErrors, ThrowOnError> => (options?.client ?? client).get<ListExecutionAuditResponses, ListExecutionAuditErrors, ThrowOnError>({ url: '/api/execution/audit', ...options });
+
+/**
+ * Demo Season
+ */
+export const demoSeason = <ThrowOnError extends boolean = false>(options?: Options<DemoSeasonData, ThrowOnError>): RequestResult<unknown, DemoSeasonErrors, ThrowOnError> => (options?.client ?? client).get<unknown, DemoSeasonErrors, ThrowOnError>({ url: '/api/fixtures/demo-season', ...options });
+
+/**
+ * List Gameweeks
+ */
+export const listGameweeks = <ThrowOnError extends boolean = false>(options?: Options<ListGameweeksData, ThrowOnError>): RequestResult<ListGameweeksResponses, ListGameweeksErrors, ThrowOnError> => (options?.client ?? client).get<ListGameweeksResponses, ListGameweeksErrors, ThrowOnError>({ url: '/api/fpl/gameweeks', ...options });
+
+/**
  * Healthz
  */
 export const healthz = <ThrowOnError extends boolean = false>(options?: Options<HealthzData, ThrowOnError>): RequestResult<HealthzResponses, HealthzErrors, ThrowOnError> => (options?.client ?? client).get<HealthzResponses, HealthzErrors, ThrowOnError>({ url: '/healthz', ...options });
 
 /**
- * List Owners
+ * List Notification Sinks
  */
-export const listOwners = <ThrowOnError extends boolean = false>(options?: Options<ListOwnersData, ThrowOnError>): RequestResult<ListOwnersResponses, ListOwnersErrors, ThrowOnError> => (options?.client ?? client).get<ListOwnersResponses, ListOwnersErrors, ThrowOnError>({ url: '/api/owners', ...options });
+export const listNotificationSinks = <ThrowOnError extends boolean = false>(options?: Options<ListNotificationSinksData, ThrowOnError>): RequestResult<ListNotificationSinksResponses, ListNotificationSinksErrors, ThrowOnError> => (options?.client ?? client).get<ListNotificationSinksResponses, ListNotificationSinksErrors, ThrowOnError>({ url: '/api/notifications/sinks', ...options });
 
 /**
- * Create Owner
+ * List Projections
  */
-export const createOwner = <ThrowOnError extends boolean = false>(options: Options<CreateOwnerData, ThrowOnError>): RequestResult<CreateOwnerResponses, CreateOwnerErrors, ThrowOnError> => (options.client ?? client).post<CreateOwnerResponses, CreateOwnerErrors, ThrowOnError>({
-    url: '/api/owners',
-    ...options,
-    headers: {
-        'Content-Type': 'application/json',
-        ...options.headers
-    }
-});
+export const listProjections = <ThrowOnError extends boolean = false>(options: Options<ListProjectionsData, ThrowOnError>): RequestResult<ListProjectionsResponses, ListProjectionsErrors, ThrowOnError> => (options.client ?? client).get<ListProjectionsResponses, ListProjectionsErrors, ThrowOnError>({ url: '/api/projections', ...options });
+
+/**
+ * List Solve Runs
+ */
+export const listSolveRuns = <ThrowOnError extends boolean = false>(options?: Options<ListSolveRunsData, ThrowOnError>): RequestResult<ListSolveRunsResponses, ListSolveRunsErrors, ThrowOnError> => (options?.client ?? client).get<ListSolveRunsResponses, ListSolveRunsErrors, ThrowOnError>({ url: '/api/solver/runs', ...options });
+
+/**
+ * List Collector Snapshots
+ */
+export const listCollectorSnapshots = <ThrowOnError extends boolean = false>(options?: Options<ListCollectorSnapshotsData, ThrowOnError>): RequestResult<ListCollectorSnapshotsResponses, ListCollectorSnapshotsErrors, ThrowOnError> => (options?.client ?? client).get<ListCollectorSnapshotsResponses, ListCollectorSnapshotsErrors, ThrowOnError>({ url: '/api/sync/collectors', ...options });

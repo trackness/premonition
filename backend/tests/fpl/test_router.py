@@ -1,0 +1,44 @@
+from datetime import UTC, datetime
+
+from app.fpl.models import Gameweek
+
+
+def test_gameweeks_are_empty_before_the_first_sync(client):
+    response = client.get("/api/fpl/gameweeks")
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+def test_gameweeks_report_provisional_until_data_is_checked(client, session_factory):
+    deadline = datetime(2026, 8, 22, 10, 0, tzinfo=UTC)
+    with session_factory.begin() as session:
+        session.add_all(
+            Gameweek(
+                id=id,
+                name=f"Gameweek {id}",
+                deadline_time=deadline,
+                is_current=False,
+                is_next=False,
+                finished=True,
+                data_checked=data_checked,
+            )
+            for id, data_checked in [(2, True), (1, False)]
+        )
+    assert client.get("/api/fpl/gameweeks").json() == [
+        {
+            "id": 1,
+            "name": "Gameweek 1",
+            "deadline_time": "2026-08-22T10:00:00Z",
+            "finished": True,
+            "data_checked": False,
+            "status": "PROVISIONAL",
+        },
+        {
+            "id": 2,
+            "name": "Gameweek 2",
+            "deadline_time": "2026-08-22T10:00:00Z",
+            "finished": True,
+            "data_checked": True,
+            "status": "FINALIZED",
+        },
+    ]

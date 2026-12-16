@@ -1,4 +1,3 @@
-import asyncio
 import contextlib
 import io
 import json
@@ -14,7 +13,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import httpx2
@@ -32,8 +30,6 @@ from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import (
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
 )
-from sqlalchemy import event
-from sqlalchemy.orm import Session
 
 from app.db import get_engine, get_session_factory
 from app.logging import configure_logging
@@ -94,30 +90,6 @@ def engine(app, settings):
 @pytest.fixture
 def session_factory(engine):
     return get_session_factory(engine)
-
-
-@pytest.fixture
-def sessions(monkeypatch):
-    seen = SimpleNamespace(begun=[], closed=[], on_event_loop=0)
-
-    def record_begin(session, transaction, connection):
-        seen.begun.append(session)
-        with contextlib.suppress(RuntimeError):
-            asyncio.get_running_loop()
-            seen.on_event_loop += 1
-
-    event.listen(Session, "after_begin", record_begin)
-
-    close = Session.close
-
-    def record_close(self):
-        seen.closed.append(self)
-        close(self)
-
-    # SQLAlchemy has no session close event.
-    monkeypatch.setattr(Session, "close", record_close)
-    yield seen
-    event.remove(Session, "after_begin", record_begin)
 
 
 @pytest.fixture
@@ -186,6 +158,14 @@ def start_server(server_env, tmp_path):
         **env: str,
     ) -> Server:
         log = tmp_path / f"server-{len(started)}.log"
+        # As the image does, the server starts on a migrated database.
+        subprocess.run(
+            [sys.executable, "-m", "alembic", "-q", "upgrade", "head"],
+            cwd=BACKEND,
+            env=server_env(**env),
+            check=True,
+            timeout=60,
+        )
         # Uvicorn gets the open socket: another process could take a port that is only chosen here.
         with (
             socket.create_server(("127.0.0.1", 0)) as listener,

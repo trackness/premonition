@@ -3,7 +3,7 @@ import { zProblem, zValidationProblem } from "@/client/zod.gen";
 
 export const GENERIC_ERROR = "The request could not be completed. Try again.";
 
-// "#/pets/0/lives" is TanStack Form's field "pets[0].lives".
+// "#/transfers/0/selling_price" is TanStack Form's field "transfers[0].selling_price".
 function pointerToFieldName(pointer: string): string {
   return pointer
     .slice(2)

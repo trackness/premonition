@@ -55,6 +55,7 @@ An invalid value in this table stops startup with an error, except in `FORWARDED
 | `SHUTDOWN_CLEANUP_TIMEOUT` | `15` | Seconds that scheduled jobs get to finish after in-flight requests drain; see [Shutdown budget](#shutdown-budget). |
 | `FORWARDED_ALLOW_IPS` | see [Reverse proxy](#reverse-proxy) | The proxies whose forwarded headers are trusted. |
 | `STATIC_DIR` | unset | The directory of the built SPA that FastAPI serves at every path the API does not claim. It stays unset in development, where Vite serves the SPA. |
+| `PREMONITION_MASTER_KEY` | unset | The keys that encrypt stored credentials: comma-separated, newest first, each at least 32 characters. Unset, the application starts without the vault and cannot store credentials. To change keys, put the new key first and keep the old one after it until the application has started once. Generate one with `python -c "import secrets; print(secrets.token_urlsafe(32))"`. |
 
 Each feature keeps its own prefixed settings, described in its own section. An empty `OTEL_*` or `FRONTEND_OTEL_*` variable counts as unset, but empty `OTEL_EXPORTER_OTLP_TIMEOUT` and `OTEL_SEMCONV_STABILITY_OPT_IN` mean OpenTelemetry's default, not this application's.
 
@@ -82,7 +83,7 @@ The value replaces the whole default: a comma-separated list of addresses and CI
 
 Every API error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html) Problem Details object served as `application/problem+json`: `type` (always `about:blank`), `title` (the HTTP status phrase, or for a code with no registered phrase its RFC 9110 class name, such as `Client Error` for 499), `status`, and `detail` when there is something safe to say. An unexpected failure returns 500 with no detail, and its traceback goes to the backend log.
 
-Request validation failures return 422 with the detail `Request validation failed.` and an `errors` extension member, which the OpenAPI schema documents as `ValidationProblem`. Each entry names one invalid input: `location` (`body`, `query`, `path`, `header` or `cookie`), `pointer` (an [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901.html) JSON Pointer within that location, such as `#/pets/0/lives`; `#` for a body that is not valid JSON) and `detail` (the validation message). For example, a request body whose first pet is a cat with `lives` set to 10 gets:
+Request validation failures return 422 with the detail `Request validation failed.` and an `errors` extension member, which the OpenAPI schema documents as `ValidationProblem`. Each entry names one invalid input: `location` (`body`, `query`, `path`, `header` or `cookie`), `pointer` (an [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901.html) JSON Pointer within that location, such as `#/transfers/0/selling_price`; `#` for a body that is not valid JSON) and `detail` (the validation message). For example, `GET /api/projections?gameweek=39`, whose `gameweek` query parameter is limited to 1 to 38, gets:
 
 ```json
 {
@@ -92,9 +93,9 @@ Request validation failures return 422 with the detail `Request validation faile
   "detail": "Request validation failed.",
   "errors": [
     {
-      "detail": "Input should be less than or equal to 9",
-      "pointer": "#/pets/0/lives",
-      "location": "body"
+      "detail": "Input should be less than or equal to 38",
+      "pointer": "#/gameweek",
+      "location": "query"
     }
   ]
 }
@@ -163,9 +164,9 @@ If you keep the database in a host directory instead of the named volume (see Da
 | 1 | `docker compose down --volumes` | Stops the container and deletes the data volume. |
 | 2 | `docker compose run --rm --no-deps -T app python -m app.restore < app-backup.db` | Creates a fresh, correctly owned volume, loads the snapshot into it and publishes no ports. |
 | 3 | `docker compose up -d` | Starts the service. If step 2 failed, do not run this step: starting the service would create a new empty database, and restore would then refuse. Fix the cause and run step 2 again. |
-| 4 | Wait until `docker compose ps` shows `healthy`, then open `http://<docker-host>:<HOST_PORT>/api/owners`, or the application's own pages | Confirms the recovered data. |
+| 4 | Wait until `docker compose ps` shows `healthy`, then open `http://<docker-host>:<HOST_PORT>/` | Confirms the recovered data. |
 
-`restore` refuses to overwrite an existing database and rejects input that is empty or not an intact SQLite database. In each case it exits with status 1 and leaves nothing behind.
+`restore` refuses to overwrite an existing database and rejects input that is empty or not an intact SQLite database. In each case it exits with status 1 and leaves nothing behind. A restored database must be started with the same `PREMONITION_MASTER_KEY` it was backed up under; otherwise `GET /api/auth/status` reports `KEY_MISMATCH` and stored credentials stay unreadable until the right key is set.
 
 ### Behind a reverse proxy
 

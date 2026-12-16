@@ -59,9 +59,21 @@ def test_an_upgrade_gathers_statistics_for_the_query_planner(
 ):
     command.upgrade(alembic_config, "head")
     with closing(sqlite3.connect(settings.database_path)) as db, db:
-        db.execute("INSERT INTO owner (id, name) VALUES (1, 'Ada')")
-        db.execute("INSERT INTO pet (owner_id, kind, name) VALUES (1, 'dog', 'Rex')")
+        db.execute(
+            "INSERT INTO gameweek (id, name, deadline_time, is_current, is_next,"
+            " finished, data_checked) VALUES (1, 'Gameweek 1', '2026-08-15 10:00:00',"
+            " 0, 0, 0, 0)"
+        )
+        db.execute(
+            "INSERT INTO team (id, name, short_name) VALUES"
+            " (1, 'Arsenal', 'ARS'), (2, 'Chelsea', 'CHE')"
+        )
+        db.execute(
+            "INSERT INTO fixture (id, gameweek_id, team_h_id, team_a_id, kickoff_time,"
+            " started, finished_provisional, finished) VALUES"
+            " (1, 1, 1, 2, NULL, 0, 0, 0)"
+        )
     command.upgrade(alembic_config, "head")
-    assert query("SELECT idx FROM sqlite_stat1 WHERE tbl = 'pet'") == [
-        ("ix_pet_owner_id",)
+    assert query("SELECT idx FROM sqlite_stat1 WHERE tbl = 'fixture'") == [
+        ("ix_fixture_gameweek_id",)
     ]

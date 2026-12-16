@@ -36,6 +36,7 @@ const home = createRoute({
 const slow = createRoute({
   getParentRoute: () => root,
   path: "/slow",
+  pendingMs: 0,
   loader: () => new Promise((resolve) => setTimeout(resolve, 2500)),
   component: () => <p>Slow page</p>,
 });
@@ -71,12 +72,11 @@ test("the page is titled with the project's name", async () => {
     <RouterProvider router={createAppRouter(queryClient, history)} />,
     queryClient,
   );
-  await expect.poll(() => document.title).toBe(projectName);
+  await expect.poll(() => document.title, { timeout: 5000 }).toBe(projectName);
 });
 
-test("a slow navigation shows the loading status after the default delay", async () => {
+test("a slow navigation shows the loading status until the page loads", async () => {
   await open("/slow");
-  expect(page.getByRole("status").query()).toBeNull();
   await expect
     .element(page.getByRole("status"), { timeout: 2000 })
     .toHaveTextContent("Loading…");

@@ -12,8 +12,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app.db import EngineDep, SessionFactoryDep
+from app.fpl.models import Gameweek
 from app.http_client import HttpClientDep
-from app.owners.models import Owner
 from app.scheduler.jobs import register_jobs
 from app.scheduler.lifespan import SchedulerDep
 from app.settings import get_settings
@@ -43,7 +43,17 @@ def test_runs_in_progress_finish_before_what_they_use_closes(app, session_factor
             started.wait(timeout=5)
             time.sleep(0.5)
             with app_session_factory.begin() as session:
-                session.add(Owner(name="Finished in progress"))
+                session.add(
+                    Gameweek(
+                        id=1,
+                        name="Finished in progress",
+                        deadline_time=datetime(2026, 8, 15, 17, 30, tzinfo=UTC),
+                        is_current=False,
+                        is_next=True,
+                        finished=False,
+                        data_checked=False,
+                    )
+                )
             # dispose() replaces the pool.
             disposed.append(engine.pool is not pool)
 
@@ -60,7 +70,7 @@ def test_runs_in_progress_finish_before_what_they_use_closes(app, session_factor
     with TestClient(app):
         started.wait(timeout=5)
     with session_factory() as session:
-        assert session.scalars(select(Owner.name)).all() == ["Finished in progress"]
+        assert session.scalars(select(Gameweek.name)).all() == ["Finished in progress"]
     assert (disposed, closed) == ([False], [False])
     assert order == ["finished", "closed"]
 
