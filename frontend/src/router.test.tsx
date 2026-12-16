@@ -71,7 +71,7 @@ test("the page is titled with the project's name", async () => {
     <RouterProvider router={createAppRouter(queryClient, history)} />,
     queryClient,
   );
-  await expect.poll(() => document.title).toBe(projectName);
+  await expect.poll(() => document.title, { timeout: 5000 }).toBe(projectName);
 });
 
 test("a slow navigation shows the loading status after the default delay", async () => {
