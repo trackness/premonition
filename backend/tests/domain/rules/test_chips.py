@@ -29,19 +29,7 @@ def test_a_chip_played_in_a_half_is_gone_for_that_half_only():
     played = [ChipPlay(Chip.WILDCARD, 5)]
     assert Chip.WILDCARD not in remaining_chips(10, played)
     assert Chip.WILDCARD in remaining_chips(20, played)
-
-
-def test_set_one_does_not_carry_into_set_two():
-    played = [
-        ChipPlay(chip, 20)
-        for chip in (
-            Chip.WILDCARD,
-            Chip.FREE_HIT,
-            Chip.BENCH_BOOST,
-            Chip.TRIPLE_CAPTAIN,
-        )
-    ]
-    assert remaining_chips(21, played) == frozenset()
+    assert remaining_chips(21, [ChipPlay(chip, 20) for chip in Chip]) == frozenset()
 
 
 @pytest.mark.parametrize(
