@@ -130,6 +130,15 @@ def validate_starting_xi(positions: Sequence[Position]) -> tuple[Violation, ...]
                 f"expected 1 goalkeeper, got {goalkeepers}",
             )
         )
+    per_position = Counter(positions)
+    violations.extend(
+        Violation(
+            ViolationCode.FORMATION,
+            f"{position.name} needs at least {minimum}, got {per_position[position]}",
+        )
+        for position, minimum in MIN_OUTFIELD_STARTERS.items()
+        if per_position[position] < minimum
+    )
     return tuple(violations)
 
 
