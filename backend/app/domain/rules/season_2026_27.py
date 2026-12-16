@@ -2,7 +2,7 @@ from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
-from enum import IntEnum, StrEnum
+from enum import IntEnum, StrEnum, auto
 from types import MappingProxyType
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -23,27 +23,27 @@ class Chip(StrEnum):
 
 
 class ViolationCode(StrEnum):
-    SQUAD_SIZE = "squad_size"
-    DUPLICATE_PLAYER = "duplicate_player"
-    POSITION_QUOTA = "position_quota"
-    CLUB_LIMIT = "club_limit"
-    STARTER_COUNT = "starter_count"
-    GOALKEEPER_COUNT = "goalkeeper_count"
-    FORMATION = "formation"
-    INVALID_GAMEWEEK = "invalid_gameweek"
-    CHIP_UNAVAILABLE = "chip_unavailable"
-    ONE_CHIP_PER_GAMEWEEK = "one_chip_per_gameweek"
-    FREE_HIT_GAMEWEEK_ONE = "free_hit_gameweek_one"
-    CONSECUTIVE_FREE_HIT = "consecutive_free_hit"
-    WRONG_GAMEWEEK = "wrong_gameweek"
-    CHIP_NOT_ALLOWED = "chip_not_allowed"
-    NO_TRANSFERS = "no_transfers"
-    INVALID_PRICE = "invalid_price"
-    PICK_SLOTS = "pick_slots"
-    UNKNOWN_PLAYER = "unknown_player"
-    CAPTAINCY = "captaincy"
-    CAPTAIN_ON_BENCH = "captain_on_bench"
-    SLOT_POSITION = "slot_position"
+    SQUAD_SIZE = auto()
+    DUPLICATE_PLAYER = auto()
+    POSITION_QUOTA = auto()
+    CLUB_LIMIT = auto()
+    STARTER_COUNT = auto()
+    GOALKEEPER_COUNT = auto()
+    FORMATION = auto()
+    INVALID_GAMEWEEK = auto()
+    CHIP_UNAVAILABLE = auto()
+    ONE_CHIP_PER_GAMEWEEK = auto()
+    FREE_HIT_GAMEWEEK_ONE = auto()
+    CONSECUTIVE_FREE_HIT = auto()
+    WRONG_GAMEWEEK = auto()
+    CHIP_NOT_ALLOWED = auto()
+    NO_TRANSFERS = auto()
+    INVALID_PRICE = auto()
+    PICK_SLOTS = auto()
+    UNKNOWN_PLAYER = auto()
+    CAPTAINCY = auto()
+    CAPTAIN_ON_BENCH = auto()
+    SLOT_POSITION = auto()
 
 
 @dataclass(frozen=True, slots=True)
