@@ -351,23 +351,13 @@ def test_leak_overrides_set_85_12_or_0_minutes(model_engine, parents):
             insert(connection, "leak_override", minutes=accepted)
 
 
-def test_free_transfers_stay_within_zero_to_five(engine):
-    with engine.begin() as connection:
-        connection.execute(
-            text(
-                "INSERT INTO gameweek (id, name, deadline_time, is_current, is_next,"
-                " finished, data_checked) VALUES (1, 'Gameweek 1',"
-                " '2026-08-01T00:00:00+00:00', 0, 0, 0, 0)"
-            )
-        )
-    with pytest.raises(IntegrityError), engine.begin() as connection:
-        connection.execute(
-            text(
-                "INSERT INTO squad_snapshot (entry_id, gameweek_id, fetched_at, bank,"
-                " free_transfers, picks, chips, state_hash) VALUES (1, 1,"
-                " '2026-08-01T00:00:00+00:00', 0, 6, '[]', '{}', 'h')"
-            )
-        )
+@pytest.mark.parametrize("free_transfers", [-1, 6])
+def test_free_transfers_stay_within_zero_to_five(model_engine, parents, free_transfers):
+    with (
+        pytest.raises(IntegrityError, match="CHECK constraint failed"),
+        model_engine.begin() as connection,
+    ):
+        insert(connection, "squad_snapshot", free_transfers=free_transfers)
 
 
 def test_money_columns_are_integers():
