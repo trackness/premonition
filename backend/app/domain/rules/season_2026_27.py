@@ -157,7 +157,7 @@ def selling_price(purchase_price: int, now_cost: int) -> int:
 
 MAX_FREE_TRANSFERS = 5
 HIT_COST = 4
-UNLIMITED_TRANSFER_CHIPS = frozenset({Chip.WILDCARD, Chip.FREE_HIT})
+TRANSFER_CHIPS = frozenset({Chip.WILDCARD, Chip.FREE_HIT})
 
 
 def _check_transfer_counts(banked: int, transfers: int) -> None:
@@ -169,7 +169,7 @@ def _check_transfer_counts(banked: int, transfers: int) -> None:
 
 def next_free_transfers(banked: int, transfers: int, chip: Chip | None) -> int:
     _check_transfer_counts(banked, transfers)
-    if chip in UNLIMITED_TRANSFER_CHIPS:
+    if chip in TRANSFER_CHIPS:
         return banked
     used = min(transfers, banked)
     return min(MAX_FREE_TRANSFERS, banked - used + 1)
@@ -177,7 +177,7 @@ def next_free_transfers(banked: int, transfers: int, chip: Chip | None) -> int:
 
 def hit_cost(banked: int, transfers: int, chip: Chip | None) -> int:
     _check_transfer_counts(banked, transfers)
-    if chip in UNLIMITED_TRANSFER_CHIPS:
+    if chip in TRANSFER_CHIPS:
         return 0
     return HIT_COST * max(0, transfers - banked)
 
@@ -257,7 +257,6 @@ def validate_chip_play(
     return tuple(violations)
 
 
-TRANSFER_CHIPS = frozenset({Chip.WILDCARD, Chip.FREE_HIT})
 TEAM_CHIPS = frozenset({Chip.BENCH_BOOST, Chip.TRIPLE_CAPTAIN})
 CONFIRMATION_PHRASES: Mapping[Chip, str] = MappingProxyType(
     {Chip.WILDCARD: "CONFIRM WILDCARD", Chip.FREE_HIT: "CONFIRM FREE HIT"}
