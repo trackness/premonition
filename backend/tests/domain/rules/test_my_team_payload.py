@@ -213,3 +213,17 @@ def test_team_violations_follow_the_code_order():
         ViolationCode.CHIP_NOT_ALLOWED,
         ViolationCode.CAPTAINCY,
     )
+
+
+def test_unknown_players_are_reported_by_id():
+    team = with_pick(picks(), 15, element=16)
+    known = {
+        element: position for element, position in POSITIONS.items() if element != 9
+    }
+
+    violations = validate_my_team_payload(payload(team), known)
+
+    assert [violation.detail for violation in violations] == [
+        "player 9 is not known",
+        "player 16 is not known",
+    ]

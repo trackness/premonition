@@ -526,7 +526,7 @@ def validate_my_team_payload(
         )
     violations.extend(
         Violation(ViolationCode.UNKNOWN_PLAYER, f"player {element} is not known")
-        for element in sorted(elements - positions.keys())
+        for element in elements - positions.keys()
     )
     captains = [pick for pick in payload.picks if pick.is_captain]
     vices = [pick for pick in payload.picks if pick.is_vice_captain]
