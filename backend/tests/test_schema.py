@@ -3,7 +3,9 @@ from typing import Any
 
 import pytest
 from sqlalchemy import Connection, Engine, Integer, func, inspect, select, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SAWarning
+from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import FlushError
 
 import app.auth.models
 import app.automation.models
@@ -18,7 +20,15 @@ from app.automation.models import AutoApplyMode, RuleAction
 from app.db import Base, get_engine, get_session_factory
 from app.domain.rules.season_2026_27 import Chip, Position
 from app.execution.models import ExecutionAudit, ExecutionOutcome
-from app.fpl.models import LeagueType, Player, SquadSnapshot, Team
+from app.fpl.models import (
+    Fixture,
+    Gameweek,
+    League,
+    LeagueType,
+    Player,
+    SquadSnapshot,
+    Team,
+)
 from app.notifications.models import Severity, SinkKind
 from app.projections.models import LeakKind, LeakSource, ProjectionSource
 from app.settings import Settings
@@ -510,6 +520,22 @@ def test_only_these_columns_accept_null(model_engine):
         ("squad_snapshot", "active_chip"),
         ("squad_snapshot", "pre_fh_picks"),
     }
+
+
+@pytest.mark.parametrize("model", [Team, Gameweek, Player, Fixture, League])
+def test_a_row_without_its_fpl_id_is_refused(model_engine, parents, model):
+    row = {
+        column: datetime.fromisoformat(value) if value == T else value
+        for column, value in ROWS[model.__tablename__].items()
+        if column != "id"
+    }
+    with Session(model_engine) as session:
+        session.add(model(**row))
+        with (
+            pytest.warns(SAWarning, match="no explicit value is passed"),
+            pytest.raises(FlushError, match="NULL identity key"),
+        ):
+            session.flush()
 
 
 def test_money_columns_are_integers():
