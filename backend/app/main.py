@@ -22,6 +22,7 @@ from app.scheduler.jobs import register_jobs
 from app.scheduler.lifespan import run_scheduler
 from app.settings import get_settings
 from app.solver.router import router as solver_router
+from app.sync.router import router as sync_router
 from app.telemetry import add_telemetry, instrument_clients
 
 
@@ -60,6 +61,7 @@ def create_app() -> FastAPI:
     app.include_router(projections_router)
     app.include_router(runtime_config_router)
     app.include_router(solver_router)
+    app.include_router(sync_router)
     if settings.static_dir is not None:
         add_frontend(app, settings.static_dir)
     return app
