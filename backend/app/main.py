@@ -1,6 +1,7 @@
 from fastapi import Depends, FastAPI
 
 from app import health
+from app.auth.vault import get_vault
 from app.frontend import add_frontend
 from app.http_client import add_outbound_error_handlers
 from app.logging import configure_logging
@@ -27,6 +28,7 @@ def create_app() -> FastAPI:
             # First, so that a bad value stops the start before any job runs.
             Depends(get_frontend_telemetry_settings, scope="lifespan"),
             Depends(instrument_clients, scope="lifespan"),
+            Depends(get_vault, scope="lifespan"),
             # In this order, so that runs finish before what the jobs use closes.
             Depends(register_jobs, scope="lifespan"),
             Depends(run_scheduler, scope="lifespan"),

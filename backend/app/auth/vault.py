@@ -1,12 +1,18 @@
 import base64
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Self
+from typing import Annotated, Self
 
 from cryptography.fernet import Fernet, MultiFernet
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from fastapi import Depends
+
+from app.auth.models import VaultKey
+from app.db import SessionFactoryDep
+from app.settings import SettingsDep
 
 
 class VaultStatus(StrEnum):
@@ -57,3 +63,23 @@ class Vault:
 
     def decrypt(self, token: bytes) -> str:
         return self._ready_fernet().decrypt(token).decode()
+
+
+def get_vault(settings: SettingsDep, session_factory: SessionFactoryDep) -> Vault:
+    secrets = settings.master_keys()
+    vault = Vault.from_secrets(secrets)
+    if not secrets:
+        return vault
+    with session_factory.begin() as session:
+        if session.get(VaultKey, 1) is None:
+            session.add(
+                VaultKey(
+                    id=1,
+                    key_fingerprint=key_fingerprint(secrets[0]),
+                    created_at=datetime.now(UTC),
+                )
+            )
+    return vault
+
+
+VaultDep = Annotated[Vault, Depends(get_vault, scope="lifespan")]
