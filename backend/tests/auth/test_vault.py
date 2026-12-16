@@ -1,7 +1,9 @@
 import re
 
 import pytest
+from sqlalchemy import select
 
+from app.auth.models import VaultKey
 from app.auth.vault import (
     Vault,
     VaultStatus,
@@ -12,6 +14,12 @@ from app.auth.vault import (
 
 OLD_KEY = "o" * 32
 NEW_KEY = "n" * 32
+
+
+@pytest.fixture
+def master_key(monkeypatch):
+    """The app starts under NEW_KEY: request this before `settings` or `client`."""
+    monkeypatch.setenv("PREMONITION_MASTER_KEY", NEW_KEY)
 
 
 def test_encrypted_text_decrypts():
@@ -44,3 +52,9 @@ def test_without_a_key_the_vault_refuses_work():
         vault.encrypt("an access token")
     with pytest.raises(VaultUnavailable):
         vault.decrypt(Vault.from_secrets([NEW_KEY]).encrypt("an access token"))
+
+
+def test_first_start_records_the_fingerprint(master_key, client, session_factory):
+    with session_factory() as session:
+        stored = session.scalars(select(VaultKey.key_fingerprint)).all()
+    assert stored == [key_fingerprint(NEW_KEY)]
