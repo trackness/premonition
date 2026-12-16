@@ -75,3 +75,14 @@ test("the submit button is disabled while the request is pending", async () => {
   resolve(null);
   await expect.element(save).toHaveAttribute("aria-disabled", "false");
 });
+
+test("a client error shows at its labelled field", async () => {
+  await render(<TransferForm submit={() => Promise.resolve(null)} />);
+  await page.getByLabelText("Selling price").fill("0");
+  await page.getByRole("button", { name: "Save" }).click();
+  const field = page.getByLabelText("Selling price");
+  await expect.element(field).toHaveAttribute("aria-invalid", "true");
+  await expect
+    .element(field)
+    .toHaveAccessibleDescription("Too small: expected number to be >0");
+});
