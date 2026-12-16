@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, tzinfo
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -59,12 +59,27 @@ def test_utc_datetime_stores_iso_8601_utc_text(engine, stamp):
     assert raw == "2026-08-22T11:00:00+00:00"
 
 
-def test_utc_datetime_rejects_naive_values(engine, stamp):
+class NoOffset(tzinfo):
+    def utcoffset(self, dt: datetime | None) -> None:
+        return None
+
+    def dst(self, dt: datetime | None) -> None:
+        return None
+
+    def tzname(self, dt: datetime | None) -> None:
+        return None
+
+
+@pytest.mark.parametrize(
+    "value",
+    [datetime(2026, 8, 22, 12, 0), datetime(2026, 8, 22, 12, 0, tzinfo=NoOffset())],
+)
+def test_utc_datetime_rejects_values_without_an_offset(engine, stamp, value):
     with (
         pytest.raises(StatementError, match="timezone-aware"),
         engine.begin() as connection,
     ):
-        connection.execute(insert(stamp).values(id=1, at=datetime(2026, 8, 22, 12, 0)))
+        connection.execute(insert(stamp).values(id=1, at=value))
 
 
 def test_utc_datetime_reads_back_aware_utc(engine, stamp):
