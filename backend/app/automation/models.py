@@ -32,11 +32,6 @@ class AutoApplyPolicy(Base):
     __tablename__ = "auto_apply_policy"
     __table_args__ = (
         CheckConstraint("id = 1", name="singleton"),
-        CheckConstraint(
-            "window_end_minutes >= 2 AND window_start_minutes <= 120"
-            " AND window_end_minutes < window_start_minutes",
-            name="window",
-        ),
         CheckConstraint("max_hits BETWEEN 0 AND 3", name="max_hits"),
     )
 

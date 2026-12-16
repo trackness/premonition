@@ -304,6 +304,29 @@ def test_scheduled_rules_run_after_a_positive_offset(model_engine):
         insert(connection, "scheduled_rule", offset_minutes=1)
 
 
+def test_the_auto_apply_window_closes_after_it_opens(model_engine):
+    for start, end in ((121, 2), (120, 1), (10, 10)):
+        with (
+            pytest.raises(IntegrityError, match="CHECK constraint failed"),
+            model_engine.begin() as connection,
+        ):
+            insert(
+                connection,
+                "auto_apply_policy",
+                window_start_minutes=start,
+                window_end_minutes=end,
+            )
+    for start, end in ((120, 2), (3, 2)):
+        with model_engine.connect() as connection:
+            insert(
+                connection,
+                "auto_apply_policy",
+                window_start_minutes=start,
+                window_end_minutes=end,
+            )
+            connection.rollback()
+
+
 def test_free_transfers_stay_within_zero_to_five(engine):
     with engine.begin() as connection:
         connection.execute(
