@@ -96,3 +96,15 @@ def test_a_mismatched_vault_refuses_work(master_key, settings, session_factory):
         vault.encrypt("an access token")
     with pytest.raises(VaultUnavailable):
         vault.decrypt(Vault.from_secrets([NEW_KEY]).encrypt("an access token"))
+
+
+def test_starting_without_a_key_does_not_fail(client, settings, session_factory, logs):
+    assert client.get("/healthz").status_code == 200
+    assert get_vault(settings, session_factory).status is VaultStatus.MISSING_KEY
+    assert not [event for event in logs() if event["level"] == "warning"]
+
+    record_fingerprint(session_factory, OLD_KEY)
+    assert get_vault(settings, session_factory).status is VaultStatus.MISSING_KEY
+    [event] = [event for event in logs() if event["level"] == "warning"]
+    assert event["event"] == "vault key missing"
+    assert event["stored_fingerprint"] == key_fingerprint(OLD_KEY)
