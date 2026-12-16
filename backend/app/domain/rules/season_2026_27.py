@@ -270,7 +270,7 @@ def validate_chip_plan(plays: Sequence[ChipPlay]) -> tuple[Violation, ...]:
     """
     violations: list[Violation] = []
     used: set[tuple[Chip, int]] = set()
-    for play in plays:
+    for play in sorted(plays, key=lambda play: play.gameweek):
         chip_in_half = (play.chip, chip_half(play.gameweek))
         if chip_in_half in used:
             violations.append(
