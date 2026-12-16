@@ -560,13 +560,6 @@ export type DemoSeasonErrors = {
 
 export type DemoSeasonError = DemoSeasonErrors[keyof DemoSeasonErrors];
 
-export type DemoSeasonResponses = {
-    /**
-     * Successful Response
-     */
-    200: unknown;
-};
-
 export type ListGameweeksData = {
     body?: never;
     path?: never;

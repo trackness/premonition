@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { AuthStatusData, AuthStatusErrors, AuthStatusResponses, DashboardSummaryData, DashboardSummaryErrors, DashboardSummaryResponses, DemoSeasonData, DemoSeasonErrors, DemoSeasonResponses, HealthzData, HealthzErrors, HealthzResponses, ListCalibrationLedgerData, ListCalibrationLedgerErrors, ListCalibrationLedgerResponses, ListCollectorSnapshotsData, ListCollectorSnapshotsErrors, ListCollectorSnapshotsResponses, ListExecutionAuditData, ListExecutionAuditErrors, ListExecutionAuditResponses, ListGameweeksData, ListGameweeksErrors, ListGameweeksResponses, ListNotificationSinksData, ListNotificationSinksErrors, ListNotificationSinksResponses, ListProjectionsData, ListProjectionsErrors, ListProjectionsResponses, ListScheduledRulesData, ListScheduledRulesErrors, ListScheduledRulesResponses, ListSolveRunsData, ListSolveRunsErrors, ListSolveRunsResponses } from './types.gen';
+import type { AuthStatusData, AuthStatusErrors, AuthStatusResponses, DashboardSummaryData, DashboardSummaryErrors, DashboardSummaryResponses, DemoSeasonData, DemoSeasonErrors, HealthzData, HealthzErrors, HealthzResponses, ListCalibrationLedgerData, ListCalibrationLedgerErrors, ListCalibrationLedgerResponses, ListCollectorSnapshotsData, ListCollectorSnapshotsErrors, ListCollectorSnapshotsResponses, ListExecutionAuditData, ListExecutionAuditErrors, ListExecutionAuditResponses, ListGameweeksData, ListGameweeksErrors, ListGameweeksResponses, ListNotificationSinksData, ListNotificationSinksErrors, ListNotificationSinksResponses, ListProjectionsData, ListProjectionsErrors, ListProjectionsResponses, ListScheduledRulesData, ListScheduledRulesErrors, ListScheduledRulesResponses, ListSolveRunsData, ListSolveRunsErrors, ListSolveRunsResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -46,7 +46,7 @@ export const listExecutionAudit = <ThrowOnError extends boolean = false>(options
 /**
  * Demo Season
  */
-export const demoSeason = <ThrowOnError extends boolean = false>(options?: Options<DemoSeasonData, ThrowOnError>): RequestResult<DemoSeasonResponses, DemoSeasonErrors, ThrowOnError> => (options?.client ?? client).get<DemoSeasonResponses, DemoSeasonErrors, ThrowOnError>({ url: '/api/fixtures/demo-season', ...options });
+export const demoSeason = <ThrowOnError extends boolean = false>(options?: Options<DemoSeasonData, ThrowOnError>): RequestResult<unknown, DemoSeasonErrors, ThrowOnError> => (options?.client ?? client).get<unknown, DemoSeasonErrors, ThrowOnError>({ url: '/api/fixtures/demo-season', ...options });
 
 /**
  * List Gameweeks
