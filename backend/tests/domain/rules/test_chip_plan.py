@@ -91,3 +91,21 @@ def test_a_play_outside_the_season_is_reported():
         )
         == invalid * 2
     )
+
+
+def test_violations_are_ordered_by_gameweek_then_code():
+    plan = [
+        ChipPlay(Chip.WILDCARD, 40),
+        ChipPlay(Chip.FREE_HIT, 21),
+        ChipPlay(Chip.BENCH_BOOST, 12),
+        ChipPlay(Chip.FREE_HIT, 20),
+        ChipPlay(Chip.TRIPLE_CAPTAIN, 12),
+        ChipPlay(Chip.FREE_HIT, 1),
+    ]
+    assert codes(validate_chip_plan(plan)) == (
+        ViolationCode.FREE_HIT_GAMEWEEK_ONE,
+        ViolationCode.ONE_CHIP_PER_GAMEWEEK,
+        ViolationCode.CHIP_UNAVAILABLE,
+        ViolationCode.CONSECUTIVE_FREE_HIT,
+        ViolationCode.INVALID_GAMEWEEK,
+    )
