@@ -401,6 +401,21 @@ def test_enum_columns_accept_exactly_their_values(
             insert(connection, table, **{column: "bogus"})
 
 
+def test_natural_keys_are_unique(model_engine, parents):
+    keyed = ("execution_audit", "rival", "player_projection")
+    with model_engine.begin() as connection:
+        for table in keyed:
+            insert(connection, table)
+    for table in keyed:
+        with (
+            pytest.raises(IntegrityError, match="UNIQUE constraint failed"),
+            model_engine.begin() as connection,
+        ):
+            insert(connection, table)
+    with model_engine.begin() as connection:
+        insert(connection, "rival", entry_id=8)
+
+
 def test_money_columns_are_integers():
     assert isinstance(Player.__table__.c.now_cost.type, Integer)
     assert isinstance(SquadSnapshot.__table__.c.bank.type, Integer)
