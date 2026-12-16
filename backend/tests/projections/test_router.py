@@ -1,5 +1,7 @@
 from datetime import UTC, datetime
 
+import pytest
+
 from app.fpl.models import Gameweek, Player, Team
 from app.projections.models import PlayerProjection, ProjectionSource
 
@@ -10,8 +12,9 @@ def test_projections_are_empty_before_the_first_projection(client):
     assert response.json() == []
 
 
-def test_projections_reject_gameweek_39(client):
-    response = client.get("/api/projections", params={"gameweek": 39})
+@pytest.mark.parametrize("gameweek", [0, 39])
+def test_projections_reject_a_gameweek_outside_the_season(client, gameweek):
+    response = client.get("/api/projections", params={"gameweek": gameweek})
     assert response.status_code == 422
     assert response.headers["content-type"] == "application/problem+json"
     assert response.json()["errors"][0]["location"] == "query"
