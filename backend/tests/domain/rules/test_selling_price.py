@@ -14,3 +14,9 @@ def test_a_rise_keeps_half_the_profit_rounded_down(purchase_price, now_cost, exp
 @pytest.mark.parametrize(("purchase_price", "now_cost"), [(50, 48), (50, 50)])
 def test_a_fall_or_no_change_sells_at_the_current_price(purchase_price, now_cost):
     assert selling_price(purchase_price, now_cost) == now_cost
+
+
+@pytest.mark.parametrize(("purchase_price", "now_cost"), [(0, 50), (50, -1)])
+def test_prices_must_be_positive(purchase_price, now_cost):
+    with pytest.raises(ValueError):
+        selling_price(purchase_price, now_cost)
