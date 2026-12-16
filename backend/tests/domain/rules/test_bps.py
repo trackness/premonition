@@ -79,3 +79,8 @@ def test_players_who_did_not_appear_get_no_bonus():
 def test_negative_event_counts_are_rejected(field):
     with pytest.raises(ValueError, match="event counts must not be negative"):
         rebalanced_bps(BpsEvents(**{field: -1}))
+
+
+def test_negative_minutes_are_rejected():
+    with pytest.raises(ValueError, match="minutes must not be negative"):
+        match_bonus([MatchBps(player_id=1, minutes=-1, bps=10)])
