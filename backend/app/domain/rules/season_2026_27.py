@@ -269,3 +269,14 @@ def is_reversible(chip: Chip) -> bool:
 
 def confirmation_phrase(chip: Chip) -> str | None:
     return CONFIRMATION_PHRASES.get(chip)
+
+
+DEFENSIVE_CONTRIBUTION_POINTS = 2
+DEFENDER_CBIT_THRESHOLD = 10
+CBIRT_THRESHOLD = 12
+
+
+def defensive_contribution_points(
+    position: Position, cbit: int, recoveries: int
+) -> int:
+    return DEFENSIVE_CONTRIBUTION_POINTS if cbit >= DEFENDER_CBIT_THRESHOLD else 0
