@@ -47,3 +47,12 @@ def test_a_lineup_has_eleven_starters():
 )
 def test_a_lineup_has_exactly_one_goalkeeper(positions):
     assert ViolationCode.GOALKEEPER_COUNT in codes(validate_starting_xi(positions))
+
+
+@pytest.mark.parametrize(
+    ("defenders", "midfielders", "forwards"),
+    [(2, 5, 3), (5, 1, 4), (4, 6, 0)],
+)
+def test_outfield_minimums_hold(defenders, midfielders, forwards):
+    violations = validate_starting_xi(lineup(defenders, midfielders, forwards))
+    assert ViolationCode.FORMATION in codes(violations)
