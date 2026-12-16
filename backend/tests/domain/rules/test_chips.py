@@ -56,3 +56,9 @@ def test_one_chip_per_gameweek():
         Chip.BENCH_BOOST, 12, [ChipPlay(Chip.TRIPLE_CAPTAIN, 12)]
     )
     assert codes(violations) == {ViolationCode.ONE_CHIP_PER_GAMEWEEK}
+
+
+def test_no_free_hit_in_gameweek_one():
+    assert codes(validate_chip_play(Chip.FREE_HIT, 1, [])) == {
+        ViolationCode.FREE_HIT_GAMEWEEK_ONE
+    }
