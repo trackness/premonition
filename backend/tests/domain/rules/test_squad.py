@@ -42,3 +42,12 @@ def test_a_player_may_appear_once():
     )
 
     assert ViolationCode.DUPLICATE_PLAYER in codes(validate_squad(squad))
+
+
+def test_a_squad_needs_two_five_five_three():
+    squad = make_squad(gk=3, defenders=4)
+
+    violations = validate_squad(squad)
+
+    assert codes(violations) == {ViolationCode.POSITION_QUOTA}
+    assert {violation.detail.split()[0] for violation in violations} == {"GK", "DEF"}
