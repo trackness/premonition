@@ -63,3 +63,19 @@ def test_players_who_did_not_appear_get_no_bonus():
         MatchBps(player_id=5, minutes=90, bps=10),
     ]
     assert match_bonus(players) == {2: 3, 3: 2, 4: 1}
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "cbi",
+        "times_tackled",
+        "saves",
+        "saves_inside_box",
+        "big_chance_saves",
+        "penalty_saves",
+    ],
+)
+def test_negative_event_counts_are_rejected(field):
+    with pytest.raises(ValueError, match="event counts must not be negative"):
+        rebalanced_bps(BpsEvents(**{field: -1}))
