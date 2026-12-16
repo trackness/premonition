@@ -113,3 +113,7 @@ def test_club_limits_are_reported_by_club_id():
 def test_a_custom_budget_replaces_the_initial_one():
     assert within_budget(1050, budget=1050) is True
     assert within_budget(1051, budget=1050) is False
+
+
+def test_positions_carry_the_fpl_element_types():
+    assert [int(position) for position in Position] == [1, 2, 3, 4]
