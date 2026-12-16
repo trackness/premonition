@@ -163,6 +163,13 @@ def test_captain_and_vice_start(team):
     assert codes(violations) == {ViolationCode.CAPTAIN_ON_BENCH}
 
 
+def test_a_captain_may_start_in_slot_eleven():
+    team = with_pick(picks(), CAPTAIN_SLOT, is_captain=False)
+    team = with_pick(team, 11, is_captain=True)
+
+    assert validate_my_team_payload(payload(team), POSITIONS) == ()
+
+
 @pytest.mark.parametrize(
     ("swapped", "details"),
     [
