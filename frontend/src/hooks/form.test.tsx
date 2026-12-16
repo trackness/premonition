@@ -43,3 +43,22 @@ test("a server error shows at its field", async () => {
     .element(page.getByLabelText("Selling price"))
     .toHaveAccessibleDescription("Selling price is above the purchase price");
 });
+
+test("a form-level server error shows in the form errors", async () => {
+  await render(
+    <TransferForm
+      submit={() =>
+        rejectWith({
+          type: "about:blank",
+          title: "Conflict",
+          status: 409,
+          detail: "The deadline has passed.",
+        })
+      }
+    />,
+  );
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect
+    .element(page.getByRole("alert"))
+    .toHaveTextContent("The deadline has passed.");
+});
