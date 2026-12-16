@@ -1,5 +1,8 @@
+from datetime import UTC, datetime
+
 import pytest
 
+from app.auth.models import FplCredential
 from app.auth.vault import key_fingerprint
 
 KEY = "k" * 32
@@ -28,3 +31,9 @@ def test_auth_status_reports_the_vault(master_key, client, status, fingerprint):
         "key_fingerprint": fingerprint,
         "entry_id": None,
     }
+
+
+def test_auth_status_names_the_fpl_entry(client, session_factory):
+    with session_factory.begin() as session:
+        session.add(FplCredential(id=1, entry_id=1234, updated_at=datetime.now(UTC)))
+    assert client.get("/api/auth/status").json()["entry_id"] == 1234
