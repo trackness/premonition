@@ -1,4 +1,5 @@
 import re
+from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy import select
@@ -9,6 +10,7 @@ from app.auth.vault import (
     VaultStatus,
     VaultUnavailable,
     derive_fernet_key,
+    get_vault,
     key_fingerprint,
 )
 
@@ -58,3 +60,32 @@ def test_first_start_records_the_fingerprint(master_key, client, session_factory
     with session_factory() as session:
         stored = session.scalars(select(VaultKey.key_fingerprint)).all()
     assert stored == [key_fingerprint(NEW_KEY)]
+
+
+def stored_fingerprints(session_factory) -> list[str]:
+    with session_factory() as session:
+        return list(session.scalars(select(VaultKey.key_fingerprint)))
+
+
+def record_fingerprint(session_factory, secret: str) -> None:
+    with session_factory.begin() as session:
+        session.add(
+            VaultKey(
+                id=1,
+                key_fingerprint=key_fingerprint(secret),
+                created_at=datetime.now(UTC),
+            )
+        )
+
+
+def test_a_start_under_another_key_is_a_key_mismatch(
+    master_key, settings, session_factory, logs
+):
+    record_fingerprint(session_factory, OLD_KEY)
+    vault = get_vault(settings, session_factory)
+    assert vault.status is VaultStatus.KEY_MISMATCH
+    assert stored_fingerprints(session_factory) == [key_fingerprint(OLD_KEY)]
+    [event] = [event for event in logs() if event["event"] == "vault key mismatch"]
+    assert event["level"] == "error"
+    assert event["stored_fingerprint"] == key_fingerprint(OLD_KEY)
+    assert event["configured_fingerprints"] == [key_fingerprint(NEW_KEY)]
