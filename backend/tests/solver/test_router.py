@@ -1,5 +1,7 @@
 from datetime import UTC, datetime
 
+import pytest
+
 from app.solver.models import SolveRun, SolveStatus
 
 
@@ -25,3 +27,10 @@ def test_solve_runs_list_the_newest_first_up_to_the_limit(client, session_factor
         "started_at": None,
         "completed_at": None,
     }
+
+
+@pytest.mark.parametrize("limit", [0, 101])
+def test_solve_runs_reject_a_limit_outside_1_to_100(client, limit):
+    response = client.get("/api/solver/runs", params={"limit": limit})
+    assert response.status_code == 422
+    assert response.json()["errors"][0]["pointer"] == "#/limit"
