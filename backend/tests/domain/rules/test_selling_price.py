@@ -9,3 +9,8 @@ from app.domain.rules.season_2026_27 import selling_price
 )
 def test_a_rise_keeps_half_the_profit_rounded_down(purchase_price, now_cost, expected):
     assert selling_price(purchase_price, now_cost) == expected
+
+
+@pytest.mark.parametrize(("purchase_price", "now_cost"), [(50, 48), (50, 50)])
+def test_a_fall_or_no_change_sells_at_the_current_price(purchase_price, now_cost):
+    assert selling_price(purchase_price, now_cost) == now_cost
