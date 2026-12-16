@@ -230,4 +230,11 @@ def validate_chip_play(
                 f"a chip is already played in gameweek {gameweek}",
             )
         )
+    if chip is Chip.FREE_HIT and gameweek == FIRST_GAMEWEEK:
+        violations.append(
+            Violation(
+                ViolationCode.FREE_HIT_GAMEWEEK_ONE,
+                "free hit cannot be played in gameweek 1",
+            )
+        )
     return tuple(violations)
