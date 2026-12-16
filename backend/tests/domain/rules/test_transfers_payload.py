@@ -4,6 +4,7 @@ from app.domain.rules.season_2026_27 import (
     Chip,
     Transfer,
     TransfersPayload,
+    ViolationCode,
     validate_transfers_payload,
 )
 
@@ -27,3 +28,15 @@ def payload(
 @pytest.mark.parametrize("chip", [None, Chip.WILDCARD])
 def test_a_valid_batch_has_no_violations(chip):
     assert validate_transfers_payload(payload(chip=chip), NEXT_GAMEWEEK) == ()
+
+
+def codes(violations):
+    return {violation.code for violation in violations}
+
+
+def test_the_batch_targets_the_next_gameweek():
+    violations = validate_transfers_payload(
+        payload(event=NEXT_GAMEWEEK + 1), NEXT_GAMEWEEK
+    )
+
+    assert codes(violations) == {ViolationCode.WRONG_GAMEWEEK}
