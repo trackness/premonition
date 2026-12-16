@@ -113,3 +113,10 @@ def test_an_integer_enum_column_loads_its_enum_member(engine, ranked):
         )
     assert [position is Position.MID for position in read] == [True, True]
     assert raw == [3, 3]
+
+
+def test_a_null_integer_enum_column_stays_null(engine, ranked):
+    with engine.begin() as connection:
+        connection.execute(insert(ranked).values(id=1, position=None))
+        read = connection.execute(select(ranked.c.position)).scalar_one()
+    assert read is None
