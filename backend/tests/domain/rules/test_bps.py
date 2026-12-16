@@ -15,3 +15,7 @@ def test_being_tackled_costs_nothing():
 def test_saves_earn_two_plus_inside_box_and_big_chance():
     events = BpsEvents(saves=3, saves_inside_box=2, big_chance_saves=1)
     assert rebalanced_bps(events) == 9
+
+
+def test_a_penalty_save_is_worth_eight():
+    assert rebalanced_bps(BpsEvents(penalty_saves=1)) == 8
