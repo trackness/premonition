@@ -111,3 +111,21 @@ def test_transfer_violations_follow_the_code_order():
         ViolationCode.DUPLICATE_PLAYER,
         ViolationCode.WRONG_GAMEWEEK,
     )
+
+
+def test_repeated_players_are_reported_by_id():
+    violations = validate_transfers_payload(
+        payload(
+            transfers=(
+                Transfer(30, 21, 60, 55),
+                Transfer(30, 20, 60, 45),
+                Transfer(12, 20, 45, 45),
+            )
+        ),
+        NEXT_GAMEWEEK,
+    )
+
+    assert [violation.detail for violation in violations] == [
+        "player 20 moves 2 times",
+        "player 30 moves 2 times",
+    ]
