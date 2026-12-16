@@ -120,6 +120,21 @@ def test_starting_without_a_key_does_not_fail(client, settings, session_factory,
     assert event["stored_fingerprint"] == key_fingerprint(OLD_KEY)
 
 
+def a_credential(token: bytes) -> FplCredential:
+    return FplCredential(id=1, access_token=token, updated_at=datetime.now(UTC))
+
+
+def a_sink(token: bytes) -> NotificationSink:
+    return NotificationSink(
+        kind=SinkKind.NTFYS,
+        host="ntfy.example.com",
+        topic="premonition",
+        secret=token,
+        min_severity=Severity.INFO,
+        enabled=True,
+    )
+
+
 def test_a_rotated_key_reencrypts_secrets_and_moves_the_fingerprint(
     monkeypatch, session_factory
 ):
@@ -134,16 +149,7 @@ def test_a_rotated_key_reencrypts_secrets_and_moves_the_fingerprint(
                 updated_at=datetime.now(UTC),
             )
         )
-        session.add(
-            NotificationSink(
-                kind=SinkKind.NTFYS,
-                host="ntfy.example.com",
-                topic="premonition",
-                secret=old.encrypt("a sink secret"),
-                min_severity=Severity.INFO,
-                enabled=True,
-            )
-        )
+        session.add(a_sink(old.encrypt("a sink secret")))
     monkeypatch.setenv("PREMONITION_MASTER_KEY", f"{NEW_KEY},{OLD_KEY}")
     get_settings.cache_clear()
 
@@ -157,21 +163,6 @@ def test_a_rotated_key_reencrypts_secrets_and_moves_the_fingerprint(
     assert new.decrypt(credential.access_token) == "an access token"
     assert new.decrypt(credential.refresh_token) == "a refresh token"
     assert new.decrypt(sink.secret) == "a sink secret"
-
-
-def a_credential(token: bytes) -> FplCredential:
-    return FplCredential(id=1, access_token=token, updated_at=datetime.now(UTC))
-
-
-def a_sink(token: bytes) -> NotificationSink:
-    return NotificationSink(
-        kind=SinkKind.NTFYS,
-        host="ntfy.example.com",
-        topic="premonition",
-        secret=token,
-        min_severity=Severity.INFO,
-        enabled=True,
-    )
 
 
 @pytest.mark.parametrize(
