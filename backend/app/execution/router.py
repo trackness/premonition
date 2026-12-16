@@ -31,6 +31,6 @@ def list_execution_audit(
     return [
         ExecutionAuditOut.model_validate(entry)
         for entry in session.scalars(
-            select(ExecutionAudit).order_by(ExecutionAudit.id.desc())
+            select(ExecutionAudit).order_by(ExecutionAudit.id.desc()).limit(limit)
         )
     ]
