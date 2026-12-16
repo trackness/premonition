@@ -10,9 +10,11 @@ from cryptography.fernet import Fernet, MultiFernet
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from fastapi import Depends
+from sqlalchemy import select
 
-from app.auth.models import VaultKey
+from app.auth.models import FplCredential, VaultKey
 from app.db import SessionFactoryDep
+from app.notifications.models import NotificationSink
 from app.settings import SettingsDep
 
 logger = structlog.get_logger(__name__)
@@ -87,6 +89,21 @@ def get_vault(settings: SettingsDep, session_factory: SessionFactoryDep) -> Vaul
             logger.warning(
                 "vault key missing", stored_fingerprint=stored.key_fingerprint
             )
+        elif stored.key_fingerprint in fingerprints[1:]:
+            assert vault.fernet is not None
+            for credential in session.scalars(select(FplCredential)):
+                if credential.access_token is not None:
+                    credential.access_token = vault.fernet.rotate(
+                        credential.access_token
+                    )
+                if credential.refresh_token is not None:
+                    credential.refresh_token = vault.fernet.rotate(
+                        credential.refresh_token
+                    )
+            for sink in session.scalars(select(NotificationSink)):
+                if sink.secret is not None:
+                    sink.secret = vault.fernet.rotate(sink.secret)
+            stored.key_fingerprint = fingerprints[0]
         elif stored.key_fingerprint != fingerprints[0]:
             logger.error(
                 "vault key mismatch",
