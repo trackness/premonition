@@ -358,3 +358,10 @@ class GameweekStatus(StrEnum):
 
 def gameweek_status(data_checked: bool) -> GameweekStatus:
     return GameweekStatus.FINALIZED if data_checked else GameweekStatus.PROVISIONAL
+
+
+YELLOW_CARD_RISK_COUNTS = frozenset({4, 9, 14})
+
+
+def yellow_card_risk(yellow_cards: int) -> bool:
+    return yellow_cards in YELLOW_CARD_RISK_COUNTS
