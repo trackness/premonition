@@ -3,6 +3,7 @@ from app.domain.rules.season_2026_27 import (
     SquadPlayer,
     ViolationCode,
     validate_squad,
+    within_budget,
 )
 
 
@@ -65,3 +66,8 @@ def test_a_club_may_supply_at_most_three():
     ]
 
     assert codes(validate_squad(squad)) == {ViolationCode.CLUB_LIMIT}
+
+
+def test_the_initial_budget_is_one_hundred_million():
+    assert within_budget(1000) is True
+    assert within_budget(1001) is False
