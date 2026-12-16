@@ -26,7 +26,7 @@ class ExecutionAuditOut(BaseModel):
 
 @router.get("/audit", responses=error_responses(422))
 def list_execution_audit(
-    session: ReadSessionDep, limit: Annotated[int, Query(ge=1, le=100)] = 50
+    session: ReadSessionDep, limit: Annotated[int, Query(ge=1, le=100)] = 51
 ) -> list[ExecutionAuditOut]:
     return [
         ExecutionAuditOut.model_validate(entry)

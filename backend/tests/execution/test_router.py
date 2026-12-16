@@ -63,3 +63,38 @@ def test_the_execution_audit_rejects_a_limit_outside_1_to_100(client, limit):
     response = client.get("/api/execution/audit", params={"limit": limit})
     assert response.status_code == 422
     assert response.json()["errors"][0]["pointer"] == "#/limit"
+
+
+def test_the_execution_audit_lists_fifty_by_default(client, session_factory):
+    created = datetime(2026, 8, 1, tzinfo=UTC)
+    with session_factory.begin() as session:
+        session.add(
+            Gameweek(
+                id=1,
+                name="Gameweek 1",
+                deadline_time=created,
+                is_current=False,
+                is_next=False,
+                finished=False,
+                data_checked=False,
+            )
+        )
+        session.flush()
+        session.add_all(
+            ExecutionAudit(
+                idempotency_key=f"key-{n}",
+                gameweek_id=1,
+                remote_user=None,
+                dry_run=True,
+                transfers_payload=None,
+                my_team_payload=None,
+                expected_state_hash="0" * 64,
+                outcome=ExecutionOutcome.DRY_RUN,
+                detail=None,
+                created_at=created,
+            )
+            for n in range(51)
+        )
+    ids = [entry["id"] for entry in client.get("/api/execution/audit").json()]
+    assert len(ids) == 50
+    assert ids[0] == 51
