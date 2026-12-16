@@ -451,3 +451,28 @@ def validate_transfers_payload(
         if transfer.purchase_price <= 0 or transfer.selling_price <= 0
     )
     return tuple(violations)
+
+
+STARTING_SLOTS = range(1, 12)
+GOALKEEPER_SLOTS = frozenset({1, 12})
+BENCH_OUTFIELD_SLOTS = range(13, 16)
+
+
+@dataclass(frozen=True, slots=True)
+class Pick:
+    element: int
+    position: int
+    is_captain: bool = False
+    is_vice_captain: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class MyTeamPayload:
+    picks: tuple[Pick, ...]
+    chip: Chip | None = None
+
+
+def validate_my_team_payload(
+    payload: MyTeamPayload, positions: Mapping[int, Position]
+) -> tuple[Violation, ...]:
+    return ()
