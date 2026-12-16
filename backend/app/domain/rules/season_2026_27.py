@@ -433,7 +433,7 @@ FINALIZATION_TIME = time(9, 0)
 
 
 def finalization_time(final_match_end: datetime) -> datetime:
-    if final_match_end.utcoffset() is None:
+    if final_match_end.tzinfo is None:
         raise ValueError("final_match_end must be timezone-aware")
     local_end = final_match_end.astimezone(FINALIZATION_ZONE)
     day = local_end.date()

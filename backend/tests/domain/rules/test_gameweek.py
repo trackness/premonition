@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, tzinfo
 
 import pytest
 
@@ -64,6 +64,21 @@ def test_finalization_is_the_next_nine_am_uk_time(final_match_end, expected):
     assert result.utcoffset() == UTC.utcoffset(None)
 
 
-def test_finalization_needs_an_aware_time():
+class NoOffset(tzinfo):
+    def utcoffset(self, dt):
+        return None
+
+    def dst(self, dt):
+        return None
+
+    def tzname(self, dt):
+        return None
+
+
+@pytest.mark.parametrize(
+    "final_match_end",
+    [datetime(2026, 12, 20, 22, 0), datetime(2026, 12, 20, 22, 0, tzinfo=NoOffset())],
+)
+def test_finalization_needs_an_aware_time(final_match_end):
     with pytest.raises(ValueError, match="final_match_end must be timezone-aware"):
-        finalization_time(datetime(2026, 12, 20, 22, 0))
+        finalization_time(final_match_end)
