@@ -133,7 +133,13 @@ def no_vice() -> list[Pick]:
     return with_pick(picks(), VICE_SLOT, is_vice_captain=False)
 
 
-@pytest.mark.parametrize("team", [no_captain, two_captains, captain_is_vice, no_vice])
+def two_vices() -> list[Pick]:
+    return with_pick(picks(), 8, is_vice_captain=True)
+
+
+@pytest.mark.parametrize(
+    "team", [no_captain, two_captains, captain_is_vice, no_vice, two_vices]
+)
 def test_one_captain_and_one_distinct_vice(team):
     violations = validate_my_team_payload(payload(team()), POSITIONS)
 
