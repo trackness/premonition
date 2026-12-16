@@ -280,6 +280,15 @@ def validate_chip_plan(plays: Sequence[ChipPlay]) -> tuple[Violation, ...]:
                 )
             )
         used.add(chip_in_half)
+    plays_per_gameweek = Counter(play.gameweek for play in plays)
+    violations.extend(
+        Violation(
+            ViolationCode.ONE_CHIP_PER_GAMEWEEK,
+            f"gameweek {gameweek} has {count} chips",
+        )
+        for gameweek, count in plays_per_gameweek.items()
+        if count > 1
+    )
     return tuple(violations)
 
 
