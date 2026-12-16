@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 import pytest
 from sqlalchemy import select
 
-from app.auth.models import VaultKey
+from app.auth.models import FplCredential, VaultKey
 from app.auth.vault import (
     Vault,
     VaultStatus,
@@ -13,6 +13,8 @@ from app.auth.vault import (
     get_vault,
     key_fingerprint,
 )
+from app.notifications.models import NotificationSink, Severity, SinkKind
+from app.settings import get_settings
 
 OLD_KEY = "o" * 32
 NEW_KEY = "n" * 32
@@ -108,3 +110,42 @@ def test_starting_without_a_key_does_not_fail(client, settings, session_factory,
     [event] = [event for event in logs() if event["level"] == "warning"]
     assert event["event"] == "vault key missing"
     assert event["stored_fingerprint"] == key_fingerprint(OLD_KEY)
+
+
+def test_a_rotated_key_reencrypts_secrets_and_moves_the_fingerprint(
+    monkeypatch, session_factory
+):
+    old = Vault.from_secrets([OLD_KEY])
+    record_fingerprint(session_factory, OLD_KEY)
+    with session_factory.begin() as session:
+        session.add(
+            FplCredential(
+                id=1,
+                access_token=old.encrypt("an access token"),
+                refresh_token=old.encrypt("a refresh token"),
+                updated_at=datetime.now(UTC),
+            )
+        )
+        session.add(
+            NotificationSink(
+                kind=SinkKind.NTFYS,
+                host="ntfy.example.com",
+                topic="premonition",
+                secret=old.encrypt("a sink secret"),
+                min_severity=Severity.INFO,
+                enabled=True,
+            )
+        )
+    monkeypatch.setenv("PREMONITION_MASTER_KEY", f"{NEW_KEY},{OLD_KEY}")
+    get_settings.cache_clear()
+
+    assert get_vault(get_settings(), session_factory).status is VaultStatus.READY
+
+    assert stored_fingerprints(session_factory) == [key_fingerprint(NEW_KEY)]
+    new = Vault.from_secrets([NEW_KEY])
+    with session_factory() as session:
+        credential = session.get_one(FplCredential, 1)
+        sink = session.scalars(select(NotificationSink)).one()
+    assert new.decrypt(credential.access_token) == "an access token"
+    assert new.decrypt(credential.refresh_token) == "a refresh token"
+    assert new.decrypt(sink.secret) == "a sink secret"
