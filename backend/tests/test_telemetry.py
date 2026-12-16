@@ -51,11 +51,11 @@ def test_one_endpoint_receives_every_signal(telemetry_app, otlp_receiver):
     ]
     assert otlp_receiver.attributes(created.attributes) == {
         "entry_id": 3,
-        "entry_name": "Ann's XI",
+        "entry_name": "Premonition XI",
         "tenant": "t1",
     }
     (line,) = [line for line in stdout if line["event"] == "squad synced"]
-    assert (line["entry_name"], line["tenant"]) == ("Ann's XI", "t1")
+    assert (line["entry_name"], line["tenant"]) == ("Premonition XI", "t1")
     assert (
         line["otelTraceID"]
         == created.trace_id.hex()

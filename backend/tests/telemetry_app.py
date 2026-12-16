@@ -29,7 +29,7 @@ async def outbound(client: HttpClientDep, url: Annotated[str, Header()]) -> None
 @router.get("/log")
 async def write_log() -> None:
     structlog.contextvars.bind_contextvars(tenant="t1")
-    log.info("squad synced", entry_id=3, entry_name="Ann's XI")
+    log.info("squad synced", entry_id=3, entry_name="Premonition XI")
 
 
 @router.get("/plain")
