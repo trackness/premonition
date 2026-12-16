@@ -53,3 +53,9 @@ def test_one_chip_per_gameweek():
     assert codes(validate_chip_plan(shared)) == (ViolationCode.ONE_CHIP_PER_GAMEWEEK,)
     assert codes(validate_chip_plan(crowded)) == (ViolationCode.ONE_CHIP_PER_GAMEWEEK,)
     assert ViolationCode.ONE_CHIP_PER_GAMEWEEK in codes(validate_chip_plan(duplicate))
+
+
+def test_no_free_hit_in_gameweek_one():
+    assert codes(validate_chip_plan([ChipPlay(Chip.FREE_HIT, 1)])) == (
+        ViolationCode.FREE_HIT_GAMEWEEK_ONE,
+    )
