@@ -1,6 +1,10 @@
 import pytest
 
-from app.domain.rules.season_2026_27 import Position, validate_starting_xi
+from app.domain.rules.season_2026_27 import (
+    Position,
+    ViolationCode,
+    validate_starting_xi,
+)
 
 
 def lineup(defenders, midfielders, forwards, goalkeepers=1):
@@ -27,3 +31,11 @@ def lineup(defenders, midfielders, forwards, goalkeepers=1):
 )
 def test_every_legal_formation_passes(defenders, midfielders, forwards):
     assert validate_starting_xi(lineup(defenders, midfielders, forwards)) == ()
+
+
+def codes(violations):
+    return {violation.code for violation in violations}
+
+
+def test_a_lineup_has_eleven_starters():
+    assert ViolationCode.STARTER_COUNT in codes(validate_starting_xi(lineup(4, 4, 1)))
