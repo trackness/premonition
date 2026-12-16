@@ -273,10 +273,13 @@ def validate_chip_plan(plays: Sequence[ChipPlay]) -> tuple[Violation, ...]:
     entry is still caught.
     """
     in_season = [play for play in plays if _in_season(play.gameweek)]
-    violations = [
-        Violation(
-            ViolationCode.INVALID_GAMEWEEK,
-            f"gameweek {play.gameweek} is not between {FIRST_GAMEWEEK} and {LAST_GAMEWEEK}",
+    found = [
+        (
+            play.gameweek,
+            Violation(
+                ViolationCode.INVALID_GAMEWEEK,
+                f"gameweek {play.gameweek} is not between {FIRST_GAMEWEEK} and {LAST_GAMEWEEK}",
+            ),
         )
         for play in plays
         if not _in_season(play.gameweek)
@@ -286,26 +289,35 @@ def validate_chip_plan(plays: Sequence[ChipPlay]) -> tuple[Violation, ...]:
     for play in sorted(in_season, key=lambda entry: entry.gameweek):
         chip_in_half = (play.chip, chip_half(play.gameweek))
         if chip_in_half in used:
-            violations.append(
-                Violation(
-                    ViolationCode.CHIP_UNAVAILABLE,
-                    f"{play.chip} in gameweek {play.gameweek} was already played in this half",
+            found.append(
+                (
+                    play.gameweek,
+                    Violation(
+                        ViolationCode.CHIP_UNAVAILABLE,
+                        f"{play.chip} in gameweek {play.gameweek} was already played in this half",
+                    ),
                 )
             )
         used.add(chip_in_half)
     plays_per_gameweek = Counter(play.gameweek for play in in_season)
-    violations.extend(
-        Violation(
-            ViolationCode.ONE_CHIP_PER_GAMEWEEK,
-            f"gameweek {gameweek} has {count} chips",
+    found.extend(
+        (
+            gameweek,
+            Violation(
+                ViolationCode.ONE_CHIP_PER_GAMEWEEK,
+                f"gameweek {gameweek} has {count} chips",
+            ),
         )
         for gameweek, count in plays_per_gameweek.items()
         if count > 1
     )
-    violations.extend(
-        Violation(
-            ViolationCode.FREE_HIT_GAMEWEEK_ONE,
-            "free hit cannot be played in gameweek 1",
+    found.extend(
+        (
+            play.gameweek,
+            Violation(
+                ViolationCode.FREE_HIT_GAMEWEEK_ONE,
+                "free hit cannot be played in gameweek 1",
+            ),
         )
         for play in in_season
         if play.chip == Chip.FREE_HIT and play.gameweek == FIRST_GAMEWEEK
@@ -313,15 +325,24 @@ def validate_chip_plan(plays: Sequence[ChipPlay]) -> tuple[Violation, ...]:
     free_hit_gameweeks = {
         play.gameweek for play in in_season if play.chip == Chip.FREE_HIT
     }
-    violations.extend(
-        Violation(
-            ViolationCode.CONSECUTIVE_FREE_HIT,
-            f"free hits in consecutive gameweeks {gameweek} and {gameweek + 1}",
+    found.extend(
+        (
+            gameweek + 1,
+            Violation(
+                ViolationCode.CONSECUTIVE_FREE_HIT,
+                f"free hits in consecutive gameweeks {gameweek} and {gameweek + 1}",
+            ),
         )
         for gameweek in free_hit_gameweeks
         if gameweek + 1 in free_hit_gameweeks
     )
-    return tuple(violations)
+    code_order = {code: index for index, code in enumerate(ViolationCode)}
+    return tuple(
+        violation
+        for _, violation in sorted(
+            found, key=lambda item: (item[0], code_order[item[1].code])
+        )
+    )
 
 
 TEAM_CHIPS = frozenset({Chip.BENCH_BOOST, Chip.TRIPLE_CAPTAIN})
