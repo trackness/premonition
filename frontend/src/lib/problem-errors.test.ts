@@ -37,7 +37,9 @@ describe("formErrorsFromProblem", () => {
       { detail: "Field required", pointer: "#/x-token", location: "header" },
       { detail: "Field required", pointer: "#/session", location: "cookie" },
     ]);
-    expect(formErrorsFromProblem(problem, rendered("pets[0].lives"))).toEqual({
+    expect(
+      formErrorsFromProblem(problem, rendered("transfers[0].selling_price")),
+    ).toEqual({
       form: "JSON decode error; a/b~c: Field required; name: Field required; item_id: Field required; x-token: Field required; session: Field required",
       fields: {},
     });
@@ -57,18 +59,24 @@ describe("formErrorsFromProblem", () => {
     const problem = validation([
       {
         detail: "Unable to extract tag",
-        pointer: "#/pets/0",
+        pointer: "#/transfers/0",
         location: "body",
       },
       {
-        detail: "Too many lives",
-        pointer: "#/pets/0/lives",
+        detail: "Selling price must be positive",
+        pointer: "#/transfers/0/selling_price",
         location: "body",
       },
     ]);
-    expect(formErrorsFromProblem(problem, rendered("pets[0].lives"))).toEqual({
-      form: "pets[0]: Unable to extract tag",
-      fields: { "pets[0].lives": [{ message: "Too many lives" }] },
+    expect(
+      formErrorsFromProblem(problem, rendered("transfers[0].selling_price")),
+    ).toEqual({
+      form: "transfers[0]: Unable to extract tag",
+      fields: {
+        "transfers[0].selling_price": [
+          { message: "Selling price must be positive" },
+        ],
+      },
     });
   });
 
@@ -79,7 +87,9 @@ describe("formErrorsFromProblem", () => {
       status: 409,
       detail: "An item with this name already exists.",
     };
-    expect(formErrorsFromProblem(problem, rendered("pets[0].lives"))).toEqual({
+    expect(
+      formErrorsFromProblem(problem, rendered("transfers[0].selling_price")),
+    ).toEqual({
       form: "An item with this name already exists.",
       fields: {},
     });
@@ -90,7 +100,9 @@ describe("formErrorsFromProblem", () => {
     [{ type: "about:blank", title: "Internal Server Error", status: 500 }],
     ["<html>Bad Gateway</html>"],
   ])("anything else is a generic form error", (error) => {
-    expect(formErrorsFromProblem(error, rendered("pets[0].lives"))).toEqual({
+    expect(
+      formErrorsFromProblem(error, rendered("transfers[0].selling_price")),
+    ).toEqual({
       form: GENERIC_ERROR,
       fields: {},
     });

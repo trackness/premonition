@@ -47,15 +47,15 @@ def test_one_endpoint_receives_every_signal(telemetry_app, otlp_receiver):
     (created,) = [
         record
         for record in otlp_receiver.log_records()
-        if "owner created" in record.body.string_value
+        if "squad synced" in record.body.string_value
     ]
     assert otlp_receiver.attributes(created.attributes) == {
-        "owner_id": 3,
-        "name": "Ann",
+        "entry_id": 3,
+        "entry_name": "Ann's XI",
         "tenant": "t1",
     }
-    (line,) = [line for line in stdout if line["event"] == "owner created"]
-    assert (line["name"], line["tenant"]) == ("Ann", "t1")
+    (line,) = [line for line in stdout if line["event"] == "squad synced"]
+    assert (line["entry_name"], line["tenant"]) == ("Ann's XI", "t1")
     assert (
         line["otelTraceID"]
         == created.trace_id.hex()
@@ -89,7 +89,7 @@ def test_without_a_destination_log_lines_still_carry_their_trace(telemetry_app):
     first, second = (
         line["otelTraceID"]
         for line in stdout
-        if line["event"] in ("owner created", "plain")
+        if line["event"] in ("squad synced", "plain")
     )
     assert len(first) == len(second) == 32
     assert first != second
@@ -107,7 +107,7 @@ def test_bound_fields_stay_with_their_request_on_a_pipelined_connection(telemetr
         while connection.recv(4096):
             pass
     lines = {line["event"]: line for line in server.stop()}
-    assert lines["owner created"]["tenant"] == "t1"
+    assert lines["squad synced"]["tenant"] == "t1"
     assert "tenant" not in lines["plain"]
 
 

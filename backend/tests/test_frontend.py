@@ -24,7 +24,7 @@ def settings(settings, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(
     "path",
-    ["/", "/nested/route", "/owners/ada.lovelace", "/assets/gone"],
+    ["/", "/nested/route", "/players/m.salah", "/assets/gone"],
     ids=["root", "nested", "dotted", "under-assets"],
 )
 def test_navigations_get_the_entry_html_with_no_cache(client, path):

@@ -16,13 +16,13 @@ class Terminal(io.StringIO):
 
 
 def test_application_and_library_records_share_one_shape(logs):
-    structlog.get_logger("app.example").info("owner created", owner_id=3)
+    structlog.get_logger("app.example").info("squad synced", entry_id=3)
     logging.getLogger("uvicorn.access").info(
         '%s - "%s %s HTTP/%s" %d', "203.0.113.7:0", "GET", "/healthz", "1.1", 200
     )
     records = {record["logger"]: record for record in logs()}
-    assert (records["app.example"]["event"], records["app.example"]["owner_id"]) == (
-        "owner created",
+    assert (records["app.example"]["event"], records["app.example"]["entry_id"]) == (
+        "squad synced",
         3,
     )
     assert (
@@ -47,9 +47,9 @@ def test_level_applies_to_every_logger():
 def test_a_terminal_gets_console_output_instead_of_json():
     stream = Terminal()
     configure_logging("INFO", stream)
-    structlog.get_logger("app.example").info("owner created")
+    structlog.get_logger("app.example").info("squad synced")
     output = stream.getvalue()
-    assert "owner created" in output
+    assert "squad synced" in output
     with pytest.raises(ValueError):
         json.loads(output)
 

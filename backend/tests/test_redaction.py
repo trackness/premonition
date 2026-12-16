@@ -7,7 +7,7 @@ from app.logging import redact_query, redact_url
     ("query", "redacted"),
     [
         ("code=abc&state=xyz", "code=REDACTED&state=REDACTED"),
-        ("next=%2Fowners&code=abc", "next=%2Fowners&code=REDACTED"),
+        ("next=%2Fsettings&code=abc", "next=%2Fsettings&code=REDACTED"),
         (
             "session_state=s&id_token=i&access_token=a&refresh_token=r&client_secret=c",
             "session_state=REDACTED&id_token=REDACTED&access_token=REDACTED&refresh_token=REDACTED&client_secret=REDACTED",

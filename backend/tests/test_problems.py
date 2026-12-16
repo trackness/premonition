@@ -11,43 +11,46 @@ router = APIRouter(prefix="/test")
 raised: list[Exception] = []
 
 
-class Cat(BaseModel):
-    kind: Literal["cat"]
-    name: str
-    lives: Annotated[int, Field(ge=1, le=9)]
+class Starts(BaseModel):
+    kind: Literal["starts"]
+    player_id: int
+    minutes: Annotated[int, Field(ge=60, le=90)]
 
 
-class Dog(BaseModel):
-    kind: Literal["dog"]
-    name: str
+class Cameo(BaseModel):
+    kind: Literal["cameo"]
+    player_id: int
+    minutes: Annotated[int, Field(ge=1, le=59)]
 
 
-class Shelter(BaseModel):
-    pets: list[Annotated[Cat | Dog, Field(discriminator="kind")]] | None = None
+class LeakReport(BaseModel):
+    overrides: list[Annotated[Starts | Cameo, Field(discriminator="kind")]] | None = (
+        None
+    )
     labels: dict[str, int] = Field(default_factory=dict)
 
 
-class Kennel(BaseModel):
-    pets: dict[str, Annotated[Cat | Dog, Field(discriminator="kind")]]
+class LeakMap(BaseModel):
+    overrides: dict[str, Annotated[Starts | Cameo, Field(discriminator="kind")]]
 
 
-@router.post("/shelters")
-def accept_shelter(shelter: Shelter) -> None: ...
+@router.post("/leak-reports")
+def accept_leak_report(report: LeakReport) -> None: ...
 
 
-@router.post("/kennels")
-def accept_kennel(kennel: Kennel) -> None: ...
+@router.post("/leak-maps")
+def accept_leak_map(leak_map: LeakMap) -> None: ...
 
 
-@router.post("/pets/by-field")
-def accept_pet_by_field(
-    pet: Annotated[Cat | Dog, Field(discriminator="kind")],
+@router.post("/overrides/by-field")
+def accept_override_by_field(
+    override: Annotated[Starts | Cameo, Field(discriminator="kind")],
 ) -> None: ...
 
 
-@router.post("/pets/by-body")
-def accept_pet_by_body(
-    pet: Annotated[Cat | Dog, Body(discriminator="kind")],
+@router.post("/overrides/by-body")
+def accept_override_by_body(
+    override: Annotated[Starts | Cameo, Body(discriminator="kind")],
 ) -> None: ...
 
 
@@ -117,33 +120,40 @@ def problem_body(response, status):
 def test_optional_discriminated_list_points_at_the_field(problems):
     body = problem_body(
         problems.post(
-            "/test/shelters",
-            json={"pets": [{"kind": "cat", "name": "Tom", "lives": 10}]},
+            "/test/leak-reports",
+            json={"overrides": [{"kind": "starts", "player_id": 1, "minutes": 95}]},
         ),
         422,
     )
     assert body["detail"] == "Request validation failed."
     assert body["errors"] == [
         {
-            "detail": "Input should be less than or equal to 9",
-            "pointer": "#/pets/0/lives",
+            "detail": "Input should be less than or equal to 90",
+            "pointer": "#/overrides/0/minutes",
             "location": "body",
         }
     ]
 
 
-@pytest.mark.parametrize("path", ["/test/pets/by-field", "/test/pets/by-body"])
+@pytest.mark.parametrize(
+    "path", ["/test/overrides/by-field", "/test/overrides/by-body"]
+)
 def test_discriminated_body_parameter_points_at_the_field(problems, path):
     body = problem_body(
-        problems.post(path, json={"kind": "cat", "name": "Tom", "lives": 10}), 422
+        problems.post(path, json={"kind": "starts", "player_id": 1, "minutes": 95}),
+        422,
     )
-    assert [error["pointer"] for error in body["errors"]] == ["#/lives"]
+    assert [error["pointer"] for error in body["errors"]] == ["#/minutes"]
 
 
 def test_discriminated_dict_value_points_at_the_field(problems):
-    pets = {"a/b": {"kind": "cat", "name": "Tom", "lives": 10}}
-    body = problem_body(problems.post("/test/kennels", json={"pets": pets}), 422)
-    assert [error["pointer"] for error in body["errors"]] == ["#/pets/a~1b/lives"]
+    overrides = {"a/b": {"kind": "starts", "player_id": 1, "minutes": 95}}
+    body = problem_body(
+        problems.post("/test/leak-maps", json={"overrides": overrides}), 422
+    )
+    assert [error["pointer"] for error in body["errors"]] == [
+        "#/overrides/a~1b/minutes"
+    ]
 
 
 def test_body_declared_by_an_include_dependency_is_still_a_422(problems):
@@ -153,15 +163,15 @@ def test_body_declared_by_an_include_dependency_is_still_a_422(problems):
 
 def test_pointer_escapes_json_pointer_characters(problems):
     body = problem_body(
-        problems.post("/test/shelters", json={"labels": {"a/b~c": "x"}}), 422
+        problems.post("/test/leak-reports", json={"labels": {"a/b~c": "x"}}), 422
     )
     assert [error["pointer"] for error in body["errors"]] == ["#/labels/a~1b~0c"]
 
 
 def test_malformed_json_points_at_the_whole_body(problems):
     response = problems.post(
-        "/test/shelters",
-        content=b'{"pets": ',
+        "/test/leak-reports",
+        content=b'{"overrides": ',
         headers={"content-type": "application/json"},
     )
     assert [
