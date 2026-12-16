@@ -1,8 +1,8 @@
 """create core schema
 
-Revision ID: bc51e8c72fd5
+Revision ID: 11c2784f0c32
 Revises:
-Create Date: 2026-12-16 08:56:55.551252
+Create Date: 2026-12-16 14:18:07.493217
 
 """
 
@@ -14,7 +14,7 @@ from alembic import op
 import app.db
 
 # revision identifiers, used by Alembic.
-revision: str = "bc51e8c72fd5"
+revision: str = "11c2784f0c32"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -157,7 +157,7 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("params", sa.JSON(), nullable=False),
-        sa.Column("result", sa.JSON(), nullable=True),
+        sa.Column("result", sa.JSON(none_as_null=True), nullable=True),
         sa.Column("error", sa.String(), nullable=True),
         sa.Column("created_at", app.db.UtcDateTime(), nullable=False),
         sa.Column("started_at", app.db.UtcDateTime(), nullable=True),
@@ -251,8 +251,8 @@ def upgrade() -> None:
         sa.Column("gameweek_id", sa.Integer(), nullable=False),
         sa.Column("remote_user", sa.String(), nullable=True),
         sa.Column("dry_run", sa.Boolean(), nullable=False),
-        sa.Column("transfers_payload", sa.JSON(), nullable=True),
-        sa.Column("my_team_payload", sa.JSON(), nullable=True),
+        sa.Column("transfers_payload", sa.JSON(none_as_null=True), nullable=True),
+        sa.Column("my_team_payload", sa.JSON(none_as_null=True), nullable=True),
         sa.Column("expected_state_hash", sa.String(length=64), nullable=False),
         sa.Column(
             "outcome",
@@ -382,7 +382,9 @@ def upgrade() -> None:
             ondelete="CASCADE",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_rival")),
-        sa.UniqueConstraint("league_id", "entry_id", name=op.f("uq_rival_league_id")),
+        sa.UniqueConstraint(
+            "league_id", "entry_id", name=op.f("uq_rival_league_id_entry_id")
+        ),
     )
     with op.batch_alter_table("rival", schema=None) as batch_op:
         batch_op.create_index(
@@ -411,7 +413,7 @@ def upgrade() -> None:
             nullable=True,
         ),
         sa.Column("picks", sa.JSON(), nullable=False),
-        sa.Column("pre_fh_picks", sa.JSON(), nullable=True),
+        sa.Column("pre_fh_picks", sa.JSON(none_as_null=True), nullable=True),
         sa.Column("chips", sa.JSON(), nullable=False),
         sa.Column("state_hash", sa.String(length=64), nullable=False),
         sa.CheckConstraint(
@@ -513,7 +515,7 @@ def upgrade() -> None:
             "player_id",
             "gameweek_id",
             "source",
-            name=op.f("uq_player_projection_player_id"),
+            name=op.f("uq_player_projection_player_id_gameweek_id_source"),
         ),
     )
     # ### end Alembic commands ###
