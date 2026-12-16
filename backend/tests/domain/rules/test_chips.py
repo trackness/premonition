@@ -76,3 +76,9 @@ def test_no_free_hit_in_consecutive_gameweeks_even_across_halves(
     gameweek, played, expected
 ):
     assert codes(validate_chip_play(Chip.FREE_HIT, gameweek, played)) == expected
+
+
+def test_gameweek_must_be_in_the_season():
+    assert codes(validate_chip_play(Chip.WILDCARD, 39, [])) == {
+        ViolationCode.INVALID_GAMEWEEK
+    }
