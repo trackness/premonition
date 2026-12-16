@@ -108,3 +108,8 @@ def test_club_limits_are_reported_by_club_id():
         "club 7 supplies 5, at most 3",
         "club 8 supplies 4, at most 3",
     ]
+
+
+def test_a_custom_budget_replaces_the_initial_one():
+    assert within_budget(1050, budget=1050) is True
+    assert within_budget(1051, budget=1050) is False
