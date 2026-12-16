@@ -149,3 +149,14 @@ def test_a_rotated_key_reencrypts_secrets_and_moves_the_fingerprint(
     assert new.decrypt(credential.access_token) == "an access token"
     assert new.decrypt(credential.refresh_token) == "a refresh token"
     assert new.decrypt(sink.secret) == "a sink secret"
+
+
+def test_the_vault_carries_the_newest_key_fingerprint(
+    master_key, settings, session_factory
+):
+    assert Vault.from_secrets([NEW_KEY, OLD_KEY]).fingerprint == key_fingerprint(
+        NEW_KEY
+    )
+    assert Vault.from_secrets([]).fingerprint is None
+    record_fingerprint(session_factory, OLD_KEY)
+    assert get_vault(settings, session_factory).fingerprint == key_fingerprint(NEW_KEY)
