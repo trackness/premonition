@@ -1,4 +1,13 @@
-from app.domain.rules.season_2026_27 import Chip, ChipPlay, validate_chip_plan
+from app.domain.rules.season_2026_27 import (
+    Chip,
+    ChipPlay,
+    ViolationCode,
+    validate_chip_plan,
+)
+
+
+def codes(violations):
+    return tuple(violation.code for violation in violations)
 
 
 def test_a_legal_plan_has_no_violations():
@@ -18,3 +27,12 @@ def test_a_legal_plan_has_no_violations():
     assert validate_chip_plan(set_one) == ()
     assert validate_chip_plan(set_one + set_two) == ()
     assert validate_chip_plan([*history, active]) == ()
+
+
+def test_a_chip_is_used_once_per_half():
+    repeated = [ChipPlay(Chip.WILDCARD, 5), ChipPlay(Chip.WILDCARD, 10)]
+    across_halves = [ChipPlay(Chip.WILDCARD, 5), ChipPlay(Chip.WILDCARD, 25)]
+    duplicate = [ChipPlay(Chip.WILDCARD, 5), ChipPlay(Chip.WILDCARD, 5)]
+    assert codes(validate_chip_plan(repeated)) == (ViolationCode.CHIP_UNAVAILABLE,)
+    assert validate_chip_plan(across_halves) == ()
+    assert ViolationCode.CHIP_UNAVAILABLE in codes(validate_chip_plan(duplicate))
