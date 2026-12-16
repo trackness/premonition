@@ -147,4 +147,6 @@ def within_budget(squad_cost: int, budget: int = INITIAL_BUDGET) -> bool:
 
 
 def selling_price(purchase_price: int, now_cost: int) -> int:
+    if now_cost <= purchase_price:
+        return now_cost
     return purchase_price + (now_cost - purchase_price) // 2
