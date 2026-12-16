@@ -39,3 +39,11 @@ def codes(violations):
 
 def test_a_lineup_has_eleven_starters():
     assert ViolationCode.STARTER_COUNT in codes(validate_starting_xi(lineup(4, 4, 1)))
+
+
+@pytest.mark.parametrize(
+    "positions",
+    [lineup(4, 3, 2, goalkeepers=2), lineup(4, 4, 3, goalkeepers=0)],
+)
+def test_a_lineup_has_exactly_one_goalkeeper(positions):
+    assert ViolationCode.GOALKEEPER_COUNT in codes(validate_starting_xi(positions))
