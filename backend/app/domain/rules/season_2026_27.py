@@ -582,4 +582,6 @@ def validate_my_team_payload(
                 f"chip {payload.chip} cannot be played with a team change",
             )
         )
+    code_order = {code: index for index, code in enumerate(ViolationCode)}
+    violations.sort(key=lambda violation: code_order[violation.code])
     return tuple(violations)
