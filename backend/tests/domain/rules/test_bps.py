@@ -1,6 +1,11 @@
 import pytest
 
-from app.domain.rules.season_2026_27 import BpsEvents, rebalanced_bps
+from app.domain.rules.season_2026_27 import (
+    BpsEvents,
+    MatchBps,
+    match_bonus,
+    rebalanced_bps,
+)
 
 
 @pytest.mark.parametrize(("cbi", "expected"), [(2, 0), (3, 1), (8, 2)])
@@ -19,3 +24,13 @@ def test_saves_earn_two_plus_inside_box_and_big_chance():
 
 def test_a_penalty_save_is_worth_eight():
     assert rebalanced_bps(BpsEvents(penalty_saves=1)) == 8
+
+
+def test_top_three_get_three_two_one():
+    players = [
+        MatchBps(player_id=1, minutes=90, bps=40),
+        MatchBps(player_id=2, minutes=90, bps=30),
+        MatchBps(player_id=3, minutes=90, bps=20),
+        MatchBps(player_id=4, minutes=90, bps=10),
+    ]
+    assert match_bonus(players) == {1: 3, 2: 2, 3: 1}
