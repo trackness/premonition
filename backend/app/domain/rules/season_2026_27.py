@@ -290,8 +290,9 @@ def validate_chip_plan(plays: Sequence[ChipPlay]) -> tuple[Violation, ...]:
                 f"free hits in consecutive gameweeks {gameweek} and {gameweek + 1}",
             )
 
-    code_order = {code: index for index, code in enumerate(ViolationCode)}
-    found.sort(key=lambda item: (item[0], code_order[item[1].code]))
+    # The checks above run in `ViolationCode` declaration order, so a stable
+    # sort by gameweek keeps each gameweek's violations in that order.
+    found.sort(key=lambda item: item[0])
     return tuple(violation for _, violation in found)
 
 
