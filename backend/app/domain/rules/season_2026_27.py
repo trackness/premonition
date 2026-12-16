@@ -294,6 +294,9 @@ def defensive_contribution_points(
 class BpsWeights:
     cbi_actions_per_point: int = 3
     times_tackled: int = 0
+    save: int = 2
+    save_inside_box: int = 1
+    big_chance_save: int = 1
 
 
 BPS_WEIGHTS = BpsWeights()
@@ -303,10 +306,16 @@ BPS_WEIGHTS = BpsWeights()
 class BpsEvents:
     cbi: int = 0
     times_tackled: int = 0
+    saves: int = 0
+    saves_inside_box: int = 0
+    big_chance_saves: int = 0
 
 
 def rebalanced_bps(events: BpsEvents, weights: BpsWeights = BPS_WEIGHTS) -> int:
     return (
         events.cbi // weights.cbi_actions_per_point
         + events.times_tackled * weights.times_tackled
+        + events.saves * weights.save
+        + events.saves_inside_box * weights.save_inside_box
+        + events.big_chance_saves * weights.big_chance_save
     )
