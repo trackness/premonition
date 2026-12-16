@@ -111,5 +111,5 @@ def test_an_integer_enum_column_loads_its_enum_member(engine, ranked):
             .scalars()
             .all()
         )
-    assert all(position is Position.MID for position in read)
+    assert [position is Position.MID for position in read] == [True, True]
     assert raw == [3, 3]
