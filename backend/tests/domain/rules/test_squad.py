@@ -51,3 +51,17 @@ def test_a_squad_needs_two_five_five_three():
 
     assert codes(violations) == {ViolationCode.POSITION_QUOTA}
     assert {violation.detail.split()[0] for violation in violations} == {"GK", "DEF"}
+
+
+def test_a_club_may_supply_at_most_three():
+    squad = make_squad()
+    squad = [
+        SquadPlayer(
+            player_id=player.player_id,
+            position=player.position,
+            club_id=7 if index < 4 else player.club_id,
+        )
+        for index, player in enumerate(squad)
+    ]
+
+    assert codes(validate_squad(squad)) == {ViolationCode.CLUB_LIMIT}
