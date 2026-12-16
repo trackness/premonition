@@ -58,7 +58,7 @@ class IntEnumType[E: IntEnum](TypeDecorator[E]):
         return None if value is None else int(value)
 
     def process_result_value(self, value: int | None, dialect: Dialect) -> E | None:
-        return self.enum_class(value)
+        return None if value is None else self.enum_class(value)
 
 
 def enum_type(enum_class: type[StrEnum], name: str) -> Enum:
