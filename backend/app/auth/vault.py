@@ -8,26 +8,20 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 
+def _derive(secret: str, length: int, info: bytes) -> bytes:
+    return HKDF(algorithm=hashes.SHA256(), length=length, salt=None, info=info).derive(
+        secret.encode()
+    )
+
+
 def derive_fernet_key(secret: str) -> bytes:
     """The Fernet key derived from a master key."""
-    key = HKDF(
-        algorithm=hashes.SHA256(), length=32, salt=None, info=b"premonition fernet"
-    ).derive(secret.encode())
-    return base64.urlsafe_b64encode(key)
+    return base64.urlsafe_b64encode(_derive(secret, 32, b"premonition fernet"))
 
 
 def key_fingerprint(secret: str) -> str:
     """16 hex characters naming a master key, derived apart from its Fernet key."""
-    return (
-        HKDF(
-            algorithm=hashes.SHA256(),
-            length=8,
-            salt=None,
-            info=b"premonition key fingerprint",
-        )
-        .derive(secret.encode())
-        .hex()
-    )
+    return _derive(secret, 8, b"premonition key fingerprint").hex()
 
 
 @dataclass
