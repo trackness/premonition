@@ -28,8 +28,8 @@ def list_projections(
     return [
         ProjectionOut.model_validate(projection)
         for projection in session.scalars(
-            select(PlayerProjection)
-            .where(PlayerProjection.gameweek_id == gameweek)
-            .order_by(PlayerProjection.player_id, PlayerProjection.source)
+            select(PlayerProjection).order_by(
+                PlayerProjection.player_id, PlayerProjection.source
+            )
         )
     ]
