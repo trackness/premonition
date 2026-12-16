@@ -382,8 +382,9 @@ BONUS_BY_RANK: Mapping[int, int] = MappingProxyType({1: 3, 2: 2, 3: 1})
 def match_bonus(players: Iterable[MatchBps]) -> dict[int, int]:
     scores = [player for player in players if player.minutes > 0]
     bonus: dict[int, int] = {}
-    for player in scores:
-        rank = 1 + sum(1 for other in scores if other.bps > player.bps)
+    for rank, player in enumerate(
+        sorted(scores, key=lambda s: s.bps, reverse=True), start=1
+    ):
         if rank in BONUS_BY_RANK:
             bonus[player.player_id] = BONUS_BY_RANK[rank]
     return bonus
