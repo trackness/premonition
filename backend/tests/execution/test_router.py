@@ -1,5 +1,7 @@
 from datetime import UTC, datetime
 
+import pytest
+
 from app.execution.models import ExecutionAudit, ExecutionOutcome
 from app.fpl.models import Gameweek
 
@@ -54,3 +56,10 @@ def test_the_execution_audit_lists_the_newest_first_up_to_the_limit(
         "detail": None,
         "created_at": "2026-08-01T00:00:00Z",
     }
+
+
+@pytest.mark.parametrize("limit", [0, 101])
+def test_the_execution_audit_rejects_a_limit_outside_1_to_100(client, limit):
+    response = client.get("/api/execution/audit", params={"limit": limit})
+    assert response.status_code == 422
+    assert response.json()["errors"][0]["pointer"] == "#/limit"
