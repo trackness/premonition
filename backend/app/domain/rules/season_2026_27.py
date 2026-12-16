@@ -122,6 +122,14 @@ def validate_starting_xi(positions: Sequence[Position]) -> tuple[Violation, ...]
                 f"expected {STARTERS} starters, got {len(positions)}",
             )
         )
+    goalkeepers = sum(1 for position in positions if position is Position.GK)
+    if goalkeepers != 1:
+        violations.append(
+            Violation(
+                ViolationCode.GOALKEEPER_COUNT,
+                f"expected 1 goalkeeper, got {goalkeepers}",
+            )
+        )
     return tuple(violations)
 
 
