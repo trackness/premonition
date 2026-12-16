@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from app.domain.rules.season_2026_27 import (
@@ -5,6 +7,7 @@ from app.domain.rules.season_2026_27 import (
     MyTeamPayload,
     Pick,
     Position,
+    ViolationCode,
     validate_my_team_payload,
 )
 
@@ -25,6 +28,12 @@ POSITIONS = {
     14: Position.MID,
     15: Position.FWD,
 }
+
+
+def codes(violations):
+    return {violation.code for violation in violations}
+
+
 CAPTAIN_SLOT = 7
 VICE_SLOT = 9
 
@@ -51,3 +60,28 @@ def payload(team: list[Pick] | None = None, chip: Chip | None = None):
 @pytest.mark.parametrize("chip", [None, Chip.TRIPLE_CAPTAIN])
 def test_a_valid_team_has_no_violations(chip):
     assert validate_my_team_payload(payload(chip=chip), POSITIONS) == ()
+
+
+def with_pick(team: list[Pick], slot: int, **changes) -> list[Pick]:
+    return [
+        replace(pick, **changes) if pick.position == slot else pick for pick in team
+    ]
+
+
+def repeated_slot() -> list[Pick]:
+    return with_pick(picks(), 3, position=2)
+
+
+def fourteen_picks() -> list[Pick]:
+    return picks()[:14]
+
+
+def repeated_element() -> list[Pick]:
+    return with_pick(picks(), 3, element=2)
+
+
+@pytest.mark.parametrize("team", [repeated_slot, fourteen_picks, repeated_element])
+def test_picks_fill_slots_one_to_fifteen_once(team):
+    violations = validate_my_team_payload(payload(team()), POSITIONS)
+
+    assert ViolationCode.PICK_SLOTS in codes(violations)
