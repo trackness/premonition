@@ -1,9 +1,11 @@
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime, time, timedelta
 from enum import IntEnum, StrEnum
 from types import MappingProxyType
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 
 class Position(IntEnum):
@@ -372,3 +374,17 @@ PROVISIONAL_BONUS_MINUTE = 20
 
 def provisional_bonus_available(match_minute: int) -> bool:
     return match_minute >= PROVISIONAL_BONUS_MINUTE
+
+
+FINALIZATION_ZONE = ZoneInfo("Europe/London")
+FINALIZATION_TIME = time(9, 0)
+
+
+def finalization_time(final_match_end: datetime) -> datetime:
+    local_end = final_match_end.astimezone(FINALIZATION_ZONE)
+    day = local_end.date()
+    while True:
+        candidate = datetime.combine(day, FINALIZATION_TIME, tzinfo=FINALIZATION_ZONE)
+        if candidate.astimezone(UTC) > final_match_end:
+            return candidate.astimezone(UTC)
+        day += timedelta(days=1)
