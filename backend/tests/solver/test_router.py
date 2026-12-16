@@ -34,3 +34,15 @@ def test_solve_runs_reject_a_limit_outside_1_to_100(client, limit):
     response = client.get("/api/solver/runs", params={"limit": limit})
     assert response.status_code == 422
     assert response.json()["errors"][0]["pointer"] == "#/limit"
+
+
+def test_solve_runs_list_twenty_by_default(client, session_factory):
+    created = datetime(2026, 8, 1, tzinfo=UTC)
+    with session_factory.begin() as session:
+        session.add_all(
+            SolveRun(status=SolveStatus.QUEUED, params={}, created_at=created)
+            for _ in range(21)
+        )
+    ids = [run["id"] for run in client.get("/api/solver/runs").json()]
+    assert len(ids) == 20
+    assert ids[0] == 21
