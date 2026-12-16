@@ -32,7 +32,7 @@ class VaultUnavailable(Exception):
 
 
 def _derive(secret: str, length: int, info: bytes) -> bytes:
-    return HKDF(algorithm=hashes.SHA256(), length=length, salt=None, info=info).derive(
+    return HKDF(algorithm=hashes.SHA512(), length=length, salt=None, info=info).derive(
         secret.encode()
     )
 

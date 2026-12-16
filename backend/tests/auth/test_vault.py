@@ -58,6 +58,11 @@ def test_the_fingerprint_is_sixteen_hex_characters_per_key():
     assert fingerprint not in derive_fernet_key(NEW_KEY).decode()
 
 
+def test_a_master_key_derives_the_same_keys_on_every_install():
+    assert derive_fernet_key(NEW_KEY) == b"LmY6GWUoFSGRgQL-B2leSfGqTy7Oc04N1Yyu_iQ3op0="
+    assert key_fingerprint(NEW_KEY) == "d14fc4be2aaf04a5"
+
+
 def test_older_keys_still_decrypt_and_the_newest_encrypts():
     rotated = Vault.from_secrets([NEW_KEY, OLD_KEY])
     old_token = Vault.from_secrets([OLD_KEY]).encrypt("an old token")
