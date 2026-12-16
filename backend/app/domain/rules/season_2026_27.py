@@ -57,6 +57,7 @@ class SquadPlayer:
 
 
 SQUAD_SIZE = 15
+MAX_PLAYERS_PER_CLUB = 3
 SQUAD_QUOTAS: Mapping[Position, int] = MappingProxyType(
     {Position.GK: 2, Position.DEF: 5, Position.MID: 5, Position.FWD: 3}
 )
@@ -82,6 +83,15 @@ def validate_squad(players: Sequence[SquadPlayer]) -> tuple[Violation, ...]:
             ViolationCode.DUPLICATE_PLAYER, f"player {player_id} appears more than once"
         )
         for player_id in sorted(repeated)
+    )
+    per_club = Counter(player.club_id for player in players)
+    violations.extend(
+        Violation(
+            ViolationCode.CLUB_LIMIT,
+            f"club {club_id} supplies {count}, at most {MAX_PLAYERS_PER_CLUB}",
+        )
+        for club_id, count in sorted(per_club.items())
+        if count > MAX_PLAYERS_PER_CLUB
     )
     if len(players) == SQUAD_SIZE:
         per_position = Counter(player.position for player in players)
