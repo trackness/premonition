@@ -102,11 +102,6 @@ def test_a_start_under_another_key_is_a_key_mismatch(
     assert event["level"] == "error"
     assert event["stored_fingerprint"] == key_fingerprint(OLD_KEY)
     assert event["configured_fingerprints"] == [key_fingerprint(NEW_KEY)]
-
-
-def test_a_mismatched_vault_refuses_work(master_key, settings, session_factory):
-    record_fingerprint(session_factory, OLD_KEY)
-    vault = get_vault(settings, session_factory)
     with pytest.raises(VaultUnavailable):
         vault.encrypt("an access token")
     with pytest.raises(VaultUnavailable):
