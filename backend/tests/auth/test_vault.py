@@ -2,7 +2,7 @@ import re
 from datetime import UTC, datetime
 
 import pytest
-from cryptography.fernet import Fernet, MultiFernet
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from sqlalchemy import select
 
 from app.auth.models import FplCredential, VaultKey
@@ -157,6 +157,41 @@ def test_a_rotated_key_reencrypts_secrets_and_moves_the_fingerprint(
     assert new.decrypt(credential.access_token) == "an access token"
     assert new.decrypt(credential.refresh_token) == "a refresh token"
     assert new.decrypt(sink.secret) == "a sink secret"
+
+
+def a_credential(token: bytes) -> FplCredential:
+    return FplCredential(id=1, access_token=token, updated_at=datetime.now(UTC))
+
+
+def a_sink(token: bytes) -> NotificationSink:
+    return NotificationSink(
+        kind=SinkKind.NTFYS,
+        host="ntfy.example.com",
+        topic="premonition",
+        secret=token,
+        min_severity=Severity.INFO,
+        enabled=True,
+    )
+
+
+@pytest.mark.parametrize(
+    ("table", "row"),
+    [("fpl_credential", a_credential), ("notification_sink", a_sink)],
+)
+def test_a_secret_no_key_decrypts_names_its_row(
+    monkeypatch, session_factory, table, row
+):
+    token = Vault.from_secrets(["x" * 32]).encrypt("a secret")
+    record_fingerprint(session_factory, OLD_KEY)
+    with session_factory.begin() as session:
+        session.add(row(token))
+    monkeypatch.setenv("PREMONITION_MASTER_KEY", f"{NEW_KEY},{OLD_KEY}")
+    get_settings.cache_clear()
+
+    with pytest.raises(InvalidToken, match=rf"{table} row 1\b") as raised:
+        get_vault(get_settings(), session_factory)
+
+    assert token.decode() not in str(raised.value)
 
 
 def test_the_vault_carries_the_newest_key_fingerprint(
