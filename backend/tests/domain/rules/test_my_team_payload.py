@@ -116,6 +116,10 @@ def test_every_pick_is_a_known_player():
     assert codes(violations) == {ViolationCode.UNKNOWN_PLAYER}
 
 
+def no_captain() -> list[Pick]:
+    return with_pick(picks(), CAPTAIN_SLOT, is_captain=False)
+
+
 def two_captains() -> list[Pick]:
     return with_pick(picks(), 8, is_captain=True)
 
@@ -129,7 +133,7 @@ def no_vice() -> list[Pick]:
     return with_pick(picks(), VICE_SLOT, is_vice_captain=False)
 
 
-@pytest.mark.parametrize("team", [two_captains, captain_is_vice, no_vice])
+@pytest.mark.parametrize("team", [no_captain, two_captains, captain_is_vice, no_vice])
 def test_one_captain_and_one_distinct_vice(team):
     violations = validate_my_team_payload(payload(team()), POSITIONS)
 
