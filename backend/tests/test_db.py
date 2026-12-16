@@ -73,6 +73,7 @@ class NoOffset(tzinfo):
 @pytest.mark.parametrize(
     "value",
     [datetime(2026, 8, 22, 12, 0), datetime(2026, 8, 22, 12, 0, tzinfo=NoOffset())],
+    ids=["naive", "no offset"],
 )
 def test_utc_datetime_rejects_values_without_an_offset(engine, stamp, value):
     with (
