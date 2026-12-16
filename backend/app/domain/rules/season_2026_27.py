@@ -411,4 +411,12 @@ class TransfersPayload:
 def validate_transfers_payload(
     payload: TransfersPayload, next_gameweek: int
 ) -> tuple[Violation, ...]:
-    return ()
+    violations: list[Violation] = []
+    if payload.event != next_gameweek:
+        violations.append(
+            Violation(
+                ViolationCode.WRONG_GAMEWEEK,
+                f"event {payload.event} is not the next gameweek {next_gameweek}",
+            )
+        )
+    return tuple(violations)
