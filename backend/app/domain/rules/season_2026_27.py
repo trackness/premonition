@@ -430,4 +430,16 @@ def validate_transfers_payload(
         violations.append(
             Violation(ViolationCode.NO_TRANSFERS, "the batch has no transfers")
         )
+    moves = Counter(
+        element
+        for transfer in payload.transfers
+        for element in (transfer.element_in, transfer.element_out)
+    )
+    violations.extend(
+        Violation(
+            ViolationCode.DUPLICATE_PLAYER, f"player {element} moves {count} times"
+        )
+        for element, count in sorted(moves.items())
+        if count > 1
+    )
     return tuple(violations)
