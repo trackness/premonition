@@ -6,6 +6,8 @@ from app.domain.rules.season_2026_27 import (
     ViolationCode,
     chip_expiry,
     chip_half,
+    confirmation_phrase,
+    is_reversible,
     remaining_chips,
     validate_chip_play,
 )
@@ -82,3 +84,17 @@ def test_gameweek_must_be_in_the_season():
     assert codes(validate_chip_play(Chip.WILDCARD, 39, [])) == {
         ViolationCode.INVALID_GAMEWEEK
     }
+
+
+@pytest.mark.parametrize(
+    ("chip", "reversible", "phrase"),
+    [
+        (Chip.WILDCARD, False, "CONFIRM WILDCARD"),
+        (Chip.FREE_HIT, False, "CONFIRM FREE HIT"),
+        (Chip.BENCH_BOOST, True, None),
+        (Chip.TRIPLE_CAPTAIN, True, None),
+    ],
+)
+def test_only_bench_boost_and_triple_captain_can_be_cancelled(chip, reversible, phrase):
+    assert is_reversible(chip) is reversible
+    assert confirmation_phrase(chip) == phrase
