@@ -41,7 +41,7 @@ class UtcDateTime(TypeDecorator[datetime]):
     def process_result_value(
         self, value: str | None, dialect: Dialect
     ) -> datetime | None:
-        return None if value is None else datetime.fromisoformat(value)
+        return None if value is None else datetime.fromisoformat(value).astimezone(UTC)
 
 
 class IntEnumType[E: IntEnum](TypeDecorator[E]):
