@@ -1,7 +1,10 @@
+from datetime import UTC, datetime
+
 import pytest
 
 from app.domain.rules.season_2026_27 import (
     GameweekStatus,
+    finalization_time,
     gameweek_status,
     provisional_bonus_available,
     yellow_card_risk,
@@ -23,3 +26,31 @@ def test_four_nine_and_fourteen_yellows_carry_risk(yellow_cards):
 )
 def test_provisional_bonus_shows_from_minute_twenty(match_minute, expected):
     assert provisional_bonus_available(match_minute) is expected
+
+
+@pytest.mark.parametrize(
+    ("final_match_end", "expected"),
+    [
+        (
+            datetime(2026, 12, 20, 22, 0, tzinfo=UTC),
+            datetime(2026, 12, 21, 9, 0, tzinfo=UTC),
+        ),
+        (
+            datetime(2026, 8, 22, 21, 30, tzinfo=UTC),
+            datetime(2026, 8, 23, 8, 0, tzinfo=UTC),
+        ),
+        (
+            datetime(2026, 12, 21, 7, 0, tzinfo=UTC),
+            datetime(2026, 12, 21, 9, 0, tzinfo=UTC),
+        ),
+        (
+            datetime(2026, 12, 21, 9, 0, tzinfo=UTC),
+            datetime(2026, 12, 22, 9, 0, tzinfo=UTC),
+        ),
+    ],
+)
+def test_finalization_is_the_next_nine_am_uk_time(final_match_end, expected):
+    result = finalization_time(final_match_end)
+
+    assert result == expected
+    assert result.utcoffset() == UTC.utcoffset(None)
