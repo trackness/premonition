@@ -152,3 +152,11 @@ def selling_price(purchase_price: int, now_cost: int) -> int:
     if now_cost <= purchase_price:
         return now_cost
     return purchase_price + (now_cost - purchase_price) // 2
+
+
+MAX_FREE_TRANSFERS = 5
+HIT_COST = 4
+
+
+def next_free_transfers(banked: int, transfers: int, chip: Chip | None) -> int:
+    return banked + 1
