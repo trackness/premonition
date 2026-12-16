@@ -30,6 +30,7 @@ class Team(Base):
 
 class Gameweek(Base):
     __tablename__ = "gameweek"
+    __table_args__ = (CheckConstraint("id BETWEEN 1 AND 38", name="range"),)
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
     name: Mapped[str]
