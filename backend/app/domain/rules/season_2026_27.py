@@ -279,6 +279,8 @@ CBIRT_THRESHOLD = 12
 def defensive_contribution_points(
     position: Position, cbit: int, recoveries: int
 ) -> int:
+    if position is Position.GK:
+        return 0
     if position is Position.DEF:
         earned = cbit >= DEFENDER_CBIT_THRESHOLD
     else:
