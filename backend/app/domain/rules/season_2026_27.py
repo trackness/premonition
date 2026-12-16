@@ -107,5 +107,15 @@ def validate_squad(players: Sequence[SquadPlayer]) -> tuple[Violation, ...]:
     return tuple(violations)
 
 
+STARTERS = 11
+MIN_OUTFIELD_STARTERS: Mapping[Position, int] = MappingProxyType(
+    {Position.DEF: 3, Position.MID: 2, Position.FWD: 1}
+)
+
+
+def validate_starting_xi(positions: Sequence[Position]) -> tuple[Violation, ...]:
+    return ()
+
+
 def within_budget(squad_cost: int, budget: int = INITIAL_BUDGET) -> bool:
     return squad_cost <= budget
