@@ -34,7 +34,7 @@ class UtcDateTime(TypeDecorator[datetime]):
     ) -> str | None:
         if value is None:
             return None
-        if value.tzinfo is None:
+        if value.tzinfo is None or value.utcoffset() is None:
             raise ValueError("UtcDateTime needs a timezone-aware datetime")
         return value.astimezone(UTC).isoformat()
 
