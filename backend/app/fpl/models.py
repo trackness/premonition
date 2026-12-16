@@ -23,7 +23,7 @@ class LeagueType(StrEnum):
 class Team(Base):
     __tablename__ = "team"
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
     name: Mapped[str]
     short_name: Mapped[str]
 
@@ -32,7 +32,7 @@ class Gameweek(Base):
     __tablename__ = "gameweek"
     __table_args__ = (CheckConstraint("id BETWEEN 1 AND 38", name="range"),)
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
     name: Mapped[str]
     deadline_time: Mapped[datetime]
     is_current: Mapped[bool]
@@ -45,7 +45,7 @@ class Player(Base):
     __tablename__ = "player"
     __table_args__ = (CheckConstraint("position BETWEEN 1 AND 4", name="position"),)
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
     team_id: Mapped[int] = mapped_column(ForeignKey("team.id"), index=True)
     position: Mapped[Position] = mapped_column(IntEnumType(Position))
     web_name: Mapped[str]
@@ -60,7 +60,7 @@ class Player(Base):
 class Fixture(Base):
     __tablename__ = "fixture"
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
     # Null while the fixture has no gameweek.
     gameweek_id: Mapped[int | None] = mapped_column(
         ForeignKey("gameweek.id"), index=True
@@ -100,7 +100,7 @@ class SquadSnapshot(Base):
 class League(Base):
     __tablename__ = "league"
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
     name: Mapped[str]
     league_type: Mapped[LeagueType] = mapped_column(
         enum_type(LeagueType, "league_type")
