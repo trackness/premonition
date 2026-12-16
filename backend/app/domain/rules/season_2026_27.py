@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import IntEnum, StrEnum
 
@@ -44,3 +45,14 @@ class ViolationCode(StrEnum):
 class Violation:
     code: ViolationCode
     detail: str
+
+
+@dataclass(frozen=True, slots=True)
+class SquadPlayer:
+    player_id: int
+    position: Position
+    club_id: int
+
+
+def validate_squad(players: Sequence[SquadPlayer]) -> tuple[Violation, ...]:
+    return ()
