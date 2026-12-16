@@ -484,7 +484,7 @@ def validate_transfers_payload(
             f"transfer {transfer.element_out} to {transfer.element_in} has a price that is not positive",
         )
         for transfer in payload.transfers
-        if transfer.purchase_price <= 0 or transfer.selling_price < 0
+        if transfer.purchase_price <= 0 or transfer.selling_price <= 0
     )
     return tuple(violations)
 
