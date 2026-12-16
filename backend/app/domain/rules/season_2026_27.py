@@ -206,4 +206,21 @@ class ChipPlay:
 
 
 def remaining_chips(gameweek: int, played: Iterable[ChipPlay]) -> frozenset[Chip]:
-    return frozenset(Chip)
+    half = chip_half(gameweek)
+    return frozenset(Chip) - {
+        play.chip for play in played if chip_half(play.gameweek) == half
+    }
+
+
+def validate_chip_play(
+    chip: Chip, gameweek: int, played: Sequence[ChipPlay]
+) -> tuple[Violation, ...]:
+    violations: list[Violation] = []
+    if chip not in remaining_chips(gameweek, played):
+        violations.append(
+            Violation(
+                ViolationCode.CHIP_UNAVAILABLE,
+                f"{chip.value} already played in this half",
+            )
+        )
+    return tuple(violations)
