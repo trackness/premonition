@@ -445,6 +445,22 @@ def test_a_reference_to_a_missing_row_is_refused(model_engine, parents, table, c
         insert(connection, table, **{column: 99})
 
 
+def test_deleting_a_parent_deletes_its_children(model_engine, parents):
+    with model_engine.begin() as connection:
+        insert(connection, "rival")
+        insert(connection, "notification_delivery")
+    with model_engine.begin() as connection:
+        connection.execute(text("DELETE FROM league WHERE id = 1"))
+        connection.execute(text("DELETE FROM notification_sink WHERE id = 1"))
+    with model_engine.connect() as connection:
+        rivals = connection.scalar(text("SELECT count(*) FROM rival"))
+        deliveries = connection.scalar(
+            text("SELECT count(*) FROM notification_delivery")
+        )
+
+    assert (rivals, deliveries) == (0, 0)
+
+
 def test_money_columns_are_integers():
     assert isinstance(Player.__table__.c.now_cost.type, Integer)
     assert isinstance(SquadSnapshot.__table__.c.bank.type, Integer)

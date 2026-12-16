@@ -35,9 +35,7 @@ class NotificationDelivery(Base):
     __tablename__ = "notification_delivery"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    sink_id: Mapped[int] = mapped_column(
-        ForeignKey("notification_sink.id", ondelete="CASCADE"), index=True
-    )
+    sink_id: Mapped[int] = mapped_column(ForeignKey("notification_sink.id"), index=True)
     severity: Mapped[Severity] = mapped_column(enum_type(Severity, "severity"))
     title: Mapped[str]
     sent_at: Mapped[datetime]

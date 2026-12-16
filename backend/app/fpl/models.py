@@ -113,9 +113,7 @@ class Rival(Base):
     __table_args__ = (UniqueConstraint("league_id", "entry_id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    league_id: Mapped[int] = mapped_column(
-        ForeignKey("league.id", ondelete="CASCADE"), index=True
-    )
+    league_id: Mapped[int] = mapped_column(ForeignKey("league.id"), index=True)
     entry_id: Mapped[int]
     player_name: Mapped[str]
     entry_name: Mapped[str]
