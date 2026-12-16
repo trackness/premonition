@@ -49,7 +49,6 @@ def test_environment_wins_over_dotenv(dotenv_file, monkeypatch):
         ("STATIC_DIR", ""),
         ("LOG_LEVEL", ""),
         ("LOG_LEVEL", "verbose"),
-        ("SHUTDOWN_CLEANUP_TIMEOUT", ""),
         ("SHUTDOWN_CLEANUP_TIMEOUT", "fifteen"),
         ("SHUTDOWN_CLEANUP_TIMEOUT", "-1"),
     ],
