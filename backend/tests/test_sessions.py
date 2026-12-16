@@ -1,6 +1,7 @@
 import sqlite3
 import threading
 import time
+from collections.abc import Generator
 from datetime import UTC, datetime
 
 import pytest
@@ -8,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from app.db import get_read_engine
+from app.db import get_read_engine, get_session
 from app.fpl.models import Gameweek
 
 
@@ -87,3 +88,12 @@ def test_objects_stay_readable_after_their_transaction_commits(session_factory):
     with session_factory.begin() as session:
         gameweek = add_gameweek(session)
     assert gameweek.name == "Gameweek 1"
+
+
+def test_a_request_session_closes_after_the_request(session_factory):
+    sessions = get_session(session_factory)
+    assert isinstance(sessions, Generator)
+    session = next(sessions)
+    session.execute(select(1))
+    sessions.close()
+    assert not session.in_transaction()

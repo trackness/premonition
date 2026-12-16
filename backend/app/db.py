@@ -161,8 +161,7 @@ SessionFactoryDep = Annotated[
 
 def get_session(session_factory: SessionFactoryDep) -> Iterator[Session]:
     """Yield a request-scoped session that always closes. It begins no transaction: the code that writes owns `with session.begin():`."""
-    with session_factory() as session:
-        yield session
+    yield session_factory()
 
 
 SessionDep = Annotated[Session, Depends(get_session)]
