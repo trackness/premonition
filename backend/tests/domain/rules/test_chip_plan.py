@@ -70,3 +70,24 @@ def test_no_free_hit_in_consecutive_gameweeks_even_across_halves():
     assert codes(free_hits(19, 20)) == (ViolationCode.CONSECUTIVE_FREE_HIT,)
     assert free_hits(19, 21) == ()
     assert codes(free_hits(19, 20, 21)).count(ViolationCode.CONSECUTIVE_FREE_HIT) == 2
+
+
+def test_a_play_outside_the_season_is_reported():
+    invalid = (ViolationCode.INVALID_GAMEWEEK,)
+    assert codes(validate_chip_plan([ChipPlay(Chip.WILDCARD, 0)])) == invalid
+    assert (
+        codes(
+            validate_chip_plan(
+                [ChipPlay(Chip.FREE_HIT, 38), ChipPlay(Chip.FREE_HIT, 39)]
+            )
+        )
+        == invalid
+    )
+    assert (
+        codes(
+            validate_chip_plan(
+                [ChipPlay(Chip.WILDCARD, 39), ChipPlay(Chip.WILDCARD, 39)]
+            )
+        )
+        == invalid * 2
+    )
