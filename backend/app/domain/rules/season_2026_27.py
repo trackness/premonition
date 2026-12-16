@@ -290,6 +290,14 @@ def validate_chip_plan(plays: Sequence[ChipPlay]) -> tuple[Violation, ...]:
         for gameweek, count in plays_per_gameweek.items()
         if count > 1
     )
+    violations.extend(
+        Violation(
+            ViolationCode.FREE_HIT_GAMEWEEK_ONE,
+            "free hit cannot be played in gameweek 1",
+        )
+        for play in plays
+        if play.chip == Chip.FREE_HIT and play.gameweek == FIRST_GAMEWEEK
+    )
     return tuple(violations)
 
 
