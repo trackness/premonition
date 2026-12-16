@@ -68,7 +68,6 @@ def enum_type(enum_class: type[StrEnum], name: str) -> Enum:
     """A string column holding the enum's values, guarded by a CHECK constraint named `name`."""
     return Enum(
         enum_class,
-        native_enum=False,
         create_constraint=True,
         values_callable=lambda members: [member.value for member in members],
         name=name,
