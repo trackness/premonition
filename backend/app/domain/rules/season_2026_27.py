@@ -189,8 +189,12 @@ HALF_ONE_LAST_GAMEWEEK = 19
 LAST_GAMEWEEK = 38
 
 
+def _in_season(gameweek: int) -> bool:
+    return FIRST_GAMEWEEK <= gameweek <= LAST_GAMEWEEK
+
+
 def chip_half(gameweek: int) -> Literal[1, 2]:
-    if not FIRST_GAMEWEEK <= gameweek <= LAST_GAMEWEEK:
+    if not _in_season(gameweek):
         raise ValueError(
             f"gameweek must be between {FIRST_GAMEWEEK} and {LAST_GAMEWEEK}"
         )
@@ -217,7 +221,7 @@ def remaining_chips(gameweek: int, played: Iterable[ChipPlay]) -> frozenset[Chip
 def validate_chip_play(
     chip: Chip, gameweek: int, played: Sequence[ChipPlay]
 ) -> tuple[Violation, ...]:
-    if not FIRST_GAMEWEEK <= gameweek <= LAST_GAMEWEEK:
+    if not _in_season(gameweek):
         return (
             Violation(
                 ViolationCode.INVALID_GAMEWEEK,
@@ -268,16 +272,14 @@ def validate_chip_plan(plays: Sequence[ChipPlay]) -> tuple[Violation, ...]:
     equality, so a play is never compared with itself and a genuine duplicate
     entry is still caught.
     """
-    in_season = [
-        play for play in plays if FIRST_GAMEWEEK <= play.gameweek <= LAST_GAMEWEEK
-    ]
+    in_season = [play for play in plays if _in_season(play.gameweek)]
     violations = [
         Violation(
             ViolationCode.INVALID_GAMEWEEK,
             f"gameweek {play.gameweek} is not between {FIRST_GAMEWEEK} and {LAST_GAMEWEEK}",
         )
         for play in plays
-        if not FIRST_GAMEWEEK <= play.gameweek <= LAST_GAMEWEEK
+        if not _in_season(play.gameweek)
     ]
     used: set[tuple[Chip, int]] = set()
     # A stable sort: the earlier gameweek, then the earlier entry, is the first use.
