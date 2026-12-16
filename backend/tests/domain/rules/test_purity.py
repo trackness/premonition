@@ -17,7 +17,7 @@ ALLOWED = {
 
 def test_rules_import_only_the_standard_library():
     rules_dir = Path(app.domain.rules.__file__).parent
-    sources = sorted(rules_dir.glob("*.py"))
+    sources = sorted(rules_dir.rglob("*.py"))
     assert sources
 
     imported: set[str] = set()
