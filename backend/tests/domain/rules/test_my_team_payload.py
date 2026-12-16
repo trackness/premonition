@@ -115,3 +115,20 @@ def test_one_captain_and_one_distinct_vice(team):
     violations = validate_my_team_payload(payload(team()), POSITIONS)
 
     assert codes(violations) == {ViolationCode.CAPTAINCY}
+
+
+def captain_on_bench() -> list[Pick]:
+    team = with_pick(picks(), CAPTAIN_SLOT, is_captain=False)
+    return with_pick(team, 13, is_captain=True)
+
+
+def vice_on_bench() -> list[Pick]:
+    team = with_pick(picks(), VICE_SLOT, is_vice_captain=False)
+    return with_pick(team, 13, is_vice_captain=True)
+
+
+@pytest.mark.parametrize("team", [captain_on_bench, vice_on_bench])
+def test_captain_and_vice_start(team):
+    violations = validate_my_team_payload(payload(team()), POSITIONS)
+
+    assert codes(violations) == {ViolationCode.CAPTAIN_ON_BENCH}
