@@ -279,7 +279,9 @@ def validate_chip_plan(plays: Sequence[ChipPlay]) -> tuple[Violation, ...]:
                 "free hit cannot be played in gameweek 1",
             )
 
-    free_hit_gameweeks = {play.gameweek for play in in_season}
+    free_hit_gameweeks = {
+        play.gameweek for play in in_season if play.chip == Chip.FREE_HIT
+    }
     for gameweek in free_hit_gameweeks:
         if gameweek + 1 in free_hit_gameweeks:
             report(
