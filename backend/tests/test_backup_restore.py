@@ -13,6 +13,21 @@ from app.restore import SQLITE_HEADER
 from app.settings import get_settings
 
 
+def add_gameweek(session_factory) -> None:
+    with session_factory.begin() as session:
+        session.add(
+            Gameweek(
+                id=1,
+                name="Gameweek 1",
+                deadline_time=datetime(2026, 8, 15, 17, 30, tzinfo=UTC),
+                is_current=False,
+                is_next=True,
+                finished=False,
+                data_checked=False,
+            )
+        )
+
+
 def test_backup_of_a_missing_database_fails_and_writes_nothing(run_module, tmp_path):
     missing = tmp_path / "missing.db"
     result = run_module("app.backup", DATABASE_PATH=str(missing))
@@ -62,18 +77,7 @@ def test_restore_refuses_a_leftover_log_of_the_old_database(
 def test_a_backup_includes_writes_still_in_the_write_ahead_log(
     client, settings, session_factory, run_module, tmp_path
 ):
-    with session_factory.begin() as session:
-        session.add(
-            Gameweek(
-                id=1,
-                name="Gameweek 1",
-                deadline_time=datetime(2026, 8, 15, 17, 30, tzinfo=UTC),
-                is_current=False,
-                is_next=True,
-                finished=False,
-                data_checked=False,
-            )
-        )
+    add_gameweek(session_factory)
     # The open engine has not checkpointed the log into the database file.
     assert Path(f"{settings.database_path}-wal").stat().st_size > 0
 
@@ -119,3 +123,17 @@ def test_a_restore_under_another_key_is_a_key_mismatch(
         "key_fingerprint": key_fingerprint(key_a),
         "entry_id": None,
     }
+
+
+def test_restore_rejects_a_snapshot_that_lost_its_last_byte(
+    client, session_factory, run_module, tmp_path
+):
+    add_gameweek(session_factory)
+    backup = run_module("app.backup")
+    assert backup.returncode == 0, backup.stderr
+    target = tmp_path / "restored" / "app.db"
+    result = run_module(
+        "app.restore", DATABASE_PATH=str(target), stdin=backup.stdout[:-1]
+    )
+    assert result.returncode == 1
+    assert not any(target.parent.iterdir())
