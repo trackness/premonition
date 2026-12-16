@@ -3,6 +3,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import IntEnum, StrEnum
 from types import MappingProxyType
+from typing import Literal
 
 
 class Position(IntEnum):
@@ -179,3 +180,20 @@ def hit_cost(banked: int, transfers: int, chip: Chip | None) -> int:
     if chip in UNLIMITED_TRANSFER_CHIPS:
         return 0
     return HIT_COST * max(0, transfers - banked)
+
+
+FIRST_GAMEWEEK = 1
+HALF_ONE_LAST_GAMEWEEK = 19
+LAST_GAMEWEEK = 38
+
+
+def chip_half(gameweek: int) -> Literal[1, 2]:
+    if not FIRST_GAMEWEEK <= gameweek <= LAST_GAMEWEEK:
+        raise ValueError(
+            f"gameweek must be between {FIRST_GAMEWEEK} and {LAST_GAMEWEEK}"
+        )
+    return 1 if gameweek <= HALF_ONE_LAST_GAMEWEEK else 2
+
+
+def chip_expiry(gameweek: int) -> int:
+    return HALF_ONE_LAST_GAMEWEEK if chip_half(gameweek) == 1 else LAST_GAMEWEEK
