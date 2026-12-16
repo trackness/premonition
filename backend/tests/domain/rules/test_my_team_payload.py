@@ -132,3 +132,15 @@ def test_captain_and_vice_start(team):
     violations = validate_my_team_payload(payload(team()), POSITIONS)
 
     assert codes(violations) == {ViolationCode.CAPTAIN_ON_BENCH}
+
+
+def test_goalkeepers_sit_in_slots_one_and_twelve():
+    swapped = {12: 13, 13: 12}
+    team = [
+        replace(pick, position=swapped.get(pick.position, pick.position))
+        for pick in picks()
+    ]
+
+    violations = validate_my_team_payload(payload(team), POSITIONS)
+
+    assert ViolationCode.SLOT_POSITION in codes(violations)
