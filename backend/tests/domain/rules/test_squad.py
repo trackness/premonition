@@ -1,3 +1,5 @@
+import pytest
+
 from app.domain.rules.season_2026_27 import (
     Position,
     SquadPlayer,
@@ -54,18 +56,21 @@ def test_a_squad_needs_two_five_five_three():
     assert {violation.detail.split()[0] for violation in violations} == {"GK", "DEF"}
 
 
-def test_a_club_may_supply_at_most_three():
+@pytest.mark.parametrize(
+    ("from_club_seven", "expected"), [(1, set()), (2, {ViolationCode.CLUB_LIMIT})]
+)
+def test_a_club_may_supply_at_most_three(from_club_seven, expected):
     squad = make_squad()
     squad = [
         SquadPlayer(
             player_id=player.player_id,
             position=player.position,
-            club_id=7 if index < 2 else player.club_id,
+            club_id=7 if index < from_club_seven else player.club_id,
         )
         for index, player in enumerate(squad)
     ]
 
-    assert codes(validate_squad(squad)) == {ViolationCode.CLUB_LIMIT}
+    assert codes(validate_squad(squad)) == expected
 
 
 def test_the_initial_budget_is_one_hundred_million():
