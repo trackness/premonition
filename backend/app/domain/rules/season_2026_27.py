@@ -573,7 +573,7 @@ def validate_my_team_payload(
     violations.extend(
         Violation(
             ViolationCode.SLOT_POSITION,
-            f"player {pick.element} in slot {pick.position} is a {Position(positions[pick.element]).name}",
+            f"player {pick.element} in slot {pick.position} is a {positions[pick.element].name}",
         )
         for pick in payload.picks
         if pick.element in positions
