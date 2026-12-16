@@ -62,3 +62,16 @@ test("a form-level server error shows in the form errors", async () => {
     .element(page.getByRole("alert"))
     .toHaveTextContent("The deadline has passed.");
 });
+
+test("the submit button is disabled while the request is pending", async () => {
+  let resolve!: (value: null) => void;
+  const promise = new Promise<null>((done) => {
+    resolve = done;
+  });
+  await render(<TransferForm submit={() => promise} />);
+  const save = page.getByRole("button", { name: "Save" });
+  await save.click();
+  await expect.element(save).toHaveAttribute("aria-disabled", "true");
+  resolve(null);
+  await expect.element(save).toHaveAttribute("aria-disabled", "false");
+});
