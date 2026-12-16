@@ -66,4 +66,16 @@ def validate_squad(players: Sequence[SquadPlayer]) -> tuple[Violation, ...]:
                 f"expected {SQUAD_SIZE} players, got {len(players)}",
             )
         )
+    seen: set[int] = set()
+    repeated: set[int] = set()
+    for player in players:
+        if player.player_id in seen:
+            repeated.add(player.player_id)
+        seen.add(player.player_id)
+    violations.extend(
+        Violation(
+            ViolationCode.DUPLICATE_PLAYER, f"player {player_id} appears more than once"
+        )
+        for player_id in sorted(repeated)
+    )
     return tuple(violations)
