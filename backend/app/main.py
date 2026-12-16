@@ -4,6 +4,7 @@ from app import health
 from app.auth.router import router as auth_router
 from app.auth.vault import get_vault
 from app.automation.router import router as automation_router
+from app.calibration.router import router as calibration_router
 from app.execution.router import router as execution_router
 from app.fpl.router import router as fpl_router
 from app.frontend import add_frontend
@@ -47,6 +48,7 @@ def create_app() -> FastAPI:
     add_outbound_error_handlers(app)
     app.include_router(auth_router)
     app.include_router(automation_router)
+    app.include_router(calibration_router)
     app.include_router(execution_router)
     app.include_router(fpl_router)
     app.include_router(health.router)
