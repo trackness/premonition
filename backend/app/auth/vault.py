@@ -71,22 +71,21 @@ class Vault:
 def get_vault(settings: SettingsDep, session_factory: SessionFactoryDep) -> Vault:
     secrets = settings.master_keys()
     vault = Vault.from_secrets(secrets)
-    if not secrets:
-        with session_factory.begin() as session:
-            stored = session.get(VaultKey, 1)
-            if stored is not None:
-                logger.warning(
-                    "vault key missing", stored_fingerprint=stored.key_fingerprint
-                )
-        return vault
     fingerprints = [key_fingerprint(secret) for secret in secrets]
     with session_factory.begin() as session:
         stored = session.get(VaultKey, 1)
         if stored is None:
-            session.add(
-                VaultKey(
-                    id=1, key_fingerprint=fingerprints[0], created_at=datetime.now(UTC)
+            if fingerprints:
+                session.add(
+                    VaultKey(
+                        id=1,
+                        key_fingerprint=fingerprints[0],
+                        created_at=datetime.now(UTC),
+                    )
                 )
+        elif not fingerprints:
+            logger.warning(
+                "vault key missing", stored_fingerprint=stored.key_fingerprint
             )
         elif stored.key_fingerprint != fingerprints[0]:
             logger.error(
