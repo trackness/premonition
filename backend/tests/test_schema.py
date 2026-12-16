@@ -15,14 +15,14 @@ import app.projections.models
 import app.solver.models
 import app.sync.models  # noqa: F401
 from app.automation.models import AutoApplyMode, RuleAction
-from app.db import Base, get_engine
+from app.db import Base, get_engine, get_session_factory
 from app.domain.rules.season_2026_27 import Chip, Position
-from app.execution.models import ExecutionOutcome
-from app.fpl.models import Gameweek, LeagueType, Player, SquadSnapshot, Team
+from app.execution.models import ExecutionAudit, ExecutionOutcome
+from app.fpl.models import LeagueType, Player, SquadSnapshot, Team
 from app.notifications.models import Severity, SinkKind
 from app.projections.models import LeakKind, LeakSource, ProjectionSource
 from app.settings import Settings
-from app.solver.models import SolveStatus
+from app.solver.models import SolveRun, SolveStatus
 from app.sync.models import CollectorStatus
 
 TABLES = {
@@ -479,38 +479,52 @@ def test_money_columns_are_integers():
     assert isinstance(SquadSnapshot.__table__.c.bank.type, Integer)
 
 
-def test_a_none_json_value_is_stored_as_sql_null(session_factory):
-    now = datetime(2026, 8, 1, tzinfo=UTC)
-    with session_factory.begin() as session:
-        session.add(
-            Gameweek(
-                id=1,
-                name="Gameweek 1",
-                deadline_time=now,
-                is_current=False,
-                is_next=False,
-                finished=False,
-                data_checked=False,
-            )
-        )
+NOW = datetime(2026, 8, 1, tzinfo=UTC)
+AUDIT = {
+    "idempotency_key": "k",
+    "gameweek_id": 1,
+    "dry_run": True,
+    "expected_state_hash": "h",
+    "outcome": ExecutionOutcome.DRY_RUN,
+    "created_at": NOW,
+}
+
+
+@pytest.mark.parametrize(
+    ("column", "row"),
+    [
+        (
+            SquadSnapshot.pre_fh_picks,
+            {
+                "entry_id": 1,
+                "gameweek_id": 1,
+                "fetched_at": NOW,
+                "bank": 0,
+                "free_transfers": 1,
+                "picks": [],
+                "chips": {},
+                "state_hash": "h",
+            },
+        ),
+        (
+            SolveRun.result,
+            {"status": SolveStatus.QUEUED, "params": {}, "created_at": NOW},
+        ),
+        (ExecutionAudit.transfers_payload, AUDIT),
+        (ExecutionAudit.my_team_payload, AUDIT),
+    ],
+    ids=[
+        "squad_snapshot.pre_fh_picks",
+        "solve_run.result",
+        "execution_audit.transfers_payload",
+        "execution_audit.my_team_payload",
+    ],
+)
+def test_a_none_json_value_is_stored_as_sql_null(model_engine, parents, column, row):
+    with get_session_factory(model_engine).begin() as session:
+        session.add(column.class_(**row, **{column.key: None}))
         session.flush()
-        session.add(
-            SquadSnapshot(
-                entry_id=1,
-                gameweek_id=1,
-                fetched_at=now,
-                bank=0,
-                free_transfers=1,
-                picks=[],
-                pre_fh_picks=None,
-                chips={},
-                state_hash="h",
-            )
-        )
-        session.flush()
-        unset = session.scalar(
-            select(func.count()).where(SquadSnapshot.pre_fh_picks.is_(None))
-        )
+        unset = session.scalar(select(func.count()).where(column.is_(None)))
 
     assert unset == 1
 
