@@ -87,6 +87,14 @@ def test_a_short_master_key_is_rejected(monkeypatch):
     assert "short" not in str(error.value)
 
 
+def test_a_master_key_of_31_characters_is_rejected(monkeypatch):
+    monkeypatch.setenv("PREMONITION_MASTER_KEY", "n" * 31)
+    with pytest.raises(
+        ValidationError, match="each master key needs at least 32 characters"
+    ):
+        Settings()
+
+
 def test_the_master_key_is_never_shown(monkeypatch):
     monkeypatch.setenv("PREMONITION_MASTER_KEY", "k" * 40)
     settings = Settings()
