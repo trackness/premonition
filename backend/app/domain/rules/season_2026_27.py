@@ -371,6 +371,7 @@ def rebalanced_bps(events: BpsEvents, weights: BpsWeights = BPS_WEIGHTS) -> int:
         raise ValueError("event counts must not be negative")
     return (
         events.cbi // weights.cbi_actions_per_point
+        + events.times_tackled * weights.times_tackled
         + events.saves * weights.save
         + events.saves_inside_box * weights.save_inside_box
         + events.big_chance_saves * weights.big_chance_save
