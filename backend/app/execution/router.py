@@ -30,5 +30,7 @@ def list_execution_audit(
 ) -> list[ExecutionAuditOut]:
     return [
         ExecutionAuditOut.model_validate(entry)
-        for entry in session.scalars(select(ExecutionAudit).limit(limit))
+        for entry in session.scalars(
+            select(ExecutionAudit).order_by(ExecutionAudit.id.desc()).limit(limit)
+        )
     ]
