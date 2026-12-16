@@ -11,3 +11,8 @@ def test_an_unused_free_transfer_banks_one_more(banked, expected):
 @pytest.mark.parametrize(("banked", "transfers", "expected"), [(3, 2, 2), (2, 5, 1)])
 def test_spent_free_transfers_leave_the_rest_plus_one(banked, transfers, expected):
     assert next_free_transfers(banked, transfers, None) == expected
+
+
+@pytest.mark.parametrize("banked", [5, 4])
+def test_banking_caps_at_five(banked):
+    assert next_free_transfers(banked, 0, None) == 5
