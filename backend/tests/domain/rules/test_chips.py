@@ -3,18 +3,12 @@ import pytest
 from app.domain.rules.season_2026_27 import (
     Chip,
     ChipPlay,
-    ViolationCode,
     chip_expiry,
     chip_half,
     confirmation_phrase,
     is_reversible,
     remaining_chips,
-    validate_chip_play,
 )
-
-
-def codes(violations):
-    return {violation.code for violation in violations}
 
 
 def test_gameweeks_split_into_two_halves():
@@ -35,9 +29,6 @@ def test_a_chip_played_in_a_half_is_gone_for_that_half_only():
     played = [ChipPlay(Chip.WILDCARD, 5)]
     assert Chip.WILDCARD not in remaining_chips(10, played)
     assert Chip.WILDCARD in remaining_chips(20, played)
-    assert codes(validate_chip_play(Chip.WILDCARD, 10, played)) == {
-        ViolationCode.CHIP_UNAVAILABLE
-    }
 
 
 def test_set_one_does_not_carry_into_set_two():
@@ -51,39 +42,6 @@ def test_set_one_does_not_carry_into_set_two():
         )
     ]
     assert remaining_chips(21, played) == frozenset()
-
-
-def test_one_chip_per_gameweek():
-    violations = validate_chip_play(
-        Chip.BENCH_BOOST, 12, [ChipPlay(Chip.TRIPLE_CAPTAIN, 12)]
-    )
-    assert codes(violations) == {ViolationCode.ONE_CHIP_PER_GAMEWEEK}
-
-
-def test_no_free_hit_in_gameweek_one():
-    assert codes(validate_chip_play(Chip.FREE_HIT, 1, [])) == {
-        ViolationCode.FREE_HIT_GAMEWEEK_ONE
-    }
-
-
-@pytest.mark.parametrize(
-    ("gameweek", "played", "expected"),
-    [
-        (20, [ChipPlay(Chip.FREE_HIT, 19)], {ViolationCode.CONSECUTIVE_FREE_HIT}),
-        (19, [ChipPlay(Chip.FREE_HIT, 20)], {ViolationCode.CONSECUTIVE_FREE_HIT}),
-        (21, [ChipPlay(Chip.FREE_HIT, 19)], set()),
-    ],
-)
-def test_no_free_hit_in_consecutive_gameweeks_even_across_halves(
-    gameweek, played, expected
-):
-    assert codes(validate_chip_play(Chip.FREE_HIT, gameweek, played)) == expected
-
-
-def test_gameweek_must_be_in_the_season():
-    assert codes(validate_chip_play(Chip.WILDCARD, 39, [])) == {
-        ViolationCode.INVALID_GAMEWEEK
-    }
 
 
 @pytest.mark.parametrize(

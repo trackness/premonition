@@ -218,51 +218,6 @@ def remaining_chips(gameweek: int, played: Iterable[ChipPlay]) -> frozenset[Chip
     }
 
 
-def validate_chip_play(
-    chip: Chip, gameweek: int, played: Sequence[ChipPlay]
-) -> tuple[Violation, ...]:
-    if not _in_season(gameweek):
-        return (
-            Violation(
-                ViolationCode.INVALID_GAMEWEEK,
-                f"gameweek must be between {FIRST_GAMEWEEK} and {LAST_GAMEWEEK}",
-            ),
-        )
-    violations: list[Violation] = []
-    if chip not in remaining_chips(gameweek, played):
-        violations.append(
-            Violation(
-                ViolationCode.CHIP_UNAVAILABLE,
-                f"{Chip(chip).value} already played in this half",
-            )
-        )
-    if any(play.gameweek == gameweek for play in played):
-        violations.append(
-            Violation(
-                ViolationCode.ONE_CHIP_PER_GAMEWEEK,
-                f"a chip is already played in gameweek {gameweek}",
-            )
-        )
-    if chip == Chip.FREE_HIT and gameweek == FIRST_GAMEWEEK:
-        violations.append(
-            Violation(
-                ViolationCode.FREE_HIT_GAMEWEEK_ONE,
-                "free hit cannot be played in gameweek 1",
-            )
-        )
-    if chip == Chip.FREE_HIT and any(
-        play.chip == Chip.FREE_HIT and abs(play.gameweek - gameweek) == 1
-        for play in played
-    ):
-        violations.append(
-            Violation(
-                ViolationCode.CONSECUTIVE_FREE_HIT,
-                "free hit cannot be played in consecutive gameweeks",
-            )
-        )
-    return tuple(violations)
-
-
 def validate_chip_plan(plays: Sequence[ChipPlay]) -> tuple[Violation, ...]:
     """Judge a whole chip sequence against the season's chip rules.
 
