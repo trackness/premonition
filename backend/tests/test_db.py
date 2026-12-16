@@ -115,6 +115,18 @@ def test_an_integer_enum_column_loads_its_enum_member(engine, ranked):
     assert raw == [3, 3]
 
 
+def test_an_integer_enum_column_rejects_a_value_outside_its_enum(engine, ranked):
+    with (
+        pytest.raises(StatementError, match="5 is not a valid Position") as raised,
+        engine.begin() as connection,
+    ):
+        connection.execute(insert(ranked).values(id=1, position=5))
+    assert isinstance(raised.value.orig, ValueError)
+    with engine.connect() as connection:
+        stored = connection.exec_driver_sql("SELECT count(*) FROM ranked").scalar_one()
+    assert stored == 0
+
+
 def test_a_null_integer_enum_column_stays_null(engine, ranked):
     with engine.begin() as connection:
         connection.execute(insert(ranked).values(id=1, position=None))
