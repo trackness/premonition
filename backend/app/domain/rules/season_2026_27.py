@@ -54,5 +54,16 @@ class SquadPlayer:
     club_id: int
 
 
+SQUAD_SIZE = 15
+
+
 def validate_squad(players: Sequence[SquadPlayer]) -> tuple[Violation, ...]:
-    return ()
+    violations: list[Violation] = []
+    if len(players) != SQUAD_SIZE:
+        violations.append(
+            Violation(
+                ViolationCode.SQUAD_SIZE,
+                f"expected {SQUAD_SIZE} players, got {len(players)}",
+            )
+        )
+    return tuple(violations)
