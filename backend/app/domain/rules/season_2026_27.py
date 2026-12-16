@@ -114,7 +114,15 @@ MIN_OUTFIELD_STARTERS: Mapping[Position, int] = MappingProxyType(
 
 
 def validate_starting_xi(positions: Sequence[Position]) -> tuple[Violation, ...]:
-    return ()
+    violations: list[Violation] = []
+    if len(positions) != STARTERS:
+        violations.append(
+            Violation(
+                ViolationCode.STARTER_COUNT,
+                f"expected {STARTERS} starters, got {len(positions)}",
+            )
+        )
+    return tuple(violations)
 
 
 def within_budget(squad_cost: int, budget: int = INITIAL_BUDGET) -> bool:
