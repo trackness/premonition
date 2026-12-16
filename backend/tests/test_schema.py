@@ -257,6 +257,18 @@ def test_singletons_refuse_a_second_row(model_engine, table, row_id):
         insert(connection, table, id=row_id)
 
 
+def test_gameweeks_are_numbered_one_to_thirty_eight(model_engine):
+    for refused in (0, 39):
+        with (
+            pytest.raises(IntegrityError, match="CHECK constraint failed"),
+            model_engine.begin() as connection,
+        ):
+            insert(connection, "gameweek", id=refused)
+    with model_engine.begin() as connection:
+        insert(connection, "gameweek", id=1)
+        insert(connection, "gameweek", id=38)
+
+
 def test_free_transfers_stay_within_zero_to_five(engine):
     with engine.begin() as connection:
         connection.execute(
