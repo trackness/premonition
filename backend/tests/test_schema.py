@@ -474,6 +474,44 @@ def test_a_new_auto_apply_policy_starts_dry_run_and_disarmed(model_engine):
     assert tuple(policy) == ("dry_run_only", 120, 2, 0, 0.0, 0)
 
 
+def test_only_these_columns_accept_null(model_engine):
+    inspector = inspect(model_engine)
+    nullable = {
+        (table, column["name"])
+        for table in inspector.get_table_names()
+        for column in inspector.get_columns(table)
+        if column["nullable"]
+    }
+
+    assert nullable == {
+        ("auto_apply_policy", "armed_chip_gameweek_id"),
+        ("collector_snapshot", "detail"),
+        ("collector_snapshot", "expires_at"),
+        ("collector_snapshot", "fetched_at"),
+        ("execution_audit", "detail"),
+        ("execution_audit", "my_team_payload"),
+        ("execution_audit", "remote_user"),
+        ("execution_audit", "transfers_payload"),
+        ("fixture", "gameweek_id"),
+        ("fixture", "kickoff_time"),
+        ("fpl_credential", "access_token"),
+        ("fpl_credential", "entry_id"),
+        ("fpl_credential", "expires_at"),
+        ("fpl_credential", "oidc_authority"),
+        ("fpl_credential", "oidc_client_id"),
+        ("fpl_credential", "refresh_token"),
+        ("notification_delivery", "error"),
+        ("notification_sink", "secret"),
+        ("player", "news_added"),
+        ("solve_run", "completed_at"),
+        ("solve_run", "error"),
+        ("solve_run", "result"),
+        ("solve_run", "started_at"),
+        ("squad_snapshot", "active_chip"),
+        ("squad_snapshot", "pre_fh_picks"),
+    }
+
+
 def test_money_columns_are_integers():
     assert isinstance(Player.__table__.c.now_cost.type, Integer)
     assert isinstance(SquadSnapshot.__table__.c.bank.type, Integer)
