@@ -43,6 +43,13 @@ def record_fingerprint(session_factory, secret: str) -> None:
         )
 
 
+def start_rotating(monkeypatch, session_factory) -> Vault:
+    """Start under NEW_KEY with OLD_KEY, the recorded key, kept to decrypt."""
+    monkeypatch.setenv("PREMONITION_MASTER_KEY", f"{NEW_KEY},{OLD_KEY}")
+    get_settings.cache_clear()
+    return get_vault(get_settings(), session_factory)
+
+
 def test_encrypted_text_decrypts():
     vault = Vault.from_secrets([NEW_KEY])
     token = vault.encrypt("an access token")
@@ -154,10 +161,8 @@ def test_a_rotated_key_reencrypts_secrets_and_moves_the_fingerprint(
             )
         )
         session.add(a_sink(old.encrypt("a sink secret")))
-    monkeypatch.setenv("PREMONITION_MASTER_KEY", f"{NEW_KEY},{OLD_KEY}")
-    get_settings.cache_clear()
 
-    assert get_vault(get_settings(), session_factory).status is VaultStatus.READY
+    assert start_rotating(monkeypatch, session_factory).status is VaultStatus.READY
 
     assert stored_fingerprints(session_factory) == [key_fingerprint(NEW_KEY)]
     new = Vault.from_secrets([NEW_KEY])
@@ -173,10 +178,8 @@ def test_rotation_leaves_an_absent_secret_absent(monkeypatch, session_factory):
     record_fingerprint(session_factory, OLD_KEY)
     with session_factory.begin() as session:
         session.add(FplCredential(id=1, updated_at=datetime.now(UTC)))
-    monkeypatch.setenv("PREMONITION_MASTER_KEY", f"{NEW_KEY},{OLD_KEY}")
-    get_settings.cache_clear()
 
-    assert get_vault(get_settings(), session_factory).status is VaultStatus.READY
+    assert start_rotating(monkeypatch, session_factory).status is VaultStatus.READY
 
     with session_factory() as session:
         credential = session.get_one(FplCredential, 1)
@@ -195,11 +198,9 @@ def test_a_secret_no_key_decrypts_names_its_row(
     record_fingerprint(session_factory, OLD_KEY)
     with session_factory.begin() as session:
         session.add(row(token))
-    monkeypatch.setenv("PREMONITION_MASTER_KEY", f"{NEW_KEY},{OLD_KEY}")
-    get_settings.cache_clear()
 
     with pytest.raises(InvalidToken, match=rf"{table} row 1\b") as raised:
-        get_vault(get_settings(), session_factory)
+        start_rotating(monkeypatch, session_factory)
 
     assert token.decode() not in str(raised.value)
 
