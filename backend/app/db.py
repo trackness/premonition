@@ -55,7 +55,7 @@ class IntEnumType[E: IntEnum](TypeDecorator[E]):
         self.enum_class = enum_class
 
     def process_bind_param(self, value: E | None, dialect: Dialect) -> int | None:
-        return None if value is None else int(value)
+        return None if value is None else int(self.enum_class(value))
 
     def process_result_value(self, value: int | None, dialect: Dialect) -> E | None:
         return None if value is None else self.enum_class(value)
