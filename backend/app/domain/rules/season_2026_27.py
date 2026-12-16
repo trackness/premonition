@@ -271,78 +271,73 @@ def validate_chip_plan(plays: Sequence[ChipPlay]) -> tuple[Violation, ...]:
     against every other entry by its position in the sequence, never by
     equality, so a play is never compared with itself and a genuine duplicate
     entry is still caught.
+
+    A play outside the season is an `INVALID_GAMEWEEK` and takes no part in the
+    other rules. Each half allows each chip once: the first use, by gameweek and
+    then by position in `plays`, stands and every later use in that half is a
+    `CHIP_UNAVAILABLE`. A gameweek with more than one play is one
+    `ONE_CHIP_PER_GAMEWEEK`. A Free Hit in gameweek 1 is a
+    `FREE_HIT_GAMEWEEK_ONE`, and Free Hits in consecutive gameweeks are one
+    `CONSECUTIVE_FREE_HIT` per adjacent pair, reported at the later gameweek.
+
+    Violations come ordered by gameweek, then by `ViolationCode` declaration order.
     """
-    in_season = [play for play in plays if _in_season(play.gameweek)]
-    found = [
-        (
-            play.gameweek,
-            Violation(
+    found: list[tuple[int, Violation]] = []
+
+    def report(gameweek: int, code: ViolationCode, detail: str) -> None:
+        found.append((gameweek, Violation(code, detail)))
+
+    for play in plays:
+        if not _in_season(play.gameweek):
+            report(
+                play.gameweek,
                 ViolationCode.INVALID_GAMEWEEK,
                 f"gameweek {play.gameweek} is not between {FIRST_GAMEWEEK} and {LAST_GAMEWEEK}",
-            ),
-        )
-        for play in plays
-        if not _in_season(play.gameweek)
-    ]
+            )
+    in_season = [play for play in plays if _in_season(play.gameweek)]
+
     used: set[tuple[Chip, int]] = set()
     # A stable sort: the earlier gameweek, then the earlier entry, is the first use.
     for play in sorted(in_season, key=lambda entry: entry.gameweek):
         chip_in_half = (play.chip, chip_half(play.gameweek))
         if chip_in_half in used:
-            found.append(
-                (
-                    play.gameweek,
-                    Violation(
-                        ViolationCode.CHIP_UNAVAILABLE,
-                        f"{play.chip} in gameweek {play.gameweek} was already played in this half",
-                    ),
-                )
+            report(
+                play.gameweek,
+                ViolationCode.CHIP_UNAVAILABLE,
+                f"{play.chip} in gameweek {play.gameweek} was already played in this half",
             )
         used.add(chip_in_half)
-    plays_per_gameweek = Counter(play.gameweek for play in in_season)
-    found.extend(
-        (
-            gameweek,
-            Violation(
+
+    for gameweek, count in Counter(play.gameweek for play in in_season).items():
+        if count > 1:
+            report(
+                gameweek,
                 ViolationCode.ONE_CHIP_PER_GAMEWEEK,
                 f"gameweek {gameweek} has {count} chips",
-            ),
-        )
-        for gameweek, count in plays_per_gameweek.items()
-        if count > 1
-    )
-    found.extend(
-        (
-            play.gameweek,
-            Violation(
+            )
+
+    for play in in_season:
+        if play.chip == Chip.FREE_HIT and play.gameweek == FIRST_GAMEWEEK:
+            report(
+                play.gameweek,
                 ViolationCode.FREE_HIT_GAMEWEEK_ONE,
                 "free hit cannot be played in gameweek 1",
-            ),
-        )
-        for play in in_season
-        if play.chip == Chip.FREE_HIT and play.gameweek == FIRST_GAMEWEEK
-    )
+            )
+
     free_hit_gameweeks = {
         play.gameweek for play in in_season if play.chip == Chip.FREE_HIT
     }
-    found.extend(
-        (
-            gameweek + 1,
-            Violation(
+    for gameweek in free_hit_gameweeks:
+        if gameweek + 1 in free_hit_gameweeks:
+            report(
+                gameweek + 1,
                 ViolationCode.CONSECUTIVE_FREE_HIT,
                 f"free hits in consecutive gameweeks {gameweek} and {gameweek + 1}",
-            ),
-        )
-        for gameweek in free_hit_gameweeks
-        if gameweek + 1 in free_hit_gameweeks
-    )
+            )
+
     code_order = {code: index for index, code in enumerate(ViolationCode)}
-    return tuple(
-        violation
-        for _, violation in sorted(
-            found, key=lambda item: (item[0], code_order[item[1].code])
-        )
-    )
+    found.sort(key=lambda item: (item[0], code_order[item[1].code]))
+    return tuple(violation for _, violation in found)
 
 
 TEAM_CHIPS = frozenset({Chip.BENCH_BOOST, Chip.TRIPLE_CAPTAIN})
