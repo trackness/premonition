@@ -489,4 +489,26 @@ def validate_my_team_payload(
         Violation(ViolationCode.UNKNOWN_PLAYER, f"player {element} is not known")
         for element in sorted(elements - positions.keys())
     )
+    captains = [pick for pick in payload.picks if pick.is_captain]
+    vices = [pick for pick in payload.picks if pick.is_vice_captain]
+    if len(captains) != 1:
+        violations.append(
+            Violation(
+                ViolationCode.CAPTAINCY,
+                f"expected 1 captain, got {len(captains)}",
+            )
+        )
+    if len(vices) != 1:
+        violations.append(
+            Violation(
+                ViolationCode.CAPTAINCY,
+                f"expected 1 vice-captain, got {len(vices)}",
+            )
+        )
+    if any(pick.is_captain and pick.is_vice_captain for pick in payload.picks):
+        violations.append(
+            Violation(
+                ViolationCode.CAPTAINCY, "the captain cannot also be vice-captain"
+            )
+        )
     return tuple(violations)
