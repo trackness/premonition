@@ -2,10 +2,17 @@ import pytest
 
 from app.domain.rules.season_2026_27 import (
     Chip,
+    ChipPlay,
+    ViolationCode,
     chip_expiry,
     chip_half,
     remaining_chips,
+    validate_chip_play,
 )
+
+
+def codes(violations):
+    return {violation.code for violation in violations}
 
 
 def test_gameweeks_split_into_two_halves():
@@ -20,3 +27,12 @@ def test_gameweeks_split_into_two_halves():
 
 def test_each_half_has_all_four_chips():
     assert remaining_chips(1, []) == remaining_chips(20, []) == frozenset(Chip)
+
+
+def test_a_chip_played_in_a_half_is_gone_for_that_half_only():
+    played = [ChipPlay(Chip.WILDCARD, 5)]
+    assert Chip.WILDCARD not in remaining_chips(10, played)
+    assert Chip.WILDCARD in remaining_chips(20, played)
+    assert codes(validate_chip_play(Chip.WILDCARD, 10, played)) == {
+        ViolationCode.CHIP_UNAVAILABLE
+    }
