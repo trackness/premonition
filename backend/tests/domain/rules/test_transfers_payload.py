@@ -96,3 +96,18 @@ def test_prices_are_positive_tenths(bad):
     )
 
     assert codes(violations) == {ViolationCode.INVALID_PRICE}
+
+
+def test_transfer_violations_follow_the_code_order():
+    violations = validate_transfers_payload(
+        payload(
+            event=NEXT_GAMEWEEK + 1,
+            transfers=(Transfer(11, 21, 60, 55), Transfer(11, 22, 60, 45)),
+        ),
+        NEXT_GAMEWEEK,
+    )
+
+    assert tuple(violation.code for violation in violations) == (
+        ViolationCode.DUPLICATE_PLAYER,
+        ViolationCode.WRONG_GAMEWEEK,
+    )
