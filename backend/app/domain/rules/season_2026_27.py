@@ -538,4 +538,11 @@ def validate_my_team_payload(
             [positions[pick.element] for pick in starters if pick.element in positions]
         )
     )
+    if payload.chip is not None and payload.chip not in TEAM_CHIPS:
+        violations.append(
+            Violation(
+                ViolationCode.CHIP_NOT_ALLOWED,
+                f"chip {payload.chip} cannot be played with a team change",
+            )
+        )
     return tuple(violations)
