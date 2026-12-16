@@ -1,68 +1,17 @@
 import asyncio
 import threading
 import time
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from typing import Annotated
 
 import httpx2
 import pytest
-from fastapi import Depends
 from fastapi.testclient import TestClient
-from sqlalchemy import select
 
-from app.db import EngineDep, SessionFactoryDep
+from app.db import EngineDep
 from app.http_client import HttpClientDep
-from app.owners.models import Owner
 from app.scheduler.jobs import register_jobs
 from app.scheduler.lifespan import SchedulerDep
 from app.settings import get_settings
-
-
-def test_runs_in_progress_finish_before_what_they_use_closes(app, session_factory):
-    started = threading.Barrier(3)
-    disposed: list[bool] = []
-    closed: list[bool] = []
-    order: list[str] = []
-
-    def job_resource() -> Iterator[None]:
-        yield
-        order.append("closed")
-
-    def register(
-        scheduler: SchedulerDep,
-        engine: EngineDep,
-        app_session_factory: SessionFactoryDep,
-        client: HttpClientDep,
-        # Unlike the others, nothing but the jobs opens this one.
-        resource: Annotated[None, Depends(job_resource, scope="lifespan")],
-    ) -> None:
-        pool = engine.pool
-
-        def write() -> None:
-            started.wait(timeout=5)
-            time.sleep(0.5)
-            with app_session_factory.begin() as session:
-                session.add(Owner(name="Finished in progress"))
-            # dispose() replaces the pool.
-            disposed.append(engine.pool is not pool)
-
-        async def call() -> None:
-            await asyncio.to_thread(started.wait, 5)
-            await asyncio.sleep(0.5)
-            closed.append(client.is_closed)
-            order.append("finished")
-
-        scheduler.add_job(write)
-        scheduler.add_job(call)
-
-    app.dependency_overrides[register_jobs] = register
-    with TestClient(app):
-        started.wait(timeout=5)
-    with session_factory() as session:
-        assert session.scalars(select(Owner.name)).all() == ["Finished in progress"]
-    assert (disposed, closed) == ([False], [False])
-    assert order == ["finished", "closed"]
 
 
 def test_no_run_starts_once_shutdown_begins(app):

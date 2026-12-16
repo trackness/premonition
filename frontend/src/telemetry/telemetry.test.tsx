@@ -172,18 +172,18 @@ test("a request gives one span, in the backend's trace, without its secrets", as
 }) => {
   let traceparent: string | null = null;
   network.use(
-    http.get("/api/owners", ({ request }) => {
+    http.get("/api/items", ({ request }) => {
       traceparent = request.headers.get("traceparent");
       return passthrough();
     }),
   );
   sdk = startTelemetry(config);
-  await request("/api/owners?code=SECRET&sig=SECRET&page=1");
+  await request("/api/items?code=SECRET&sig=SECRET&page=1");
   await stop();
   const [span, ...others] = exported.spans;
   expect(others).toEqual([]);
   expect(attribute(span, "url.full")).toBe(
-    `${location.origin}/api/owners?code=REDACTED&sig=REDACTED&page=1`,
+    `${location.origin}/api/items?code=REDACTED&sig=REDACTED&page=1`,
   );
   expect(traceparent).toBe(`00-${span.traceId}-${span.spanId}-01`);
 });

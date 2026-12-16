@@ -52,16 +52,3 @@ def test_a_revision_that_breaks_a_reference_is_rolled_back(chain, query):
 def test_offline_mode_is_refused(alembic_config):
     with pytest.raises(CommandError, match=r"offline \(--sql\) mode is not supported"):
         command.upgrade(alembic_config, "head", sql=True)
-
-
-def test_an_upgrade_gathers_statistics_for_the_query_planner(
-    alembic_config, settings, query
-):
-    command.upgrade(alembic_config, "head")
-    with closing(sqlite3.connect(settings.database_path)) as db, db:
-        db.execute("INSERT INTO owner (id, name) VALUES (1, 'Ada')")
-        db.execute("INSERT INTO pet (owner_id, kind, name) VALUES (1, 'dog', 'Rex')")
-    command.upgrade(alembic_config, "head")
-    assert query("SELECT idx FROM sqlite_stat1 WHERE tbl = 'pet'") == [
-        ("ix_pet_owner_id",)
-    ]

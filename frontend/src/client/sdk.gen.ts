@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { CreateOwnerData, CreateOwnerErrors, CreateOwnerResponses, HealthzData, HealthzErrors, HealthzResponses, ListOwnersData, ListOwnersErrors, ListOwnersResponses } from './types.gen';
+import type { HealthzData, HealthzErrors, HealthzResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -22,20 +22,3 @@ export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends 
  * Healthz
  */
 export const healthz = <ThrowOnError extends boolean = false>(options?: Options<HealthzData, ThrowOnError>): RequestResult<HealthzResponses, HealthzErrors, ThrowOnError> => (options?.client ?? client).get<HealthzResponses, HealthzErrors, ThrowOnError>({ url: '/healthz', ...options });
-
-/**
- * List Owners
- */
-export const listOwners = <ThrowOnError extends boolean = false>(options?: Options<ListOwnersData, ThrowOnError>): RequestResult<ListOwnersResponses, ListOwnersErrors, ThrowOnError> => (options?.client ?? client).get<ListOwnersResponses, ListOwnersErrors, ThrowOnError>({ url: '/api/owners', ...options });
-
-/**
- * Create Owner
- */
-export const createOwner = <ThrowOnError extends boolean = false>(options: Options<CreateOwnerData, ThrowOnError>): RequestResult<CreateOwnerResponses, CreateOwnerErrors, ThrowOnError> => (options.client ?? client).post<CreateOwnerResponses, CreateOwnerErrors, ThrowOnError>({
-    url: '/api/owners',
-    ...options,
-    headers: {
-        'Content-Type': 'application/json',
-        ...options.headers
-    }
-});

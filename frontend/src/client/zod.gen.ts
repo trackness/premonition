@@ -3,49 +3,10 @@
 import * as z from 'zod';
 
 /**
- * Cat
- */
-export const zCat = z.object({
-    kind: z.literal('cat'),
-    name: z.string(),
-    lives: z.int().gte(1).lte(9)
-});
-
-/**
- * Dog
- */
-export const zDog = z.object({
-    kind: z.literal('dog'),
-    name: z.string()
-});
-
-export const zAnyPet = z.discriminatedUnion('kind', [
-    zCat,
-    zDog
-]);
-
-/**
  * Health
  */
 export const zHealth = z.object({
     status: z.literal('ok')
-});
-
-/**
- * Owner
- */
-export const zOwner = z.object({
-    id: z.int(),
-    name: z.string(),
-    pets: z.array(zAnyPet)
-});
-
-/**
- * OwnerCreate
- */
-export const zOwnerCreate = z.object({
-    name: z.string(),
-    pets: z.array(zAnyPet)
 });
 
 /**
@@ -88,17 +49,3 @@ export const zValidationProblem = z.object({
  * Successful Response
  */
 export const zHealthzResponse = zHealth;
-
-/**
- * Response List Owners
- *
- * Successful Response
- */
-export const zListOwnersResponse = z.array(zOwner);
-
-export const zCreateOwnerBody = zOwnerCreate;
-
-/**
- * Successful Response
- */
-export const zCreateOwnerResponse = zOwner;

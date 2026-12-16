@@ -4,7 +4,6 @@ from alembic import context
 from alembic.util import CommandError
 from sqlalchemy import event
 
-import app.owners.models  # noqa: F401
 from app.db import Base, get_engine
 from app.logging import configure_logging
 from app.settings import get_settings

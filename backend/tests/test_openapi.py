@@ -45,15 +45,6 @@ def test_operation_ids_are_unique_function_names_and_every_operation_is_tagged(a
     assert all(operation.get("tags") for _, _, operation in operations(app.openapi()))
 
 
-def test_owners_operations_are_named_after_their_functions(app):
-    by_id = {
-        operation["operationId"]: operation
-        for _, _, operation in operations(app.openapi())
-    }
-    assert {"create_owner", "list_owners"} <= by_id.keys()
-    assert {"201", "409", "422", "500"} == by_id["create_owner"]["responses"].keys()
-
-
 def test_schema_follows_routes_added_after_the_first_call(app):
     app.openapi()
     router = APIRouter(tags=["late"])
@@ -72,5 +63,5 @@ def test_schema_follows_routes_added_after_the_first_call(app):
 def test_the_schema_is_served_under_the_api_prefix_only(client):
     response = client.get("/api/openapi.json")
     assert response.status_code == 200
-    assert {"/healthz", "/api/owners"} <= response.json()["paths"].keys()
+    assert {"/healthz"} <= response.json()["paths"].keys()
     assert client.get("/openapi.json").status_code == 404

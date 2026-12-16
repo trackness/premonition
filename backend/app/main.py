@@ -4,7 +4,6 @@ from app import health
 from app.frontend import add_frontend
 from app.http_client import add_outbound_error_handlers
 from app.logging import configure_logging
-from app.owners import routes as owners_routes
 from app.problems import add_problem_details, error_responses
 from app.project import PROJECT_NAME
 from app.runtime_config import get_frontend_telemetry_settings
@@ -39,7 +38,6 @@ def create_app() -> FastAPI:
     add_outbound_error_handlers(app)
     app.include_router(health.router)
     app.include_router(runtime_config_router)
-    app.include_router(owners_routes.router)
     if settings.static_dir is not None:
         add_frontend(app, settings.static_dir)
     return app

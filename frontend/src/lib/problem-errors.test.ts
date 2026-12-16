@@ -33,12 +33,12 @@ describe("formErrorsFromProblem", () => {
       { detail: "JSON decode error", pointer: "#", location: "body" },
       { detail: "Field required", pointer: "#/a~1b~0c", location: "body" },
       { detail: "Field required", pointer: "#/name", location: "query" },
-      { detail: "Field required", pointer: "#/owner_id", location: "path" },
+      { detail: "Field required", pointer: "#/item_id", location: "path" },
       { detail: "Field required", pointer: "#/x-token", location: "header" },
       { detail: "Field required", pointer: "#/session", location: "cookie" },
     ]);
     expect(formErrorsFromProblem(problem, rendered("pets[0].lives"))).toEqual({
-      form: "JSON decode error; a/b~c: Field required; name: Field required; owner_id: Field required; x-token: Field required; session: Field required",
+      form: "JSON decode error; a/b~c: Field required; name: Field required; item_id: Field required; x-token: Field required; session: Field required",
       fields: {},
     });
   });
@@ -77,10 +77,10 @@ describe("formErrorsFromProblem", () => {
       type: "about:blank",
       title: "Conflict",
       status: 409,
-      detail: "An owner with this name already exists.",
+      detail: "An item with this name already exists.",
     };
     expect(formErrorsFromProblem(problem, rendered("pets[0].lives"))).toEqual({
-      form: "An owner with this name already exists.",
+      form: "An item with this name already exists.",
       fields: {},
     });
   });

@@ -9,7 +9,7 @@ paths:
 - Queries are `useQuery(<operation>Options())`.
 - Mutations come from `<operation>Mutation()` and invalidate `<operation>QueryKey()`.
 - A route that preloads data does it in its loader with `context.queryClient.query({ ...<operation>Options(), staleTime: "static" })` and reads it in its component with `useSuspenseQuery(<operation>Options())`.
-- A form is `useAppForm` from `@/hooks/form` with its fields in `form.AppField` and `<form.FormErrors />` and `<form.SubmitButton label="…" />` in `form.AppForm`, as `frontend/src/test/pets-form.tsx` does ([form composition](https://tanstack.com/form/latest/docs/framework/react/guides/form-composition)). They render labels, errors, accessibility attributes and the submit state; a form renders none of these itself.
+- A form is `useAppForm` from `@/hooks/form` with its fields in `form.AppField` and `<form.FormErrors />` and `<form.SubmitButton label="…" />` in `form.AppForm` ([form composition](https://tanstack.com/form/latest/docs/framework/react/guides/form-composition)). They render labels, errors, accessibility attributes and the submit state; a form renders none of these itself.
 - For another kind of field, write a component like `frontend/src/components/number-field.tsx` around shadcn's `Field` and add it to `fieldComponents` in `frontend/src/hooks/form.ts`.
 - A form split with `withForm` keeps all its validators in the shared `formOptions`, with `onSubmitAsync` calling the operation from `@/client/sdk.gen` with `throwOnError: true`; otherwise the types do not match. Its `onSubmit` invalidates `<operation>QueryKey()`.
 - FastAPI stays the authority on a form's values.

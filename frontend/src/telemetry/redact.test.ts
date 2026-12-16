@@ -5,8 +5,8 @@ const origin = "https://app.test";
 
 test.each([
   [
-    "/auth/callback?code=abc&state=xyz&next=%2Fowners",
-    "/auth/callback?code=REDACTED&state=REDACTED&next=%2Fowners",
+    "/auth/callback?code=abc&state=xyz&next=%2Fhome",
+    "/auth/callback?code=REDACTED&state=REDACTED&next=%2Fhome",
   ],
   [
     "/t?session_state=s&id_token=i&access_token=a&refresh_token=r&client_secret=c",

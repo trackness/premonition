@@ -4,44 +4,6 @@ export type ClientOptions = {
     baseUrl: `${string}://${string}` | (string & {});
 };
 
-export type AnyPet = ({
-    kind: 'cat';
-} & Cat) | ({
-    kind: 'dog';
-} & Dog);
-
-/**
- * Cat
- */
-export type Cat = {
-    /**
-     * Kind
-     */
-    kind: 'cat';
-    /**
-     * Name
-     */
-    name: string;
-    /**
-     * Lives
-     */
-    lives: number;
-};
-
-/**
- * Dog
- */
-export type Dog = {
-    /**
-     * Kind
-     */
-    kind: 'dog';
-    /**
-     * Name
-     */
-    name: string;
-};
-
 /**
  * Health
  */
@@ -50,38 +12,6 @@ export type Health = {
      * Status
      */
     status: 'ok';
-};
-
-/**
- * Owner
- */
-export type Owner = {
-    /**
-     * Id
-     */
-    id: number;
-    /**
-     * Name
-     */
-    name: string;
-    /**
-     * Pets
-     */
-    pets: Array<AnyPet>;
-};
-
-/**
- * OwnerCreate
- */
-export type OwnerCreate = {
-    /**
-     * Name
-     */
-    name: string;
-    /**
-     * Pets
-     */
-    pets: Array<AnyPet>;
 };
 
 /**
@@ -174,63 +104,3 @@ export type HealthzResponses = {
 };
 
 export type HealthzResponse = HealthzResponses[keyof HealthzResponses];
-
-export type ListOwnersData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/owners';
-};
-
-export type ListOwnersErrors = {
-    /**
-     * Internal Server Error
-     */
-    500: Problem;
-};
-
-export type ListOwnersError = ListOwnersErrors[keyof ListOwnersErrors];
-
-export type ListOwnersResponses = {
-    /**
-     * Response List Owners
-     *
-     * Successful Response
-     */
-    200: Array<Owner>;
-};
-
-export type ListOwnersResponse = ListOwnersResponses[keyof ListOwnersResponses];
-
-export type CreateOwnerData = {
-    body: OwnerCreate;
-    path?: never;
-    query?: never;
-    url: '/api/owners';
-};
-
-export type CreateOwnerErrors = {
-    /**
-     * Conflict
-     */
-    409: Problem;
-    /**
-     * Unprocessable Content
-     */
-    422: ValidationProblem;
-    /**
-     * Internal Server Error
-     */
-    500: Problem;
-};
-
-export type CreateOwnerError = CreateOwnerErrors[keyof CreateOwnerErrors];
-
-export type CreateOwnerResponses = {
-    /**
-     * Successful Response
-     */
-    201: Owner;
-};
-
-export type CreateOwnerResponse = CreateOwnerResponses[keyof CreateOwnerResponses];

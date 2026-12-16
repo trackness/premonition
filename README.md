@@ -163,7 +163,7 @@ If you keep the database in a host directory instead of the named volume (see Da
 | 1 | `docker compose down --volumes` | Stops the container and deletes the data volume. |
 | 2 | `docker compose run --rm --no-deps -T app python -m app.restore < app-backup.db` | Creates a fresh, correctly owned volume, loads the snapshot into it and publishes no ports. |
 | 3 | `docker compose up -d` | Starts the service. If step 2 failed, do not run this step: starting the service would create a new empty database, and restore would then refuse. Fix the cause and run step 2 again. |
-| 4 | Wait until `docker compose ps` shows `healthy`, then open `http://<docker-host>:<HOST_PORT>/api/owners`, or the application's own pages | Confirms the recovered data. |
+| 4 | Wait until `docker compose ps` shows `healthy`, then open `http://<docker-host>:<HOST_PORT>/` | Confirms the recovered data. |
 
 `restore` refuses to overwrite an existing database and rejects input that is empty or not an intact SQLite database. In each case it exits with status 1 and leaves nothing behind.
 

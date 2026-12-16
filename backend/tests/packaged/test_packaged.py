@@ -2,7 +2,6 @@ import json
 import os
 import subprocess
 import time
-import uuid
 
 import httpx2
 import pytest
@@ -12,10 +11,6 @@ pytestmark = pytest.mark.packaged
 
 def api(method: str, path: str, **kwargs) -> httpx2.Response:
     return httpx2.request(method, os.environ["BASE_URL"] + path, **kwargs)
-
-
-def owner_exists(name: str) -> bool:
-    return any(owner["name"] == name for owner in api("GET", "/api/owners").json())
 
 
 def test_the_application_and_its_migrations_run_as_the_dedicated_user(compose):
@@ -76,32 +71,6 @@ def test_a_stop_right_after_the_start_is_not_ignored(compose, inspect, restore_s
     compose("stop")
     # 137 is Docker's kill once stop_grace_period has run out.
     assert inspect("{{.State.ExitCode}}") == "143"
-
-
-def test_a_backup_restores_into_a_fresh_volume(compose, up, tmp_path, restore_stack):
-    name = f"Restored {uuid.uuid4()}"
-    assert (
-        api("POST", "/api/owners", json={"name": name, "pets": []}).status_code == 201
-    )
-    snapshot = tmp_path / "app-backup.db"
-    with snapshot.open("wb") as out:
-        compose("exec", "-T", "app", "python", "-m", "app.backup", stdout=out)
-    assert snapshot.read_bytes().startswith(b"SQLite format 3\x00")
-    compose("down", "--volumes")
-    with snapshot.open("rb") as backup:
-        compose(
-            "run",
-            "--rm",
-            "--no-deps",
-            "-T",
-            "app",
-            "python",
-            "-m",
-            "app.restore",
-            stdin=backup,
-        )
-    up()
-    assert owner_exists(name)
 
 
 def test_a_failed_migration_starts_no_server(compose, restore_stack):
