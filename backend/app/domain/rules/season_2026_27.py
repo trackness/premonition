@@ -1,6 +1,8 @@
-from collections.abc import Sequence
+from collections import Counter
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import IntEnum, StrEnum
+from types import MappingProxyType
 
 
 class Position(IntEnum):
@@ -55,6 +57,9 @@ class SquadPlayer:
 
 
 SQUAD_SIZE = 15
+SQUAD_QUOTAS: Mapping[Position, int] = MappingProxyType(
+    {Position.GK: 2, Position.DEF: 5, Position.MID: 5, Position.FWD: 3}
+)
 
 
 def validate_squad(players: Sequence[SquadPlayer]) -> tuple[Violation, ...]:
@@ -78,4 +83,14 @@ def validate_squad(players: Sequence[SquadPlayer]) -> tuple[Violation, ...]:
         )
         for player_id in sorted(repeated)
     )
+    if len(players) == SQUAD_SIZE:
+        per_position = Counter(player.position for player in players)
+        violations.extend(
+            Violation(
+                ViolationCode.POSITION_QUOTA,
+                f"{position.name} expected {quota}, got {per_position[position]}",
+            )
+            for position, quota in SQUAD_QUOTAS.items()
+            if per_position[position] != quota
+        )
     return tuple(violations)
