@@ -519,4 +519,14 @@ def validate_my_team_payload(
         for pick in payload.picks
         if (pick.is_captain or pick.is_vice_captain) and pick.position > STARTERS
     )
+    violations.extend(
+        Violation(
+            ViolationCode.SLOT_POSITION,
+            f"player {pick.element} in slot {pick.position} is a {positions[pick.element].name}",
+        )
+        for pick in payload.picks
+        if pick.element in positions
+        and (positions[pick.element] is Position.GK)
+        != (pick.position in GOALKEEPER_SLOTS)
+    )
     return tuple(violations)
