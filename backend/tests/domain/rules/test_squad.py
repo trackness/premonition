@@ -76,3 +76,20 @@ def test_a_club_may_supply_at_most_three(from_club_seven, expected):
 def test_the_initial_budget_is_one_hundred_million():
     assert within_budget(1000) is True
     assert within_budget(1001) is False
+
+
+def test_squad_violations_follow_the_code_order():
+    squad = [
+        SquadPlayer(
+            player_id=player.player_id,
+            position=player.position,
+            club_id=7 if index < 2 else player.club_id,
+        )
+        for index, player in enumerate(make_squad(gk=3, defenders=4))
+    ]
+
+    assert tuple(violation.code for violation in validate_squad(squad)) == (
+        ViolationCode.POSITION_QUOTA,
+        ViolationCode.POSITION_QUOTA,
+        ViolationCode.CLUB_LIMIT,
+    )
