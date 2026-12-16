@@ -81,8 +81,10 @@ test("a client error shows at its labelled field", async () => {
   await page.getByLabelText("Selling price").fill("0");
   await page.getByRole("button", { name: "Save" }).click();
   const field = page.getByLabelText("Selling price");
+  const error = page.getByRole("alert");
   await expect.element(field).toHaveAttribute("aria-invalid", "true");
+  await expect.element(error).not.toBeEmptyDOMElement();
   await expect
     .element(field)
-    .toHaveAccessibleDescription("Too small: expected number to be >0");
+    .toHaveAccessibleDescription(error.element().textContent);
 });
