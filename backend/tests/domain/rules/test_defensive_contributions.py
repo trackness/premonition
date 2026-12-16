@@ -4,15 +4,11 @@ from app.domain.rules.season_2026_27 import Position, defensive_contribution_poi
 
 
 @pytest.mark.parametrize(
-    ("cbit", "expected"),
-    [(10, 2), (9, 0), (25, 2)],
+    ("cbit", "recoveries", "expected"),
+    [(10, 0, 2), (9, 0, 0), (25, 0, 2), (9, 5, 0)],
 )
-def test_defenders_score_at_ten_cbit(cbit, expected):
-    assert defensive_contribution_points(Position.DEF, cbit, 0) == expected
-
-
-def test_defender_recoveries_do_not_count():
-    assert defensive_contribution_points(Position.DEF, 9, 5) == 0
+def test_defenders_score_at_ten_cbit(cbit, recoveries, expected):
+    assert defensive_contribution_points(Position.DEF, cbit, recoveries) == expected
 
 
 @pytest.mark.parametrize(
