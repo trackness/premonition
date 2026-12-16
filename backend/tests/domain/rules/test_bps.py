@@ -52,3 +52,14 @@ def test_ties_share_the_higher_bonus(scores, expected):
     want = {index: bonus for index, bonus in enumerate(expected)}
     assert match_bonus(players) == want
     assert match_bonus(reversed(players)) == want
+
+
+def test_players_who_did_not_appear_get_no_bonus():
+    players = [
+        MatchBps(player_id=1, minutes=0, bps=50),
+        MatchBps(player_id=2, minutes=90, bps=40),
+        MatchBps(player_id=3, minutes=12, bps=30),
+        MatchBps(player_id=4, minutes=90, bps=20),
+        MatchBps(player_id=5, minutes=90, bps=10),
+    ]
+    assert match_bonus(players) == {2: 3, 3: 2, 4: 1}
