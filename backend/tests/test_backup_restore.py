@@ -1,8 +1,16 @@
+import sqlite3
+from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
+from app.auth.vault import key_fingerprint
+from app.fpl.models import Gameweek
+from app.main import create_app
 from app.restore import SQLITE_HEADER
+from app.settings import get_settings
 
 
 def test_backup_of_a_missing_database_fails_and_writes_nothing(run_module, tmp_path):
@@ -49,3 +57,65 @@ def test_restore_refuses_a_leftover_log_of_the_old_database(
     )
     assert result.returncode == 1
     assert not target.exists()
+
+
+def test_a_backup_includes_writes_still_in_the_write_ahead_log(
+    client, settings, session_factory, run_module, tmp_path
+):
+    with session_factory.begin() as session:
+        session.add(
+            Gameweek(
+                id=1,
+                name="Gameweek 1",
+                deadline_time=datetime(2026, 8, 15, 17, 30, tzinfo=UTC),
+                is_current=False,
+                is_next=True,
+                finished=False,
+                data_checked=False,
+            )
+        )
+    # The open engine has not checkpointed the log into the database file.
+    assert Path(f"{settings.database_path}-wal").stat().st_size > 0
+
+    backup = run_module("app.backup")
+    assert backup.returncode == 0
+
+    restored = tmp_path / "restored" / "app.db"
+    result = run_module("app.restore", DATABASE_PATH=str(restored), stdin=backup.stdout)
+    assert result.returncode == 0
+    with closing(sqlite3.connect(restored)) as db:
+        assert db.execute("SELECT name FROM gameweek").fetchall() == [("Gameweek 1",)]
+
+
+def test_a_restore_under_another_key_is_a_key_mismatch(
+    app, run_module, monkeypatch, tmp_path
+):
+    key_a, key_b = "a" * 32, "b" * 32
+    restored = tmp_path / "restored" / "app.db"
+
+    def status_under(key: str) -> dict:
+        monkeypatch.setenv("PREMONITION_MASTER_KEY", key)
+        get_settings.cache_clear()
+        with TestClient(create_app()) as client:
+            return client.get("/api/auth/status").json()
+
+    assert status_under(key_a)["vault_status"] == "READY"
+    backup = run_module("app.backup")
+    assert backup.returncode == 0
+    result = run_module("app.restore", DATABASE_PATH=str(restored), stdin=backup.stdout)
+    assert result.returncode == 0
+    monkeypatch.setenv("DATABASE_PATH", str(restored))
+
+    mismatch = status_under(key_b)
+    assert mismatch["vault_status"] == "KEY_MISMATCH"
+    # The status names the configured key; the backup keeps the one it was made under.
+    assert mismatch["key_fingerprint"] == key_fingerprint(key_b)
+    with closing(sqlite3.connect(restored)) as db:
+        assert db.execute("SELECT key_fingerprint FROM vault_key").fetchall() == [
+            (key_fingerprint(key_a),)
+        ]
+    assert status_under(key_a) == {
+        "vault_status": "READY",
+        "key_fingerprint": key_fingerprint(key_a),
+        "entry_id": None,
+    }
