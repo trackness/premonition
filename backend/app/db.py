@@ -131,7 +131,6 @@ def get_read_engine(settings: SettingsDep) -> Generator[Engine]:
     # In the write engine's pool, reads would queue behind waiting writers.
     engine = create_engine(
         URL.create("sqlite", database=str(settings.database_path)),
-        connect_args={"autocommit": False},
         # Names the pool apart from the write engine's in telemetry.
         pool_logging_name="read",
     )

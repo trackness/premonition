@@ -71,3 +71,13 @@ def test_a_read_session_refuses_writes(read_engine):
     ):
         add_gameweek(session)
         session.commit()
+
+
+def test_an_open_read_session_does_not_block_a_writer(read_engine, session_factory):
+    with Session(read_engine) as reader:
+        assert reader.scalars(select(Gameweek)).all() == []
+        started = time.monotonic()
+        with session_factory.begin() as writer:
+            add_gameweek(writer)
+        assert time.monotonic() - started < 1
+        assert reader.scalars(select(Gameweek)).all() == []
