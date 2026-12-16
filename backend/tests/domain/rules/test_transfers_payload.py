@@ -87,7 +87,7 @@ def test_no_player_moves_twice(transfers):
     "bad",
     [
         Transfer(element_in=13, element_out=23, purchase_price=0, selling_price=50),
-        Transfer(element_in=13, element_out=23, purchase_price=50, selling_price=-5),
+        Transfer(element_in=13, element_out=23, purchase_price=50, selling_price=0),
     ],
 )
 def test_prices_are_positive_tenths(bad):
