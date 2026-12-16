@@ -47,6 +47,14 @@ def test_provisional_bonus_shows_from_minute_twenty(match_minute, expected):
             datetime(2026, 12, 21, 9, 0, tzinfo=UTC),
             datetime(2026, 12, 22, 9, 0, tzinfo=UTC),
         ),
+        (
+            datetime(2027, 3, 27, 22, 0, tzinfo=UTC),
+            datetime(2027, 3, 28, 8, 0, tzinfo=UTC),
+        ),
+        (
+            datetime(2026, 10, 24, 21, 0, tzinfo=UTC),
+            datetime(2026, 10, 25, 9, 0, tzinfo=UTC),
+        ),
     ],
 )
 def test_finalization_is_the_next_nine_am_uk_time(final_match_end, expected):
