@@ -156,8 +156,11 @@ def selling_price(purchase_price: int, now_cost: int) -> int:
 
 MAX_FREE_TRANSFERS = 5
 HIT_COST = 4
+UNLIMITED_TRANSFER_CHIPS = frozenset({Chip.WILDCARD, Chip.FREE_HIT})
 
 
 def next_free_transfers(banked: int, transfers: int, chip: Chip | None) -> int:
+    if chip in UNLIMITED_TRANSFER_CHIPS:
+        return banked
     used = min(transfers, banked)
     return min(MAX_FREE_TRANSFERS, banked - used + 1)
