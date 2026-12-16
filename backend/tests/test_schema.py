@@ -172,6 +172,18 @@ def model_engine(tmp_path):
         yield engine
 
 
+@pytest.fixture
+def parents(model_engine):
+    """The rows other tables' minimal rows refer to."""
+    with model_engine.begin() as connection:
+        insert(connection, "team")
+        insert(connection, "team", id=2, name="Chelsea", short_name="CHE")
+        insert(connection, "gameweek")
+        insert(connection, "player")
+        insert(connection, "league")
+        insert(connection, "notification_sink")
+
+
 def describe(engine: Engine) -> dict[str, Any]:
     """Every table's columns, keys, constraints and indexes, as SQLite reports them."""
     inspector = inspect(engine)
@@ -267,6 +279,18 @@ def test_gameweeks_are_numbered_one_to_thirty_eight(model_engine):
     with model_engine.begin() as connection:
         insert(connection, "gameweek", id=1)
         insert(connection, "gameweek", id=38)
+
+
+def test_player_positions_are_one_to_four(model_engine, parents):
+    for refused in (0, 5):
+        with (
+            pytest.raises(IntegrityError, match="CHECK constraint failed"),
+            model_engine.begin() as connection,
+        ):
+            insert(connection, "player", id=2, position=refused)
+    with model_engine.begin() as connection:
+        insert(connection, "player", id=2, position=1)
+        insert(connection, "player", id=3, position=4)
 
 
 def test_free_transfers_stay_within_zero_to_five(engine):

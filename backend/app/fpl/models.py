@@ -43,7 +43,6 @@ class Gameweek(Base):
 
 class Player(Base):
     __tablename__ = "player"
-    __table_args__ = (CheckConstraint("position BETWEEN 1 AND 4", name="position"),)
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
     team_id: Mapped[int] = mapped_column(ForeignKey("team.id"), index=True)
