@@ -485,4 +485,8 @@ def validate_my_team_payload(
                 f"picks must fill slots 1 to {SQUAD_SIZE} once with {SQUAD_SIZE} different players",
             )
         )
+    violations.extend(
+        Violation(ViolationCode.UNKNOWN_PLAYER, f"player {element} is not known")
+        for element in sorted(elements - positions.keys())
+    )
     return tuple(violations)
