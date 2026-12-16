@@ -17,7 +17,7 @@ class Position(IntEnum):
 
 class Chip(StrEnum):
     WILDCARD = "wildcard"
-    FREE_HIT = "freehit"
+    FREE_HIT = "free_hit"
     BENCH_BOOST = "bboost"
     TRIPLE_CAPTAIN = "3xc"
 

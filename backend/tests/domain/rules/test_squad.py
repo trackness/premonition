@@ -3,6 +3,7 @@ from dataclasses import replace
 import pytest
 
 from app.domain.rules.season_2026_27 import (
+    Chip,
     Position,
     SquadPlayer,
     ViolationCode,
@@ -117,3 +118,7 @@ def test_a_custom_budget_replaces_the_initial_one():
 
 def test_positions_carry_the_fpl_element_types():
     assert [int(position) for position in Position] == [1, 2, 3, 4]
+
+
+def test_chips_carry_the_fpl_api_names():
+    assert [chip.value for chip in Chip] == ["wildcard", "freehit", "bboost", "3xc"]
