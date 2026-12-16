@@ -105,3 +105,11 @@ def test_violations_are_ordered_by_gameweek_then_code(codes):
         ViolationCode.CONSECUTIVE_FREE_HIT,
         ViolationCode.INVALID_GAMEWEEK,
     )
+
+
+def test_a_gameweeks_violations_follow_the_code_order(codes):
+    plan = [ChipPlay(Chip.FREE_HIT, 1), ChipPlay(Chip.WILDCARD, 1)]
+    assert codes(validate_chip_plan(plan)) == (
+        ViolationCode.ONE_CHIP_PER_GAMEWEEK,
+        ViolationCode.FREE_HIT_GAMEWEEK_ONE,
+    )

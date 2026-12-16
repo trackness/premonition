@@ -261,20 +261,20 @@ def validate_chip_plan(plays: Sequence[ChipPlay]) -> tuple[Violation, ...]:
             )
         used.add(chip_in_half)
 
-    for gameweek, count in Counter(play.gameweek for play in in_season).items():
-        if count > 1:
-            report(
-                gameweek,
-                ViolationCode.ONE_CHIP_PER_GAMEWEEK,
-                f"gameweek {gameweek} has {count} chips",
-            )
-
     for play in in_season:
         if play.chip == Chip.FREE_HIT and play.gameweek == FIRST_GAMEWEEK:
             report(
                 play.gameweek,
                 ViolationCode.FREE_HIT_GAMEWEEK_ONE,
                 "free hit cannot be played in gameweek 1",
+            )
+
+    for gameweek, count in Counter(play.gameweek for play in in_season).items():
+        if count > 1:
+            report(
+                gameweek,
+                ViolationCode.ONE_CHIP_PER_GAMEWEEK,
+                f"gameweek {gameweek} has {count} chips",
             )
 
     free_hit_gameweeks = {
