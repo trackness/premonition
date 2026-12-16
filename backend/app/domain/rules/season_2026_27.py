@@ -268,10 +268,20 @@ def validate_chip_plan(plays: Sequence[ChipPlay]) -> tuple[Violation, ...]:
     equality, so a play is never compared with itself and a genuine duplicate
     entry is still caught.
     """
-    violations: list[Violation] = []
+    in_season = [
+        play for play in plays if FIRST_GAMEWEEK <= play.gameweek <= LAST_GAMEWEEK
+    ]
+    violations = [
+        Violation(
+            ViolationCode.INVALID_GAMEWEEK,
+            f"gameweek {play.gameweek} is not between {FIRST_GAMEWEEK} and {LAST_GAMEWEEK}",
+        )
+        for play in plays
+        if not FIRST_GAMEWEEK <= play.gameweek <= LAST_GAMEWEEK
+    ]
     used: set[tuple[Chip, int]] = set()
     # A stable sort: the earlier gameweek, then the earlier entry, is the first use.
-    for play in sorted(plays, key=lambda entry: entry.gameweek):
+    for play in sorted(in_season, key=lambda entry: entry.gameweek):
         chip_in_half = (play.chip, chip_half(play.gameweek))
         if chip_in_half in used:
             violations.append(
@@ -281,7 +291,7 @@ def validate_chip_plan(plays: Sequence[ChipPlay]) -> tuple[Violation, ...]:
                 )
             )
         used.add(chip_in_half)
-    plays_per_gameweek = Counter(play.gameweek for play in plays)
+    plays_per_gameweek = Counter(play.gameweek for play in in_season)
     violations.extend(
         Violation(
             ViolationCode.ONE_CHIP_PER_GAMEWEEK,
@@ -295,10 +305,12 @@ def validate_chip_plan(plays: Sequence[ChipPlay]) -> tuple[Violation, ...]:
             ViolationCode.FREE_HIT_GAMEWEEK_ONE,
             "free hit cannot be played in gameweek 1",
         )
-        for play in plays
+        for play in in_season
         if play.chip == Chip.FREE_HIT and play.gameweek == FIRST_GAMEWEEK
     )
-    free_hit_gameweeks = {play.gameweek for play in plays if play.chip == Chip.FREE_HIT}
+    free_hit_gameweeks = {
+        play.gameweek for play in in_season if play.chip == Chip.FREE_HIT
+    }
     violations.extend(
         Violation(
             ViolationCode.CONSECUTIVE_FREE_HIT,
