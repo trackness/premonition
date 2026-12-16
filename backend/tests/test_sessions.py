@@ -115,3 +115,7 @@ def test_the_read_engine_closes_its_connections_at_shutdown(app, settings):
         assert isinstance(pool, QueuePool)
         engine.connect().close()
     assert pool.checkedin() == 0
+
+
+def test_the_read_engine_pool_is_named_read(read_engine):
+    assert read_engine.pool.logging_name == "read"
