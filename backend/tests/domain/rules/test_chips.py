@@ -17,7 +17,7 @@ def test_gameweeks_split_into_two_halves():
     assert chip_expiry(7) == 19
     assert chip_expiry(20) == 38
     for gameweek in (0, 39):
-        with pytest.raises(ValueError, match="gameweek"):
+        with pytest.raises(ValueError, match="gameweek must be between 1 and 38"):
             chip_half(gameweek)
 
 
