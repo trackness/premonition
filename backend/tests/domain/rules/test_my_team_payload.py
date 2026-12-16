@@ -30,6 +30,25 @@ POSITIONS = {
 }
 
 
+TWO_FIVE_THREE = {
+    1: Position.GK,
+    2: Position.DEF,
+    3: Position.DEF,
+    4: Position.MID,
+    5: Position.MID,
+    6: Position.MID,
+    7: Position.MID,
+    8: Position.MID,
+    9: Position.FWD,
+    10: Position.FWD,
+    11: Position.FWD,
+    12: Position.GK,
+    13: Position.DEF,
+    14: Position.DEF,
+    15: Position.DEF,
+}
+
+
 def codes(violations):
     return {violation.code for violation in violations}
 
@@ -200,3 +219,15 @@ def test_formation_is_judged_only_on_a_complete_known_eleven():
     assert codes(validate_my_team_payload(payload(missing_starter), POSITIONS)) == {
         ViolationCode.PICK_SLOTS
     }
+
+
+def test_team_violations_follow_the_code_order():
+    violations = validate_my_team_payload(
+        payload(no_vice(), chip=Chip.WILDCARD), TWO_FIVE_THREE
+    )
+
+    assert tuple(violation.code for violation in violations) == (
+        ViolationCode.FORMATION,
+        ViolationCode.CHIP_NOT_ALLOWED,
+        ViolationCode.CAPTAINCY,
+    )
