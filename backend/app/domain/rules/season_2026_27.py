@@ -272,7 +272,7 @@ def validate_chip_plan(plays: Sequence[ChipPlay]) -> tuple[Violation, ...]:
             )
 
     for play in in_season:
-        if play.gameweek == FIRST_GAMEWEEK:
+        if play.chip == Chip.FREE_HIT and play.gameweek == FIRST_GAMEWEEK:
             report(
                 play.gameweek,
                 ViolationCode.FREE_HIT_GAMEWEEK_ONE,
