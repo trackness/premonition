@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, Integer, func, inspect, select, text
+from sqlalchemy import Connection, Engine, Integer, func, inspect, select, text
 from sqlalchemy.exc import IntegrityError
 
 import app.auth.models
@@ -40,6 +40,128 @@ TABLES = {
     "calibration_entry",
     "collector_snapshot",
 }
+
+
+T = "2026-08-01T00:00:00+00:00"
+
+# A minimal valid row of each table.
+ROWS: dict[str, dict[str, Any]] = {
+    "vault_key": {"id": 1, "key_fingerprint": "abc", "created_at": T},
+    "fpl_credential": {"id": 1, "updated_at": T},
+    "team": {"id": 1, "name": "Arsenal", "short_name": "ARS"},
+    "gameweek": {
+        "id": 1,
+        "name": "Gameweek 1",
+        "deadline_time": T,
+        "is_current": 0,
+        "is_next": 0,
+        "finished": 0,
+        "data_checked": 0,
+    },
+    "player": {
+        "id": 1,
+        "team_id": 1,
+        "position": 3,
+        "web_name": "Saka",
+        "now_cost": 100,
+        "status": "a",
+        "news": "",
+        "yellow_cards": 0,
+    },
+    "fixture": {
+        "id": 1,
+        "team_h_id": 1,
+        "team_a_id": 2,
+        "started": 0,
+        "finished_provisional": 0,
+        "finished": 0,
+    },
+    "squad_snapshot": {
+        "entry_id": 1,
+        "gameweek_id": 1,
+        "fetched_at": T,
+        "bank": 0,
+        "free_transfers": 1,
+        "picks": "[]",
+        "chips": "{}",
+        "state_hash": "h",
+    },
+    "league": {"id": 1, "name": "Overall", "league_type": "classic", "selected": 0},
+    "rival": {
+        "league_id": 1,
+        "entry_id": 7,
+        "player_name": "Ada",
+        "entry_name": "Ada XI",
+        "rank": 1,
+        "total": 0,
+        "event_total": 0,
+        "pinned": 0,
+        "chips_used": "[]",
+        "fetched_at": T,
+    },
+    "player_projection": {
+        "player_id": 1,
+        "gameweek_id": 1,
+        "source": "internal",
+        "p_zero": 0.1,
+        "p_one_to_59": 0.2,
+        "p_sixty_plus": 0.7,
+        "expected_minutes": 70,
+        "expected_points": 5.5,
+        "components": "{}",
+        "computed_at": T,
+    },
+    "leak_override": {
+        "player_id": 1,
+        "gameweek_id": 1,
+        "kind": "starts",
+        "minutes": 85,
+        "source": "quick_bar",
+        "created_at": T,
+    },
+    "solve_run": {"status": "queued", "params": "{}", "created_at": T},
+    "execution_audit": {
+        "idempotency_key": "k",
+        "gameweek_id": 1,
+        "dry_run": 1,
+        "expected_state_hash": "h",
+        "outcome": "dry_run",
+        "created_at": T,
+    },
+    "scheduled_rule": {"offset_minutes": 30, "action": "sync", "enabled": 1},
+    "auto_apply_policy": {"id": 1},
+    "notification_sink": {
+        "kind": "ntfys",
+        "host": "ntfy.example.com",
+        "topic": "premonition",
+        "min_severity": "INFO",
+        "enabled": 1,
+    },
+    "notification_delivery": {
+        "sink_id": 1,
+        "severity": "INFO",
+        "title": "Deadline",
+        "sent_at": T,
+        "success": 1,
+    },
+    "calibration_entry": {
+        "gameweek_id": 1,
+        "projected_points": 60.5,
+        "actual_points": 58,
+        "rmse": 2.5,
+        "regret": 1.5,
+        "recorded_at": T,
+    },
+    "collector_snapshot": {"name": "fpl", "status": "ok"},
+}
+
+
+def insert(connection: Connection, table: str, **overrides: Any) -> None:
+    """Insert the table's minimal row with `overrides` applied."""
+    row = ROWS[table] | overrides
+    columns = ", ".join(row)
+    values = ", ".join(f":{column}" for column in row)
+    connection.execute(text(f"INSERT INTO {table} ({columns}) VALUES ({values})"), row)
 
 
 @pytest.fixture
@@ -125,14 +247,14 @@ def test_head_creates_the_core_tables(engine):
     assert names - {"alembic_version"} == TABLES
 
 
-def test_singletons_refuse_a_second_row(engine):
-    with pytest.raises(IntegrityError), engine.begin() as connection:
-        connection.execute(
-            text(
-                "INSERT INTO vault_key (id, key_fingerprint, created_at)"
-                " VALUES (2, 'abc', '2026-08-01T00:00:00+00:00')"
-            )
-        )
+@pytest.mark.parametrize("table", ["vault_key", "fpl_credential", "auto_apply_policy"])
+@pytest.mark.parametrize("row_id", [2, -1])
+def test_singletons_refuse_a_second_row(model_engine, table, row_id):
+    with (
+        pytest.raises(IntegrityError, match="CHECK constraint failed"),
+        model_engine.begin() as connection,
+    ):
+        insert(connection, table, id=row_id)
 
 
 def test_free_transfers_stay_within_zero_to_five(engine):
