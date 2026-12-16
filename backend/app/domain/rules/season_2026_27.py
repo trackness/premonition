@@ -359,6 +359,16 @@ class BpsEvents:
 
 
 def rebalanced_bps(events: BpsEvents, weights: BpsWeights = BPS_WEIGHTS) -> int:
+    counts = (
+        events.cbi,
+        events.times_tackled,
+        events.saves,
+        events.saves_inside_box,
+        events.big_chance_saves,
+        events.penalty_saves,
+    )
+    if min(counts) < 0:
+        raise ValueError("event counts must not be negative")
     return (
         events.cbi // weights.cbi_actions_per_point
         + events.times_tackled * weights.times_tackled
