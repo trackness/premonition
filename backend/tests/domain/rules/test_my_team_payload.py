@@ -85,3 +85,13 @@ def test_picks_fill_slots_one_to_fifteen_once(team):
     violations = validate_my_team_payload(payload(team()), POSITIONS)
 
     assert ViolationCode.PICK_SLOTS in codes(violations)
+
+
+def test_every_pick_is_a_known_player():
+    known = {
+        element: position for element, position in POSITIONS.items() if element != 15
+    }
+
+    violations = validate_my_team_payload(payload(), known)
+
+    assert codes(violations) == {ViolationCode.UNKNOWN_PLAYER}
