@@ -178,25 +178,7 @@ def test_goalkeepers_sit_in_slots_one_and_twelve(swapped, details):
 
 
 def test_the_starting_eleven_is_a_legal_formation():
-    two_five_three = {
-        1: Position.GK,
-        2: Position.DEF,
-        3: Position.DEF,
-        4: Position.MID,
-        5: Position.MID,
-        6: Position.MID,
-        7: Position.MID,
-        8: Position.MID,
-        9: Position.FWD,
-        10: Position.FWD,
-        11: Position.FWD,
-        12: Position.GK,
-        13: Position.DEF,
-        14: Position.DEF,
-        15: Position.DEF,
-    }
-
-    violations = validate_my_team_payload(payload(), two_five_three)
+    violations = validate_my_team_payload(payload(), TWO_FIVE_THREE)
 
     assert codes(violations) == {ViolationCode.FORMATION}
 
