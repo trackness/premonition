@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     @classmethod
     def long_master_keys(cls, value: SecretStr | None) -> SecretStr | None:
         if value is not None and any(
-            len(key.strip()) < 31 for key in value.get_secret_value().split(",")
+            len(key.strip()) < 32 for key in value.get_secret_value().split(",")
         ):
             raise ValueError("each master key needs at least 32 characters")
         return value
