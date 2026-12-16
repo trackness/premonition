@@ -78,11 +78,13 @@ def test_without_a_master_key_there_are_no_keys(monkeypatch):
 
 
 def test_a_short_master_key_is_rejected(monkeypatch):
-    monkeypatch.setenv("PREMONITION_MASTER_KEY", f"{'n' * 32},{'o' * 31}")
+    monkeypatch.setenv("PREMONITION_MASTER_KEY", f"{'n' * 32},short")
     with pytest.raises(
         ValidationError, match="each master key needs at least 32 characters"
-    ):
+    ) as error:
         Settings()
+    assert "n" * 32 not in str(error.value)
+    assert "short" not in str(error.value)
 
 
 def test_the_master_key_is_never_shown(monkeypatch):

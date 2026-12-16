@@ -6,12 +6,15 @@ from typing import Annotated
 from dotenv import load_dotenv
 from fastapi import Depends
 from pydantic import Field, SecretStr, field_validator
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 
 
 class Settings(BaseSettings):
+    # A rejected value can be a secret, and the error reaches the logs.
+    model_config = SettingsConfigDict(hide_input_in_errors=True)
+
     database_path: Path = Path("data/app.db")
     log_level: str = "INFO"
     shutdown_cleanup_timeout: int = Field(15, ge=0)
