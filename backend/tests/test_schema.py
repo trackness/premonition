@@ -340,6 +340,17 @@ def test_auto_apply_allows_zero_to_three_hits(model_engine):
             connection.rollback()
 
 
+def test_leak_overrides_set_85_12_or_0_minutes(model_engine, parents):
+    with (
+        pytest.raises(IntegrityError, match="CHECK constraint failed"),
+        model_engine.begin() as connection,
+    ):
+        insert(connection, "leak_override", minutes=13)
+    with model_engine.begin() as connection:
+        for accepted in (85, 12, 0):
+            insert(connection, "leak_override", minutes=accepted)
+
+
 def test_free_transfers_stay_within_zero_to_five(engine):
     with engine.begin() as connection:
         connection.execute(

@@ -2,7 +2,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import JSON, CheckConstraint, ForeignKey, UniqueConstraint
+from sqlalchemy import JSON, ForeignKey, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base, enum_type
@@ -47,7 +47,6 @@ class PlayerProjection(Base):
 
 class LeakOverride(Base):
     __tablename__ = "leak_override"
-    __table_args__ = (CheckConstraint("minutes IN (85, 12, 0)", name="minutes"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     player_id: Mapped[int] = mapped_column(ForeignKey("player.id"))
