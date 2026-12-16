@@ -506,10 +506,7 @@ def validate_transfers_payload(
 
 STARTING_SLOTS = range(1, 12)
 GOALKEEPER_SLOTS = frozenset({1, 12})
-BENCH_OUTFIELD_SLOTS = range(13, 16)
-SQUAD_SLOTS = (
-    frozenset(STARTING_SLOTS) | GOALKEEPER_SLOTS | frozenset(BENCH_OUTFIELD_SLOTS)
-)
+SQUAD_SLOTS = range(1, SQUAD_SIZE + 1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -532,7 +529,7 @@ def validate_my_team_payload(
     violations: list[Violation] = []
     slots = sorted(pick.position for pick in payload.picks)
     elements = {pick.element for pick in payload.picks}
-    if slots != sorted(SQUAD_SLOTS) or len(elements) != SQUAD_SIZE:
+    if slots != list(SQUAD_SLOTS) or len(elements) != SQUAD_SIZE:
         violations.append(
             Violation(
                 ViolationCode.PICK_SLOTS,
