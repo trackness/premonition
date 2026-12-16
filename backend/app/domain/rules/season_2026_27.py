@@ -86,7 +86,7 @@ def validate_squad(players: Sequence[SquadPlayer]) -> tuple[Violation, ...]:
         Violation(
             ViolationCode.DUPLICATE_PLAYER, f"player {player_id} appears more than once"
         )
-        for player_id in sorted(repeated)
+        for player_id in repeated
     )
     if len(players) == SQUAD_SIZE:
         per_position = Counter(player.position for player in players)

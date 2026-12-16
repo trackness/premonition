@@ -87,3 +87,15 @@ def test_squad_violations_follow_the_code_order():
         ViolationCode.POSITION_QUOTA,
         ViolationCode.CLUB_LIMIT,
     )
+
+
+def test_duplicates_are_reported_by_player_id():
+    squad = make_squad()
+    squad[7] = replace(squad[7], player_id=9)
+    squad[10] = replace(squad[10], player_id=16)
+    squad[14] = replace(squad[14], player_id=16)
+
+    assert [violation.detail for violation in validate_squad(squad)] == [
+        "player 9 appears more than once",
+        "player 16 appears more than once",
+    ]
