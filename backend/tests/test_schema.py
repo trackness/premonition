@@ -4,7 +4,8 @@ import pytest
 from sqlalchemy import Integer, func, select, text
 from sqlalchemy.exc import IntegrityError
 
-from app.fpl.models import Gameweek, Player, SquadSnapshot
+from app.domain.rules.season_2026_27 import Position
+from app.fpl.models import Gameweek, Player, SquadSnapshot, Team
 
 TABLES = {
     "vault_key",
@@ -111,3 +112,25 @@ def test_a_none_json_value_is_stored_as_sql_null(session_factory):
         )
 
     assert unset == 1
+
+
+def test_player_positions_load_as_the_position_enum(session_factory):
+    with session_factory.begin() as session:
+        session.add(Team(id=1, name="Arsenal", short_name="ARS"))
+        session.flush()
+        session.add(
+            Player(
+                id=1,
+                team_id=1,
+                position=3,
+                web_name="Saka",
+                now_cost=100,
+                status="a",
+                news="",
+                news_added=None,
+                yellow_cards=0,
+            )
+        )
+    with session_factory() as session:
+        player = session.get_one(Player, 1)
+    assert player.position is Position.MID
