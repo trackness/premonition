@@ -6,14 +6,13 @@ from sqlalchemy import (
     JSON,
     CheckConstraint,
     ForeignKey,
-    Integer,
     String,
     UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db import Base, enum_type
-from app.domain.rules.season_2026_27 import Chip
+from app.db import Base, IntEnumType, enum_type
+from app.domain.rules.season_2026_27 import Chip, Position
 
 
 class LeagueType(StrEnum):
@@ -48,8 +47,7 @@ class Player(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
     team_id: Mapped[int] = mapped_column(ForeignKey("team.id"), index=True)
-    # A `Position` value: an IntEnum is an int, so it binds as one.
-    position: Mapped[int] = mapped_column(Integer)
+    position: Mapped[Position] = mapped_column(IntEnumType(Position))
     web_name: Mapped[str]
     # Tenths of a million.
     now_cost: Mapped[int]
