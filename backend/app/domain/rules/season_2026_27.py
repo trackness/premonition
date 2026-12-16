@@ -223,4 +223,11 @@ def validate_chip_play(
                 f"{chip.value} already played in this half",
             )
         )
+    if any(play.gameweek == gameweek for play in played):
+        violations.append(
+            Violation(
+                ViolationCode.ONE_CHIP_PER_GAMEWEEK,
+                f"a chip is already played in gameweek {gameweek}",
+            )
+        )
     return tuple(violations)
