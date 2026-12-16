@@ -1,5 +1,6 @@
 import sqlite3
 import threading
+import time
 from datetime import UTC, datetime
 
 from sqlalchemy import select
@@ -41,3 +42,14 @@ def test_a_transaction_that_reads_before_writing_waits_for_another_writer(
         other.close()
     with session_factory.begin() as session:
         assert session.scalars(select(Gameweek.name)).all() == ["Gameweek 1"]
+
+
+def test_a_read_session_does_not_wait_for_a_writer(client, settings):
+    other = sqlite3.connect(settings.database_path, isolation_level=None)
+    other.execute("BEGIN IMMEDIATE")
+    try:
+        started = time.monotonic()
+        assert client.get("/api/fpl/gameweeks").json() == []
+        assert time.monotonic() - started < 1
+    finally:
+        other.close()
