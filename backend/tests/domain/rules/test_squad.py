@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from app.domain.rules.season_2026_27 import (
@@ -19,6 +21,13 @@ def make_squad(gk=2, defenders=5, midfielders=5, forwards=3, clubs=8):
     return [
         SquadPlayer(player_id=index + 1, position=position, club_id=index % clubs + 1)
         for index, position in enumerate(positions)
+    ]
+
+
+def with_club(squad, club_id, indexes):
+    return [
+        replace(player, club_id=club_id) if index in indexes else player
+        for index, player in enumerate(squad)
     ]
 
 
@@ -60,15 +69,7 @@ def test_a_squad_needs_two_five_five_three():
     ("from_club_seven", "expected"), [(1, set()), (2, {ViolationCode.CLUB_LIMIT})]
 )
 def test_a_club_may_supply_at_most_three(from_club_seven, expected):
-    squad = make_squad()
-    squad = [
-        SquadPlayer(
-            player_id=player.player_id,
-            position=player.position,
-            club_id=7 if index < from_club_seven else player.club_id,
-        )
-        for index, player in enumerate(squad)
-    ]
+    squad = with_club(make_squad(), 7, range(from_club_seven))
 
     assert codes(validate_squad(squad)) == expected
 
@@ -79,14 +80,7 @@ def test_the_initial_budget_is_one_hundred_million():
 
 
 def test_squad_violations_follow_the_code_order():
-    squad = [
-        SquadPlayer(
-            player_id=player.player_id,
-            position=player.position,
-            club_id=7 if index < 2 else player.club_id,
-        )
-        for index, player in enumerate(make_squad(gk=3, defenders=4))
-    ]
+    squad = with_club(make_squad(gk=3, defenders=4), 7, range(2))
 
     assert tuple(violation.code for violation in validate_squad(squad)) == (
         ViolationCode.POSITION_QUOTA,
