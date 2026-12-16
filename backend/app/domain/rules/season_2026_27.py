@@ -118,13 +118,6 @@ MIN_OUTFIELD_STARTERS: Mapping[Position, int] = MappingProxyType(
 
 def validate_starting_xi(positions: Sequence[Position]) -> tuple[Violation, ...]:
     violations: list[Violation] = []
-    if len(positions) != STARTERS:
-        violations.append(
-            Violation(
-                ViolationCode.STARTER_COUNT,
-                f"expected {STARTERS} starters, got {len(positions)}",
-            )
-        )
     goalkeepers = sum(1 for position in positions if position == Position.GK)
     if goalkeepers != 1:
         violations.append(
@@ -142,6 +135,13 @@ def validate_starting_xi(positions: Sequence[Position]) -> tuple[Violation, ...]
         for position, minimum in MIN_OUTFIELD_STARTERS.items()
         if per_position[position] < minimum
     )
+    if len(positions) != STARTERS:
+        violations.append(
+            Violation(
+                ViolationCode.STARTER_COUNT,
+                f"expected {STARTERS} starters, got {len(positions)}",
+            )
+        )
     return tuple(violations)
 
 

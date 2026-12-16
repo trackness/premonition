@@ -56,3 +56,13 @@ def test_a_lineup_has_exactly_one_goalkeeper(positions):
 def test_outfield_minimums_hold(defenders, midfielders, forwards):
     violations = validate_starting_xi(lineup(defenders, midfielders, forwards))
     assert codes(violations) == {ViolationCode.FORMATION}
+
+
+def test_lineup_violations_follow_the_code_order():
+    positions = lineup(2, 5, 3, goalkeepers=2)
+
+    assert tuple(violation.code for violation in validate_starting_xi(positions)) == (
+        ViolationCode.STARTER_COUNT,
+        ViolationCode.GOALKEEPER_COUNT,
+        ViolationCode.FORMATION,
+    )
