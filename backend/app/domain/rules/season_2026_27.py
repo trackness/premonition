@@ -144,3 +144,7 @@ def validate_starting_xi(positions: Sequence[Position]) -> tuple[Violation, ...]
 
 def within_budget(squad_cost: int, budget: int = INITIAL_BUDGET) -> bool:
     return squad_cost <= budget
+
+
+def selling_price(purchase_price: int, now_cost: int) -> int:
+    return purchase_price + (now_cost - purchase_price) // 2
