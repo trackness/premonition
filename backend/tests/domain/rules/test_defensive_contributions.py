@@ -30,5 +30,5 @@ def test_goalkeepers_never_score_defensive_contributions():
     [(-1, 0), (0, -1)],
 )
 def test_negative_counts_are_rejected(cbit, recoveries):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="counts must not be negative"):
         defensive_contribution_points(Position.MID, cbit, recoveries)

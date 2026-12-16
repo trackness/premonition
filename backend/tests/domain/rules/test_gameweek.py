@@ -57,5 +57,5 @@ def test_finalization_is_the_next_nine_am_uk_time(final_match_end, expected):
 
 
 def test_finalization_needs_an_aware_time():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="final_match_end must be timezone-aware"):
         finalization_time(datetime(2026, 12, 20, 22, 0))
