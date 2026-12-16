@@ -144,7 +144,7 @@ def get_read_engine(settings: SettingsDep) -> Generator[Engine]:
     try:
         yield engine
     finally:
-        pass
+        engine.dispose()
 
 
 ReadEngineDep = Annotated[Engine, Depends(get_read_engine, scope="lifespan")]
