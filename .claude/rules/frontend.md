@@ -21,6 +21,7 @@ paths:
 - Add shadcn components with `pnpm dlx shadcn@latest add <name>` in `frontend/`, then run `task format`.
 - Test placement: `*.test.ts` run in Node, `*.test.tsx` in Chromium, `*.contract.test.tsx` against the real backend, and Playwright tests in `frontend/e2e/`.
 - Nothing under `src/routes/` is a test, because every file there becomes a route.
+- A module's tests sit beside it, named after it: `src/lib/x.ts` is tested in `src/lib/x.test.ts`. A route's tests, which can't sit under `src/routes/`, sit in `src/`, named after the route.
 - The SPA never defines routes at `/docs`, `/docs/oauth2-redirect` or `/redoc`, which FastAPI answers in the image (see [Deployment](../../README.md#deployment)): under `task dev` Vite does not proxy them, so such a route works in development and shows the API documentation in the image.
 
 ## Telemetry

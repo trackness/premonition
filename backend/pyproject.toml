@@ -48,6 +48,12 @@ markers = [
     "packaged: checks against the packaged image run by task image:check, not by backend:test",
 ]
 
+[tool.ruff.lint]
+extend-select = ["TID251"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"__future__.annotations".msg = "Python 3.15 evaluates annotations lazily (PEP 649/749)."
+
 [tool.coverage.run]
 # Measures what the tests run only as a separate process, such as the health check.
 patch = ["subprocess"]

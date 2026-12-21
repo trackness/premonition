@@ -14,10 +14,22 @@ paths:
 - Each background task takes the `SessionFactoryDep` of its endpoint as an argument and opens its own session in a transaction with `session_factory.begin()`, which commits, rolls back on error and closes; never hand the request's session to a task.
 - What is created once at startup and shared, such as a client or a pool, is a [lifespan dependency](https://fastapi.tiangolo.com/advanced/lifespan/) with its own `...Dep` alias; keep nothing on `app.state`. Close it in a `with` block or a `finally`, because a failed startup skips plain code after `yield`. Tests replace it through `app.dependency_overrides`, set before the `TestClient` context, and always use `TestClient` in a `with` block: without it every endpoint fails.
 - Make outbound HTTP calls with the shared client from `HttpClientDep`, and never create a client per request.
-- After changing ORM models, run `uv run alembic revision --autogenerate -m "<change>"` in `backend/`, review the revision, and run `task check`; its `backend:migrations:check` fails on any model change no revision covers.
+- After changing ORM models, run `uv run alembic revision --autogenerate -m "<change>"` in `backend/`, review the revision, and run `task backend:migrations:check`, which fails on any model change no revision covers.
 - `ON DELETE CASCADE` does nothing in a migration: a revision that deletes rows deletes the rows that refer to them too.
 - A backend path family that a browser may navigate to, as `/api/` is, belongs in `RESERVED_PREFIXES` in `backend/app/frontend.py`, so unknown paths under it return the API's 404 instead of the SPA.
 - The image writes only to `/data` and temporary files.
+
+## Structure
+
+- Code is organised by feature in `backend/app/<feature>/`, with `models.py`, `router.py` and service modules, as in `backend/app/auth/`. There is no flat `models.py` and no `routers/` folder.
+- An endpoint's request and response models live in the `router.py` that uses them.
+- Every package under `backend/app/` has an `__init__.py`, so that `uv_build` ships it.
+- `backend/app/domain/rules/` imports only the standard library.
+- `backend/app/solver/worker.py` runs in a `spawn` process pool and never imports FastAPI or SQLAlchemy.
+- Money is an integer number of tenths (`£10.5m` is `105`). Datetimes are timezone-aware UTC.
+- Tests mirror the code they test: `backend/app/<path>/<module>.py` is tested in `backend/tests/<path>/test_<module>.py`. Checks of the whole project stay in `backend/tests/`. A test file is split only when its module is.
+- FPL test data starts from the recorded responses in `backend/tests/data/fpl/`, which keep every field FPL sends, cut to three players a team, with made-up managers. A test changes only the fields it is about.
+- Tests use a `tmp_path` SQLite database. They never touch `backend/data/app.db` or open a TCP port.
 
 ## Telemetry
 

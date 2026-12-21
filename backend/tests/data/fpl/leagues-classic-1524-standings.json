@@ -1,0 +1,139 @@
+{
+ "league": {
+  "admin_entry": 124,
+  "closed": false,
+  "code_privacy": "p",
+  "created": "2026-07-23T12:12:42.273249Z",
+  "cup_league": null,
+  "has_cup": true,
+  "id": 1524,
+  "league_type": "x",
+  "max_entries": null,
+  "name": "Test League 1",
+  "rank": null,
+  "scoring": "c",
+  "start_event": 1
+ },
+ "standings": {
+  "has_next": true,
+  "page": 1,
+  "results": [
+   {
+    "club_badge_src": "https://fantasy.premierleague.com/gcs/plfpl-production-adobe-approved/plfpl-production/6283328/e11421f6-97fd-40d7-abe2-cef61c2cf8b9.png",
+    "entry": 6283328,
+    "entry_name": "Test Team 1001",
+    "event_total": 104,
+    "last_rank": 0,
+    "player_name": "Manager1001 Test1001",
+    "rank": 1,
+    "rank_sort": 1,
+    "total": 1132
+   },
+   {
+    "club_badge_src": "https://fantasy.premierleague.com/gcs/plfpl-production-adobe-approved/plfpl-production/278844/f9e75927-81c7-4165-aa41-a83fbabac280.png",
+    "entry": 278844,
+    "entry_name": "Test Team 1002",
+    "event_total": 96,
+    "last_rank": 7,
+    "player_name": "Manager1002 Test1002",
+    "rank": 2,
+    "rank_sort": 2,
+    "total": 1126
+   },
+   {
+    "club_badge_src": "https://fantasy.premierleague.com/gcs/plfpl-production-adobe-approved/plfpl-production/577/40a515dd-7e36-43c1-8d4e-53d32d6212c8.png",
+    "entry": 61259,
+    "entry_name": "Test Team 1003",
+    "event_total": 124,
+    "last_rank": 44,
+    "player_name": "Manager1003 Test1003",
+    "rank": 3,
+    "rank_sort": 3,
+    "total": 1125
+   },
+   {
+    "club_badge_src": null,
+    "entry": 1944020,
+    "entry_name": "Test Team 1004",
+    "event_total": 81,
+    "last_rank": 2,
+    "player_name": "Manager1004 Test1004",
+    "rank": 4,
+    "rank_sort": 4,
+    "total": 1121
+   },
+   {
+    "club_badge_src": "https://fantasy.premierleague.com/gcs/plfpl-production-adobe-approved/plfpl-production/154583/e3d5e6c1-4210-4d3c-bdf0-8f4e58974db3.png",
+    "entry": 89398,
+    "entry_name": "Test Team 1005",
+    "event_total": 84,
+    "last_rank": 3,
+    "player_name": "Manager1005 Test1005",
+    "rank": 5,
+    "rank_sort": 5,
+    "total": 1121
+   },
+   {
+    "club_badge_src": "https://fantasy.premierleague.com/gcs/plfpl-production-adobe-approved/plfpl-production/345441/850e1d07-c88e-4030-a156-b77ffd1f8601.png",
+    "entry": 345441,
+    "entry_name": "Test Team 1006",
+    "event_total": 84,
+    "last_rank": 3,
+    "player_name": "Manager1006 Test1006",
+    "rank": 6,
+    "rank_sort": 6,
+    "total": 1121
+   },
+   {
+    "club_badge_src": "https://fantasy.premierleague.com/gcs/plfpl-production-adobe-approved/plfpl-production/17942/c2d4296a-82e2-47bb-ab24-abb1299c6200.png",
+    "entry": 8781,
+    "entry_name": "Test Team 1007",
+    "event_total": 89,
+    "last_rank": 5,
+    "player_name": "Manager1007 Test1007",
+    "rank": 7,
+    "rank_sort": 7,
+    "total": 1120
+   },
+   {
+    "club_badge_src": null,
+    "entry": 211895,
+    "entry_name": "Test Team 1008",
+    "event_total": 100,
+    "last_rank": 13,
+    "player_name": "Manager1008 Test1008",
+    "rank": 8,
+    "rank_sort": 8,
+    "total": 1120
+   },
+   {
+    "club_badge_src": "https://fantasy.premierleague.com/gcs/plfpl-production-adobe-approved/plfpl-production/3581268/19a489fd-cf6f-489c-a78f-a7ba160016b3.png",
+    "entry": 1337899,
+    "entry_name": "Test Team 1009",
+    "event_total": 94,
+    "last_rank": 10,
+    "player_name": "Manager1009 Test1009",
+    "rank": 8,
+    "rank_sort": 9,
+    "total": 1120
+   },
+   {
+    "club_badge_src": null,
+    "entry": 206088,
+    "entry_name": "Test Team 1010",
+    "event_total": 100,
+    "last_rank": 15,
+    "player_name": "Manager1010 Test1010",
+    "rank": 10,
+    "rank_sort": 10,
+    "total": 1119
+   }
+  ]
+ },
+ "last_updated_data": "2026-12-21T02:02:56Z",
+ "new_entries": {
+  "has_next": false,
+  "page": 1,
+  "results": []
+ }
+}
