@@ -24,5 +24,5 @@
 
 ## Libraries
 
-- Before using one of these, read its installed source in `.venv` or `node_modules`: `highspy`, `array-api-compat`, `authlib`, `pyjwt`, `apprise`, `@tanstack/react-table`, `recharts`.
+- Before using a library's API, read its installed source in `.venv` or `node_modules`, or its current documentation.
 - Add packages with unpinned lower bounds, for Dependabot: `uv add` with `>=`, `pnpm add` with `^`. Keep the pins that exist, such as `@hey-api/openapi-ts`.
