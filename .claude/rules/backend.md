@@ -7,7 +7,7 @@ paths:
 
 - Request bodies that accept one of several shapes use a discriminated union, named with `type` (`type AnyLeakOverride = Annotated[Starts | Cameo | Out, Field(discriminator="kind")]`), so validation errors, the generated schema's included, point at the field and not at a union branch.
 - Every route declares its error statuses with `error_responses(...)` from `app.problems`.
-- Database-backed endpoints are plain `def` handlers that take `SessionDep`.
+- Database-backed endpoints are plain `def` handlers that take `SessionDep`. A handler that also calls FPL is `async def`: it awaits FPL through the shared client and does each piece of database work through `run_in_threadpool` (FastAPI re-exports Starlette's) in its own short transaction from `SessionFactoryDep`, never holding a transaction across an `await`.
 - The handler or service that writes owns the transaction with `with session.begin():`.
 - A pure-read endpoint may take `ReadSessionDep` instead: it reads without waiting for or blocking a writer, and refuses writes.
 - Use FastAPI `BackgroundTasks` only for short, best-effort work after a response.
@@ -41,6 +41,6 @@ paths:
 ## Scheduled jobs
 
 - Follow [Adding a job](../../README.md#adding-a-job) and [Stopping](../../README.md#stopping).
-- Add jobs with the scheduler's own `add_job`, in `register_jobs` in `backend/app/scheduler/jobs.py`. Database work goes in a plain `def` job, because the sessions are synchronous and would block the event loop; outbound requests go in an `async def` job.
+- Add jobs with the scheduler's own `add_job`, in `register_jobs` in `backend/app/scheduler/jobs.py`. Database work goes in a plain `def` job, because the sessions are synchronous and would block the event loop; outbound requests go in an `async def` job. A job that does both is `async def`: it awaits its requests and does each piece of database work through `run_in_threadpool` in its own short transaction from `SessionFactoryDep`, never holding a transaction across an `await`.
 - Never create another scheduler or configure a persistent job store.
 - Test jobs live in `backend/tests/scheduler/` and are added by a function that replaces `register_jobs` in `app.dependency_overrides`, set before the `TestClient` context. Never add a demonstration job, or any production hook that loads test jobs.
