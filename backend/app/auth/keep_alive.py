@@ -14,10 +14,20 @@ from app.fpl.client import FplClient
 DUE_BEFORE_EXPIRY = timedelta(minutes=10)
 
 
-class TokenAnswer(BaseModel):
+class SignInExpired(Exception):
+    """The stored sign-in has lapsed: the refresh token is no longer accepted."""
+
+
+class TokenEndpointBody(BaseModel):
     # A validation error would otherwise show the tokens.
     model_config = ConfigDict(hide_input_in_errors=True)
 
+
+class TokenRefusal(TokenEndpointBody):
+    error: str
+
+
+class TokenAnswer(TokenEndpointBody):
     access_token: str
     # Optional (RFC 6749 §5.1): without a new one, the old one stays in use.
     refresh_token: str | None = None
@@ -51,7 +61,21 @@ async def refresh_if_due(
             "client_id": cast(str, credential.oidc_client_id),
         },
     )
+
+    def lapse() -> None:
+        with session_factory.begin() as session:
+            stored = session.get_one(FplCredential, 1)
+            stored.lapsed_at = now
+            stored.updated_at = now
+
     try:
+        if (
+            response.status_code == 400
+            and TokenRefusal.model_validate_json(response.content).error
+            == "invalid_grant"
+        ):
+            await run_in_threadpool(lapse)
+            raise SignInExpired
         answer = TokenAnswer.model_validate_json(response.content)
     except ValidationError as error:
         raise httpx2.DecodingError("the token answer failed validation") from error
