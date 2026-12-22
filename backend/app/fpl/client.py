@@ -68,8 +68,7 @@ class FplClient:
 
         async def get() -> httpx2.Response:
             response = await self.request("GET", url, headers=headers)
-            status = response.status_code
-            if status == 429 or response.is_server_error:
+            if response.status_code == 429 or response.is_server_error:
                 response.raise_for_status()
             return response
 
