@@ -14,12 +14,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.auth.keep_alive import NotSignedIn, SignInExpired, get_access_token
 from app.auth.vault import Vault, VaultUnavailable
 from app.db import Base
-from app.domain.rules.season_2026_27 import (
-    Chip,
-    GameweekStatus,
-    chip_half,
-    gameweek_status,
-)
+from app.domain.rules.season_2026_27 import Chip, chip_half
 from app.fpl.client import FplClient
 from app.fpl.freshness import Collection, CurrentOrNext, current_and_next
 from app.fpl.leagues import (
@@ -206,10 +201,6 @@ class LivePointsCollector(_RowsCollector):
         gameweek, player_ids = await run_in_threadpool(self._read_stored, now)
         if gameweek is None:
             return
-        # A row without an expiry says that the points are final, which only those of
-        # a finalized gameweek can be. Others given no expiry expire at once.
-        if gameweek_status(gameweek.data_checked) is not GameweekStatus.FINALIZED:
-            expires_at = expires_at or now
         await self._collect_from(
             LIVE_URL.format(gameweek_id=gameweek.id),
             partial(self._rows, gameweek.id, player_ids),
