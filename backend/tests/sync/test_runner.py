@@ -1751,6 +1751,56 @@ def test_the_entrys_data_that_applies_takes_part_in_every_sync_like_all_other(
     assert [record for record in logs() if record["level"] == "error"] == []
 
 
+def test_a_sync_asks_for_the_page_of_the_entry_once_for_its_leagues_and_its_place(
+    app, session_factory, offline_fpl, fpl
+):
+    # After gameweek 16's deadline, and days before the next one.
+    now = datetime(2026, 12, 23, 9, tzinfo=UTC)
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+    # The entry is not in these standings, so its place is read from its page.
+    standings = fpl("leagues-classic-80000001-standings")["standings"]["results"]
+    for entry in [*(result["entry"] for result in standings), 90_000_001]:
+        offline_fpl.answer(
+            f"{FPL_API}entry/{entry}/history/",
+            httpx2.Response(200, json=fpl("entry-90000001-history")),
+        )
+    offline_fpl.answer(
+        FPL_API + "entry/90000001/event/16/picks/",
+        httpx2.Response(200, json=fpl("entry-90000001-event-16-picks")),
+    )
+    page = fpl("entry-90000001")
+    (league,) = (
+        league for league in page["leagues"]["classic"] if league["id"] == 80_000_001
+    )
+    with session_factory.begin() as session:
+        session.add(FplCredential(id=1, entry_id=90_000_001, updated_at=now))
+        session.add(
+            League(
+                id=80_000_001,
+                name="Made-up League",
+                league_type=LeagueType.CLASSIC,
+                selected=True,
+            )
+        )
+
+    with running(app) as run:
+        # The page of an earlier sync says nothing about a later one.
+        for rank in (732, 731):
+            league["entry_rank"] = rank
+            offline_fpl.answer(
+                FPL_API + "entry/90000001/", httpx2.Response(200, json=page)
+            )
+            offline_fpl.requests.clear()
+            run()
+            requested = [str(request.url) for request in offline_fpl.requests]
+            assert requested.count(FPL_API + "entry/90000001/") == 1
+            with session_factory() as session:
+                own = select(Rival.rank).where(Rival.entry_id == 90_000_001)
+                assert session.scalar(own) == rank
+                assert session.get_one(League, 80_000_001).entry_rank == rank
+            now += timedelta(hours=1, minutes=1)
+
+
 @pytest.mark.parametrize(
     ("answer", "recorded"),
     [
