@@ -61,22 +61,29 @@ def _require_ready(vault: Vault) -> None:
         raise HTTPException(503)
 
 
-def _require_jwt(token: str) -> str:
+def _require_user_jwt(token: str) -> str:
     try:
         # Unverified: `me/` is what verifies the identity. A token that decodes is
         # base64url and dots, so it can be sent as a header.
-        jwt.decode(token, options={"verify_signature": False})
+        claims = jwt.decode(token, options={"verify_signature": False})
     except jwt.InvalidTokenError:
         # PyJWT's message can quote the token.
         # A `ValueError`'s message would be prefixed with "Value error, ".
         raise PydanticCustomError(
             "jwt", "The access token is not a JSON Web Token (JWT)."
         ) from None
+    # One string or a list of them (RFC 7519 §4.1.3).
+    audience = claims.get("aud", [])
+    # A token issued to its own audience is a client's, with no user signed in.
+    if claims.get("sub") in (audience if isinstance(audience, list) else [audience]):
+        raise PydanticCustomError(
+            "client_token", "The access token does not belong to a signed-in user."
+        )
     return token
 
 
 class StoredUser(BaseModel):
-    access_token: Annotated[str, AfterValidator(_require_jwt)]
+    access_token: Annotated[str, AfterValidator(_require_user_jwt)]
     refresh_token: str
     expires_at: AwareDatetime
 
