@@ -10,7 +10,7 @@ from app.db import ReadSessionDep
 from app.domain.rules.season_2026_27 import GameweekStatus, gameweek_status
 from app.fpl.freshness import Collection, current_time, is_stale
 from app.fpl.models import Gameweek
-from app.sync.models import CollectorSnapshot
+from app.sync.models import CollectorSnapshot, CollectorStatus
 
 router = APIRouter(prefix="/api/fpl", tags=["fpl"])
 
@@ -41,6 +41,7 @@ class CollectedOut[Item](BaseModel):
     items: list[Item]
     fetched_at: AwareDatetime | None
     stale: bool
+    note: str | None
 
 
 def collection_state(session: Session, fetched_at: datetime | None) -> CollectionState:
@@ -51,6 +52,13 @@ def collection_state(session: Session, fetched_at: datetime | None) -> Collectio
         CollectorSnapshot.fetched_at.is_not(None)
     )
     return "not_collected" if session.scalar(any_fetched) else "not_synced"
+
+
+def refresh_note(snapshot: CollectorSnapshot | None) -> str | None:
+    """The note on a collection whose `collector_snapshot` row is `snapshot`."""
+    if snapshot and snapshot.status in (CollectorStatus.FAILED, CollectorStatus.PAUSED):
+        return "The last refresh from FPL failed."
+    return None
 
 
 @router.get("/gameweeks")
@@ -76,4 +84,5 @@ def list_gameweeks(
             GAMEWEEKS_TTL,
             GAMEWEEKS_DEADLINE_TTL,
         ),
+        note=refresh_note(snapshot),
     )

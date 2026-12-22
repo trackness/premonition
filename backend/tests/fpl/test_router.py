@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import ANY
 
 from fastapi.testclient import TestClient
-from sqlalchemy import event
+from sqlalchemy import delete, event
 
 from app.db import get_read_engine
 from app.fpl.freshness import current_time
@@ -24,6 +24,18 @@ def reversed_read_engine(settings: SettingsDep):
         yield engine
 
 
+class SomeNote:
+    """Equal to any note: text that is not blank."""
+
+    __hash__ = None
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, str) and bool(other.strip())
+
+    def __repr__(self) -> str:
+        return "<some note>"
+
+
 def test_gameweeks_are_empty_before_the_first_sync(client):
     response = client.get("/api/fpl/gameweeks")
     assert response.status_code == 200
@@ -32,6 +44,7 @@ def test_gameweeks_are_empty_before_the_first_sync(client):
         "items": [],
         "fetched_at": None,
         "stale": False,
+        "note": None,
     }
 
 
@@ -57,6 +70,7 @@ def test_gameweeks_are_not_synced_when_no_collector_has_fetched(
         "items": [],
         "fetched_at": None,
         "stale": False,
+        "note": SomeNote(),
     }
 
 
@@ -106,6 +120,7 @@ def test_gameweeks_report_provisional_until_data_is_checked(client, session_fact
         ],
         "fetched_at": "2026-08-23T09:30:00Z",
         "stale": ANY,
+        "note": None,
     }
 
 
@@ -168,6 +183,7 @@ def test_gameweeks_have_no_items_while_nothing_has_been_synced(client, session_f
         "items": [],
         "fetched_at": None,
         "stale": False,
+        "note": SomeNote(),
     }
 
 
@@ -210,6 +226,7 @@ def test_gameweeks_are_not_collected_when_only_another_collection_has_been_fetch
         "items": [],
         "fetched_at": None,
         "stale": False,
+        "note": SomeNote(),
     }
 
 
@@ -303,7 +320,13 @@ def test_gameweeks_past_their_ttl_are_still_listed_marked_stale(
     ]
 
     assert answers == [
-        {"state": "ok", "items": items, "fetched_at": fetched_at, "stale": stale}
+        {
+            "state": "ok",
+            "items": items,
+            "fetched_at": fetched_at,
+            "stale": stale,
+            "note": None,
+        }
         for fetched_at, stale in [
             ("2026-08-28T09:40:00Z", False),
             ("2026-08-28T09:40:00Z", True),
@@ -315,3 +338,120 @@ def test_gameweeks_past_their_ttl_are_still_listed_marked_stale(
             ("2026-08-29T12:09:00Z", False),
         ]
     ]
+
+
+def test_gameweeks_note_only_their_own_failed_refresh_and_keep_their_last_good_items(
+    app, client, session_factory
+):
+    fetched_at = datetime(2026, 8, 23, 9, 30, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: fetched_at + timedelta(minutes=1)
+
+    def answer_with(*rows):
+        with session_factory.begin() as session:
+            session.execute(delete(CollectorSnapshot))
+            session.add_all(
+                CollectorSnapshot(
+                    name=name,
+                    fetched_at=at,
+                    expires_at=at and at + timedelta(minutes=30),
+                    status=status,
+                    detail=detail,
+                )
+                for name, at, status, detail in rows
+            )
+        return client.get("/api/fpl/gameweeks").json()
+
+    url = "https://fantasy.premierleague.com/api/bootstrap-static/"
+    unauthorized = (
+        f"Client error '401 Unauthorized' for url '{url}?access_token=s3cr3t' "
+        "(Authorization: Bearer t0ken)"
+    )
+    unavailable = f"Server error '503 Service Unavailable' for url '{url}'"
+
+    def gameweeks(status, detail=None, at=fetched_at):
+        return ("bootstrap-static", at, status, detail)
+
+    failed = gameweeks(CollectorStatus.FAILED, unauthorized)
+    paused = gameweeks(CollectorStatus.PAUSED, unavailable)
+    never_failed = gameweeks(CollectorStatus.FAILED, unauthorized, at=None)
+    never_paused = gameweeks(CollectorStatus.PAUSED, unavailable, at=None)
+    other_fetched = ("set-piece-notes", fetched_at, CollectorStatus.OK, None)
+    other_failed = ("fixtures", None, CollectorStatus.FAILED, "Connection timed out")
+
+    # Before the gameweeks are first fetched there are none to hold.
+    answers = [
+        answer_with(never_failed),
+        answer_with(never_paused),
+        answer_with(never_failed, other_fetched),
+        answer_with(never_paused, other_fetched),
+        # Another collection's failure is not the gameweeks'.
+        answer_with(other_failed),
+        answer_with(other_failed, other_fetched),
+    ]
+
+    with session_factory.begin() as session:
+        session.add_all(
+            Gameweek(
+                id=id,
+                name=f"Gameweek {id}",
+                deadline_time=datetime(2026, 8, day, 10, 0, tzinfo=UTC),
+                is_current=id == 1,
+                is_next=id == 2,
+                finished=id == 1,
+                data_checked=id == 1,
+            )
+            for id, day in [(1, 22), (2, 29)]
+        )
+
+    answers += [
+        answer_with(gameweeks(CollectorStatus.OK)),
+        answer_with(gameweeks(CollectorStatus.STALE, "Older than its TTL")),
+        answer_with(failed),
+        answer_with(paused),
+        answer_with(gameweeks(CollectorStatus.OK), other_failed),
+    ]
+
+    items = [
+        {
+            "id": id,
+            "name": f"Gameweek {id}",
+            "deadline_time": deadline_time,
+            "finished": finished,
+            "data_checked": data_checked,
+            "status": status,
+        }
+        for id, deadline_time, finished, data_checked, status in [
+            (1, "2026-08-22T10:00:00Z", True, True, "FINALIZED"),
+            (2, "2026-08-29T10:00:00Z", False, False, "PROVISIONAL"),
+        ]
+    ]
+    # The user reads this: it says what failed and holds nothing of the reason.
+    failure = "The last refresh from FPL failed."
+    never_fetched = [
+        {
+            "state": state,
+            "items": [],
+            "fetched_at": None,
+            "stale": False,
+            "note": note,
+        }
+        for state, note in [
+            ("not_synced", failure),
+            ("not_synced", failure),
+            ("not_collected", failure),
+            ("not_collected", failure),
+            ("not_synced", None),
+            ("not_collected", None),
+        ]
+    ]
+    once_fetched = [
+        {
+            "state": "ok",
+            "items": items,
+            "fetched_at": "2026-08-23T09:30:00Z",
+            "stale": False,
+            "note": note,
+        }
+        for note in [None, None, failure, failure, None]
+    ]
+    assert answers == never_fetched + once_fetched
