@@ -609,6 +609,13 @@ def test_my_team_is_stored_as_the_pending_squad_of_the_next_gameweek(
     same["transfers"]["made_up_field"] = 1
     same["made_up_field"] = {}
 
+    # Prices move, and FPL recalculates what the players sell for: one rose two
+    # tenths, one fell one.
+    repriced = copy.deepcopy(base)
+    by_element = {pick["element"]: pick for pick in repriced["picks"]}
+    by_element[90040]["selling_price"] = 78
+    by_element[90155]["selling_price"] = 67
+
     captaincy = copy.deepcopy(base)
     by_element = {pick["element"]: pick for pick in captaincy["picks"]}
     by_element[90040].update(is_captain=False, is_vice_captain=True)
@@ -655,6 +662,7 @@ def test_my_team_is_stored_as_the_pending_squad_of_the_next_gameweek(
             for data in (
                 base,
                 same,
+                repriced,
                 captaincy,
                 transfer,
                 unlimited,
@@ -730,6 +738,9 @@ def test_my_team_is_stored_as_the_pending_squad_of_the_next_gameweek(
 
         again = collect_at(datetime(2026, 12, 26, 10, 30, tzinfo=UTC))
         assert again.state_hash == first.state_hash
+        dearer = collect_at(datetime(2026, 12, 26, 10, 35, tzinfo=UTC))
+        assert sorted(dearer.picks, key=lambda pick: pick["slot"]) == in_picks(repriced)
+        assert dearer.state_hash == first.state_hash
         recaptained = collect_at(datetime(2026, 12, 26, 10, 40, tzinfo=UTC))
         assert recaptained.state_hash != first.state_hash
         traded = collect_at(datetime(2026, 12, 26, 10, 59, 59, tzinfo=UTC))
@@ -748,10 +759,8 @@ def test_my_team_is_stored_as_the_pending_squad_of_the_next_gameweek(
         spent = collect_at(datetime(2026, 12, 26, 11, 5, tzinfo=UTC))
         assert spent.free_transfers == 0
         assert spent.active_chip is None
-        # Whether the chip without a status counts as played is left open.
-        left = chips_left(spent)
-        assert set(left["1"]) - {"bboost"} == {"freehit"}
-        assert left["2"] == second_half
+        # The chip without a status is not marked as played.
+        assert chips_left(spent) == {"1": ["bboost", "freehit"], "2": second_half}
 
         hit = collect_at(datetime(2026, 12, 26, 11, 10, tzinfo=UTC))
         assert hit.free_transfers == 0
