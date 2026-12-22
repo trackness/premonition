@@ -2153,6 +2153,50 @@ def test_the_chips_played_by_the_rivals_of_the_selected_league_are_stored(
         assert chips_of() == kept
 
 
+def test_a_rival_without_a_history_does_not_stop_the_chips_of_the_others(
+    app, offline_fpl, fpl, session_factory
+):
+    known = [{"name": "wildcard", "event": 3}]
+    # What FPL answers for an entry it does not have, or has only just made.
+    offline_fpl.answer(
+        history_url(90_000_002),
+        httpx2.Response(404, json={"detail": "No Entry matches the given query."}),
+    )
+    offline_fpl.answer(
+        history_url(90_000_003),
+        httpx2.Response(200, json=fpl("entry-90000001-history")),
+    )
+    with session_factory.begin() as session:
+        session.add(
+            League(
+                id=80_000_001,
+                name="Made-up League",
+                league_type=LeagueType.CLASSIC,
+                selected=True,
+            )
+        )
+        session.add_all(
+            stored_rival(80_000_001, entry, chips_used=known)
+            for entry in (90_000_001, 90_000_002, 90_000_003)
+        )
+    now = datetime(2027, 1, 5, 9, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: now
+    app.include_router(router)
+
+    # A failure of the collector is to show as the answer's status.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        assert client.post("/test/collect/rival-chips").status_code == 200
+
+    assert collected(session_factory, "rival-chips") == (now, CollectorStatus.OK)
+    played = [
+        {"name": chip["name"], "event": chip["event"]}
+        for chip in fpl("entry-90000001-history")["chips"]
+    ]
+    with session_factory() as session:
+        chips = {r.entry_id: r.chips_used for r in session.scalars(select(Rival))}
+    assert chips == {90_000_001: played, 90_000_002: known, 90_000_003: played}
+
+
 def test_chip_histories_are_not_marked_collected_for_a_league_without_rivals(
     app, offline_fpl, session_factory
 ):
