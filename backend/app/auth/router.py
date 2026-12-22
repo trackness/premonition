@@ -179,8 +179,10 @@ async def connect_entry(
 
 
 @router.post("/disconnect", status_code=204)
-async def disconnect_entry(session_factory: SessionFactoryDep) -> None:
-    await disconnect(session_factory)
+async def disconnect_entry(
+    session_factory: SessionFactoryDep, lock: RefreshLockDep
+) -> None:
+    await disconnect(session_factory, lock)
 
 
 @router.post("/refresh", responses=error_responses(409, 502, 503, 504))

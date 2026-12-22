@@ -162,7 +162,9 @@ async def connect_public_entry(
     return await _store_connection(session_factory, lock, now, leagues, public)
 
 
-async def disconnect(session_factory: sessionmaker[Session]) -> None:
+async def disconnect(
+    session_factory: sessionmaker[Session], lock: asyncio.Lock
+) -> None:
     """Remove the connected entry, its sign-in and what was collected for it."""
 
     def remove() -> None:
@@ -177,4 +179,6 @@ async def disconnect(session_factory: sessionmaker[Session]) -> None:
             )
             session.execute(delete(FplCredential))
 
-    await run_in_threadpool(remove)
+    # A refresh in flight stores its outcome on the credential.
+    async with lock:
+        await run_in_threadpool(remove)
