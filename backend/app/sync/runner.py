@@ -40,9 +40,7 @@ _COLLECTORS = (
 def _match_in_play(session: Session, now: datetime) -> bool:
     """Whether a match of the current gameweek at `now` is in play."""
     gameweeks = session.scalars(select(Gameweek)).all()
-    current = [
-        g.id for which, g in current_and_next(gameweeks, now) if which == "current"
-    ]
+    current = [g.id for _, g in current_and_next(gameweeks, now)]
     in_play = select(Fixture.id).where(
         Fixture.gameweek_id.in_(current),
         Fixture.kickoff_time <= now,
