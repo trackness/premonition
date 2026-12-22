@@ -249,6 +249,38 @@ def test_connecting_the_same_public_entry_again_keeps_the_chosen_league(
     assert [item["id"] for item in leagues if item["selected"]] == [80000003]
 
 
+@pytest.mark.parametrize(
+    ("entry_id", "status"),
+    # 1 is the lowest ID FPL can be asked for; it answers here that it has no such entry.
+    [(1, 404), (0, 422), (-1, 422), (1.5, 422), ("made-up", 422)],
+    ids=["unknown-to-fpl", "zero", "negative", "fraction", "text"],
+)
+def test_an_entry_id_that_names_no_entry_is_refused_and_stores_nothing(
+    app, session_factory, offline_fpl, entry_id, status
+):
+    offline_fpl.answer(
+        f"{FPL_API}entry/1/",
+        httpx2.Response(404, json={"detail": "No Entry matches the given query."}),
+    )
+
+    # An unhandled exception is then answered, as a server does it.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/api/auth/connect", json={"entry_id": entry_id})
+
+    assert response.status_code == status
+    assert response.headers["content-type"] == "application/problem+json"
+    if status == 404:
+        assert response.json()["detail"] == "ENTRY_NOT_FOUND"
+        assert "404" in app.openapi()["paths"]["/api/auth/connect"]["post"]["responses"]
+    else:
+        pointers = [error["pointer"] for error in response.json()["errors"]]
+        assert pointers == ["#/entry_id"]
+        assert offline_fpl.requests == []
+    with session_factory() as session:
+        assert session.get(FplCredential, 1) is None
+        assert session.scalars(select(League)).all() == []
+
+
 def test_connecting_a_public_entry_id_needs_no_master_key(app, client, fpl):
     now = datetime(2026, 12, 24, 8, 0, tzinfo=UTC)
     app.dependency_overrides[current_time] = lambda: now
