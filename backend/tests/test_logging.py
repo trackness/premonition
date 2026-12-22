@@ -1,3 +1,4 @@
+import copy
 import io
 import json
 import logging
@@ -94,7 +95,9 @@ def test_credentials_in_fields_are_redacted_at_any_depth(logs):
                 }
             },
         ),
+        "attempts": [{"Authorization": "Bearer SENTINEL"}],
     }
+    original = copy.deepcopy(fields)
     with structlog.contextvars.bound_contextvars(set_cookie="session=SENTINEL"):
         structlog.get_logger("app.example").bind(Id_Token="SENTINEL").info(
             "token refused", **fields
@@ -122,6 +125,7 @@ def test_credentials_in_fields_are_redacted_at_any_depth(logs):
                 }
             }
         ],
+        "attempts": [{"Authorization": "REDACTED"}],
     }
     # The instrumented application adds the ids of the trace to every record.
     standard_keys = LOG_KEYS | {"otelTraceID", "otelSpanID"}
@@ -131,3 +135,5 @@ def test_credentials_in_fields_are_redacted_at_any_depth(logs):
     ]
     assert ours == {**redacted, "Id_Token": "REDACTED"}
     assert library == redacted
+    # What the caller logged, such as the headers of a request, is still in use.
+    assert fields == original
