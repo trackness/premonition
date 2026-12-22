@@ -3,6 +3,8 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from queue import Queue
 
+import httpx2
+import pytest
 from apscheduler.events import (
     EVENT_JOB_ERROR,
     EVENT_JOB_EXECUTED,
@@ -124,7 +126,7 @@ def test_public_fpl_data_is_collected_from_a_minute_after_the_start_and_after_30
 
 
 @contextmanager
-def running(app: FastAPI) -> Generator[Callable[[], None]]:
+def running(app: FastAPI) -> Generator[Callable[..., None]]:
     """The started application, as a function that runs the jobs due every minute."""
     schedulers: list[AsyncIOScheduler] = []
     finished = Queue()
@@ -142,10 +144,11 @@ def running(app: FastAPI) -> Generator[Callable[[], None]]:
         due = [job for job in scheduler.get_jobs() if job.next_run_time <= soon]
         assert due
 
-        def run() -> None:
+        def run(*, may_raise: bool = False) -> None:
             for job in due:
                 job.modify(next_run_time=datetime.now(UTC))
-                assert finished.get(timeout=10).exception is None
+                event = finished.get(timeout=10)
+                assert may_raise or event.exception is None
 
         yield run
 
@@ -210,3 +213,84 @@ def test_a_sync_clears_the_earlier_failure_and_says_when_the_data_expires(
     synced = ("ok", None, "2026-09-01T12:30:00Z")
     assert listed["bootstrap-static"] == synced
     assert listed["fixtures"] == synced
+
+
+@pytest.mark.parametrize("collection", ["bootstrap-static", "fixtures"])
+@pytest.mark.parametrize(
+    "failure",
+    [
+        pytest.param(
+            httpx2.ConnectError("[Errno 111] Connection refused"), id="network-error"
+        ),
+        pytest.param(httpx2.Response(500), id="server-error"),
+        # The client hands back a 4xx without raising.
+        pytest.param(
+            httpx2.Response(404, json={"detail": "Not found."}), id="not-found"
+        ),
+        pytest.param(
+            httpx2.Response(503, json="The game is being updated."), id="updating-503"
+        ),
+        pytest.param(
+            httpx2.Response(200, html="<html>The game is being updated.</html>"),
+            id="updating-page",
+        ),
+    ],
+)
+def test_a_failed_fetch_is_recorded_keeps_what_is_stored_and_is_tried_again(
+    app, session_factory, offline_fpl, fpl, collection, failure
+):
+    collected_at = datetime(2026, 9, 1, 12, tzinfo=UTC)
+    later = collected_at + timedelta(minutes=31)
+    now = collected_at
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+    url = f"{FPL_API}{collection}/"
+
+    def fpl_fails() -> None:
+        offline_fpl.answer(url, failure)
+
+    def fpl_recovers() -> None:
+        offline_fpl.answer(url, httpx2.Response(200, json=fpl(collection)))
+
+    def row() -> tuple[str, datetime | None] | None:
+        with session_factory() as session:
+            found = session.get(CollectorSnapshot, collection)
+            return found and (found.status, found.fetched_at)
+
+    def assert_detail_says_nothing_of_the_url() -> None:
+        with session_factory() as session:
+            detail = session.get_one(CollectorSnapshot, collection).detail
+        assert detail
+        assert "://" not in detail
+        assert "fantasy.premierleague.com" not in detail
+
+    def stored() -> tuple[set[int], set[int], set[int]]:
+        with session_factory() as session:
+            return (
+                set(session.scalars(select(Gameweek.id))),
+                set(session.scalars(select(Player.id))),
+                set(session.scalars(select(Fixture.id))),
+            )
+
+    fpl_fails()
+    with running(app) as run:
+        # Nothing has ever been fetched.
+        run(may_raise=True)
+        assert row() == ("failed", None)
+        assert_detail_says_nothing_of_the_url()
+
+        fpl_recovers()
+        run()
+        assert row() == ("ok", collected_at)
+        collected = stored()
+        assert all(collected)
+
+        fpl_fails()
+        now = later
+        run(may_raise=True)
+        assert row() == ("failed", collected_at)
+        assert_detail_says_nothing_of_the_url()
+        assert stored() == collected
+
+        fpl_recovers()
+        run()
+        assert row() == ("ok", later)
