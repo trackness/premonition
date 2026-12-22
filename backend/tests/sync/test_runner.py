@@ -10,9 +10,21 @@ from apscheduler.events import EVENT_JOB_ERROR, EVENT_JOB_EXECUTED
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 
-from app.fpl.models import Fixture, Gameweek, Player, PlayerPoints, SetPieceNote
+from app.auth.models import FplCredential
+from app.fpl.freshness import current_time
+from app.fpl.leagues import choose_league
+from app.fpl.models import (
+    Fixture,
+    Gameweek,
+    League,
+    LeagueType,
+    Player,
+    PlayerPoints,
+    Rival,
+    SetPieceNote,
+)
 from app.scheduler.jobs import get_clock
 from app.scheduler.lifespan import get_scheduler
 from app.sync.models import CollectorSnapshot, CollectorStatus
@@ -22,13 +34,16 @@ FPL_API = "https://fantasy.premierleague.com/api/"
 
 @contextmanager
 def running(
-    app: FastAPI, finished: Queue | None = None
+    app: FastAPI,
+    finished: Queue | None = None,
+    clients: list[TestClient] | None = None,
 ) -> Generator[Callable[..., None]]:
     """The started application, as a function that runs the jobs due every minute.
 
     Given a time `at`, it runs instead the jobs whose schedules fire exactly then.
     Given an event `until`, it returns once that is set and leaves the job running:
-    the end of the run then arrives in `finished`.
+    the end of the run then arrives in `finished`. The application's client is added
+    to `clients`.
     """
     schedulers: list[AsyncIOScheduler] = []
     if finished is None:
@@ -41,7 +56,9 @@ def running(
         return scheduler
 
     app.dependency_overrides[get_scheduler] = kept_scheduler
-    with TestClient(app):
+    with TestClient(app) as client:
+        if clients is not None:
+            clients.append(client)
         (scheduler,) = schedulers
         jobs = scheduler.get_jobs()
         # Chosen by how often they run, so that the time of day changes nothing.
@@ -1404,3 +1421,427 @@ def test_losing_the_write_after_a_first_live_collection_does_not_make_it_final(
         run()
         assert FPL_API + live_path in [str(r.url) for r in offline_fpl.requests]
         assert stored_points() == answered_points()
+
+
+def test_the_entrys_data_that_applies_is_collected_once_it_is_an_hour_old(
+    app, session_factory, offline_fpl, fpl, logs
+):
+    # After gameweek 16's deadline, and days before the next one.
+    first = datetime(2026, 12, 23, 9, tzinfo=UTC)
+    later = first + timedelta(minutes=1)
+    hour = timedelta(hours=1)
+    moment = timedelta(microseconds=1)
+    now = first
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+
+    entry = "entry/90000001/"
+    picks = "entry/90000001/event/16/picks/"
+    standings = "leagues-classic/80000001/standings/"
+    rivals = [
+        result["entry"]
+        for result in fpl("leagues-classic-80000001-standings")["standings"]["results"]
+    ]
+    histories = [f"entry/{rival}/history/" for rival in [*rivals, 90_000_001]]
+    offline_fpl.answer(
+        FPL_API + picks,
+        httpx2.Response(200, json=fpl("entry-90000001-event-16-picks")),
+    )
+    for history in histories:
+        offline_fpl.answer(
+            FPL_API + history,
+            httpx2.Response(200, json=fpl("entry-90000001-history")),
+        )
+
+    # Connected by its public ID. The selected league is one the entry has since left.
+    with session_factory.begin() as session:
+        session.add(FplCredential(id=1, entry_id=90_000_001, updated_at=first))
+        session.add(
+            League(
+                id=80_000_099,
+                name="Made-up Former League",
+                league_type=LeagueType.CLASSIC,
+                selected=True,
+                member_count=10,
+                entry_rank=1,
+            )
+        )
+
+    names = ("entry-leagues", "my-team", "league-standings", "rival-chips")
+
+    def rows() -> dict[str, tuple[str, datetime | None, datetime | None]]:
+        with session_factory() as session:
+            return {
+                row.name: (row.status, row.fetched_at, row.expires_at)
+                for row in session.scalars(select(CollectorSnapshot))
+                if row.name in names
+            }
+
+    def collected(time: datetime) -> tuple[str, datetime, datetime]:
+        return "ok", time, time + hour
+
+    def requested_at(time: datetime, run: Callable[..., None]) -> list[str]:
+        """What a check at `time` asks FPL for about entries and leagues."""
+        nonlocal now
+        now = time
+        offline_fpl.requests.clear()
+        run()
+        paths = [str(r.url).removeprefix(FPL_API) for r in offline_fpl.requests]
+        return [p for p in paths if p.startswith(("entry/", "leagues-classic/"))]
+
+    with running(app) as run:
+        # Nothing is stored yet, not even the gameweeks the picks are read by.
+        assert sorted(requested_at(first, run)) == [entry, picks]
+        without_a_league = dict.fromkeys(("entry-leagues", "my-team"), collected(first))
+        assert rows() == without_a_league
+        assert requested_at(first, run) == []
+        assert rows() == without_a_league
+
+        with session_factory.begin() as session:
+            assert choose_league(session, 80_000_001)
+        requested = requested_at(later, run)
+        # The own entry is not in these standings, so its place is read from it.
+        assert requested[:1] == [standings]
+        assert sorted(requested) == sorted([standings, entry, *histories])
+        of_the_league = dict.fromkeys(
+            ("league-standings", "rival-chips"), collected(later)
+        )
+        assert rows() == without_a_league | of_the_league
+
+        assert requested_at(first + hour, run) == []
+        assert sorted(requested_at(first + hour + moment, run)) == [entry, picks]
+        assert requested_at(later + hour, run) == []
+        requested = requested_at(later + hour + moment, run)
+        assert requested[:1] == [standings]
+        assert sorted(requested) == sorted([standings, entry, *histories])
+
+        # Without an entry, none of it applies, though a league is still selected.
+        with session_factory.begin() as session:
+            session.get_one(FplCredential, 1).entry_id = None
+            session.execute(
+                delete(CollectorSnapshot).where(CollectorSnapshot.name.in_(names))
+            )
+        for _ in range(2):
+            assert requested_at(later + 3 * hour, run) == []
+            assert rows() == {}
+
+    assert [record for record in logs() if record["level"] == "error"] == []
+
+
+@pytest.mark.parametrize(
+    ("connected", "selected", "applying"),
+    [
+        pytest.param(
+            True,
+            True,
+            ("entry-leagues", "my-team", "league-standings", "rival-chips"),
+            id="entry-and-league",
+        ),
+        pytest.param(
+            True, False, ("entry-leagues", "my-team"), id="entry-without-a-league"
+        ),
+        pytest.param(False, True, (), id="no-entry"),
+    ],
+)
+def test_the_entrys_data_that_applies_takes_part_in_every_sync_like_all_other(
+    app, session_factory, offline_fpl, fpl, logs, connected, selected, applying
+):
+    # 09:01 UK on the morning after the last match of gameweek 16.
+    lockdown = datetime(2026, 12, 22, 9, 1, tzinfo=UTC)
+    minute = timedelta(minutes=1)
+    now = lockdown - 2 * minute
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+
+    standings = fpl("leagues-classic-80000001-standings")["standings"]["results"]
+    histories = [
+        f"entry/{rival}/history/"
+        for rival in [*(result["entry"] for result in standings), 90_000_001]
+    ]
+    picks = "entry/90000001/event/16/picks/"
+    offline_fpl.answer(
+        FPL_API + picks,
+        httpx2.Response(200, json=fpl("entry-90000001-event-16-picks")),
+    )
+    for history in histories:
+        offline_fpl.answer(
+            FPL_API + history,
+            httpx2.Response(200, json=fpl("entry-90000001-history")),
+        )
+    fixtures_url = FPL_API + "fixtures/"
+    notes_url = FPL_API + "team/set-piece-notes/"
+
+    urls_of = {
+        "entry-leagues": ["entry/90000001/"],
+        "my-team": [picks],
+        "league-standings": [
+            "leagues-classic/80000001/standings/",
+            "entry/90000001/",
+        ],
+        "rival-chips": histories,
+    }
+    all_that_apply = {url for name in applying for url in urls_of[name]}
+
+    with session_factory.begin() as session:
+        if connected:
+            session.add(FplCredential(id=1, entry_id=90_000_001, updated_at=now))
+        if selected:
+            session.add(
+                League(
+                    id=80_000_001,
+                    name="Made-up League",
+                    league_type=LeagueType.CLASSIC,
+                    selected=True,
+                    member_count=10,
+                    entry_rank=1,
+                )
+            )
+
+    def rows() -> dict[str, tuple[str, datetime | None, str | None]]:
+        with session_factory() as session:
+            return {
+                row.name: (row.status, row.fetched_at, row.detail)
+                for row in session.scalars(select(CollectorSnapshot))
+                if row.name in urls_of
+            }
+
+    def collected(time: datetime) -> dict[str, tuple[str, datetime, None]]:
+        return dict.fromkeys(applying, ("ok", time, None))
+
+    def requested() -> set[str]:
+        """What was asked about entries and leagues since the last call."""
+        paths = {str(r.url).removeprefix(FPL_API) for r in offline_fpl.requests}
+        offline_fpl.requests.clear()
+        return {p for p in paths if p.startswith(("entry/", "leagues-classic/"))}
+
+    finished = Queue()
+    with running(app, finished) as run:
+        run()
+        assert requested() == all_that_apply
+        assert rows() == collected(now)
+
+        # The 09:01 sync, though all of it was collected two minutes before.
+        now = lockdown
+        run(at=lockdown)
+        assert requested() == all_that_apply
+        assert rows() == collected(lockdown)
+
+        # FPL starts updating the game while the 09:01 sync runs.
+        offline_fpl.answer(
+            fixtures_url, httpx2.Response(503, json="The game is being updated.")
+        )
+        updating_at = now = lockdown + minute
+        run(at=lockdown)
+        assert requested() == set()
+        paused = dict.fromkeys(
+            applying,
+            ("paused", lockdown, "Syncing is paused while FPL updates the game."),
+        )
+        assert rows() == paused
+        offline_fpl.answer(fixtures_url, httpx2.Response(200, json=fpl("fixtures")))
+
+        # A check that starts during the pause.
+        now = updating_at + minute
+        run()
+        assert requested() == set()
+        assert rows() == paused
+
+        pause_ends = now = updating_at + timedelta(minutes=5)
+        run()
+        assert requested() == all_that_apply
+        assert rows() == collected(pause_ends)
+
+        # The 09:01 sync falls due while a check waits for the set-piece notes.
+        now = pause_ends + minute
+        with session_factory.begin() as session:
+            session.get_one(CollectorSnapshot, "set-piece-notes").fetched_at = (
+                now - timedelta(hours=25)
+            )
+        held = offline_fpl.hold(notes_url)
+        try:
+            run(until=held.arrived)
+            # FPL answers any later request at once.
+            offline_fpl.hold(notes_url).release()
+            run(at=lockdown)
+            assert requested() == set()
+            assert rows() == collected(pause_ends)
+        finally:
+            held.release()
+        assert finished.get(timeout=10).exception is None
+        # The check that was held up found none of it due.
+        assert requested() == set()
+
+        now = pause_ends + 2 * minute
+        run()
+        assert requested() == all_that_apply
+        assert rows() == collected(now)
+
+    assert [record for record in logs() if record["level"] == "error"] == []
+
+
+@pytest.mark.parametrize(
+    ("answer", "recorded"),
+    [
+        pytest.param(None, "ok", id="200"),
+        pytest.param(
+            httpx2.Response(404, json={"detail": "Not found."}), "failed", id="404"
+        ),
+        pytest.param(
+            httpx2.Response(503, json="The game is being updated."), "paused", id="503"
+        ),
+    ],
+)
+@pytest.mark.parametrize("change", ["none", "disconnected", "replaced", "other-league"])
+@pytest.mark.parametrize(
+    "collection", ["entry-leagues", "my-team", "league-standings", "rival-chips"]
+)
+def test_an_outcome_is_recorded_only_for_the_entry_and_league_still_there(
+    app, session_factory, offline_fpl, fpl, collection, change, answer, recorded
+):
+    # After gameweek 16's deadline, and days before the next one.
+    now = datetime(2026, 12, 23, 9, tzinfo=UTC)
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+    # When another entry is connected, while the sync waits for FPL.
+    connected_at = now + timedelta(minutes=1)
+    app.dependency_overrides[current_time] = lambda: connected_at
+    # In the order in which a sync collects them.
+    names = ("entry-leagues", "my-team", "league-standings", "rival-chips")
+    of_the_league = ("league-standings", "rival-chips")
+    # The collection is of an entry, or a league, that has gone when FPL answers.
+    gone = change in ("disconnected", "replaced") or (
+        change == "other-league" and collection in of_the_league
+    )
+
+    # The entry is alone at the top of either league: it is the one rival.
+    standings = fpl("leagues-classic-80000001-standings")
+    results = standings["standings"]["results"]
+    results[:] = [dict(results[0], entry=90_000_001)]
+    for league in (80_000_001, 80_000_002):
+        offline_fpl.answer(
+            f"{FPL_API}leagues-classic/{league}/standings/",
+            httpx2.Response(200, json=standings),
+        )
+    # The other entry's only private league is the selected one.
+    other_entry = fpl("entry-90000001")
+    other_entry["id"] = 90_000_002
+    other_entry["leagues"]["classic"] = [
+        league
+        for league in other_entry["leagues"]["classic"]
+        if league["league_type"] != "x" or league["id"] == 80_000_001
+    ]
+    offline_fpl.answer(
+        FPL_API + "entry/90000002/", httpx2.Response(200, json=other_entry)
+    )
+    for entry in (90_000_001, 90_000_002):
+        offline_fpl.answer(
+            f"{FPL_API}entry/{entry}/event/16/picks/",
+            httpx2.Response(200, json=fpl("entry-90000001-event-16-picks")),
+        )
+        offline_fpl.answer(
+            f"{FPL_API}entry/{entry}/history/",
+            httpx2.Response(200, json=fpl("entry-90000001-history")),
+        )
+    url = (
+        FPL_API
+        + {
+            "entry-leagues": "entry/90000001/",
+            "my-team": "entry/90000001/event/16/picks/",
+            "league-standings": "leagues-classic/80000001/standings/",
+            "rival-chips": "entry/90000001/history/",
+        }[collection]
+    )
+    # Without an answer of its own, FPL answers it as above.
+    if answer is not None:
+        offline_fpl.answer(url, answer)
+
+    with session_factory.begin() as session:
+        session.add(FplCredential(id=1, entry_id=90_000_001, updated_at=now))
+        for league in (80_000_001, 80_000_002):
+            session.add(
+                League(
+                    id=league,
+                    name=f"Made-up League {league}",
+                    league_type=LeagueType.CLASSIC,
+                    selected=league == 80_000_001,
+                    member_count=10,
+                    entry_rank=1,
+                )
+            )
+
+    def row(name: str) -> tuple[object, ...] | None:
+        with session_factory() as session:
+            found = session.get(CollectorSnapshot, name)
+            return found and (
+                found.status,
+                found.fetched_at,
+                found.expires_at,
+                found.detail,
+            )
+
+    def status(name: str) -> object:
+        found = row(name)
+        return found and found[0]
+
+    finished = Queue()
+    clients: list[TestClient] = []
+    with running(app, finished, clients) as run:
+        held = offline_fpl.hold(url)
+        try:
+            run(until=held.arrived)
+            if change == "disconnected":
+                with session_factory.begin() as session:
+                    session.delete(session.get_one(FplCredential, 1))
+            elif change == "replaced":
+                clients[0].post(
+                    "/api/auth/connect", json={"entry_id": 90_000_002}
+                ).raise_for_status()
+            elif change == "other-league":
+                with session_factory.begin() as session:
+                    assert choose_league(session, 80_000_002)
+            before = row(collection)
+            if change == "replaced":
+                # Connecting collects the new entry's leagues, and nothing else of it.
+                expires_at = connected_at + timedelta(hours=1)
+                of_the_connection = ("ok", connected_at, expires_at, None)
+                assert before == (
+                    of_the_connection if collection == "entry-leagues" else None
+                )
+        finally:
+            held.release()
+        assert finished.get(timeout=10).exception is None
+
+        if gone:
+            assert row(collection) == before
+        else:
+            found = row(collection)
+            assert found is not None
+            assert found[:2] == (recorded, now if recorded == "ok" else None)
+
+        if collection == "rival-chips":
+            with session_factory() as session:
+                chips = list(session.scalars(select(Rival.chips_used)))
+            played = [
+                {"name": chip["name"], "event": chip["event"]}
+                for chip in fpl("entry-90000001-history")["chips"]
+            ]
+            assert played
+            # Connecting another entry removes the rivals.
+            of_the_rival = [played if recorded == "ok" and not gone else []]
+            assert chips == ([] if change == "replaced" else of_the_rival)
+
+        if recorded == "paused":
+            # What applies and was still to be collected is held back.
+            later = names[names.index(collection) + 1 :]
+            if change == "disconnected":
+                assert [row(name) for name in later] == [None] * len(later)
+            else:
+                assert [status(name) for name in later] == ["paused"] * len(later)
+
+            # The pause holds back what falls due a minute later.
+            with session_factory.begin() as session:
+                session.get_one(CollectorSnapshot, "set-piece-notes").fetched_at = (
+                    now - timedelta(hours=25)
+                )
+            now += timedelta(minutes=1)
+            offline_fpl.requests.clear()
+            run()
+            assert offline_fpl.requests == []
+            assert status("set-piece-notes") == "paused"
