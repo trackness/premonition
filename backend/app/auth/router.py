@@ -96,7 +96,8 @@ def _require_user_jwt(token: str) -> str:
 
 class StoredUser(BaseModel):
     access_token: Annotated[str, AfterValidator(_require_user_jwt)]
-    refresh_token: str
+    # What a login server can issue (RFC 6749, appendix A.17).
+    refresh_token: str = Field(pattern=r"^[\x20-\x7E]+$")
     expires_at: AwareDatetime
 
 
