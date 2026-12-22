@@ -271,6 +271,33 @@ def test_a_refused_import_is_a_validation_error_that_leaks_no_token(
         assert part not in shown
 
 
+@pytest.mark.parametrize(
+    "master_key", [None, "b" * 32], ids=["missing-key", "key-mismatch"], indirect=True
+)
+def test_an_import_without_a_ready_vault_answers_a_problem_and_stores_nothing(
+    master_key, app, session_factory, offline_fpl, fpl
+):
+    with session_factory.begin() as session:
+        session.add(
+            VaultKey(
+                id=1,
+                key_fingerprint=key_fingerprint(KEY),
+                created_at=datetime.now(UTC),
+            )
+        )
+    offline_fpl.answer(f"{FPL_API}me/", httpx2.Response(200, json=fpl("me")))
+
+    # An unhandled exception is then answered, as a server does it.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/api/auth/import", json=sign_in_payload(made_up_jwt()))
+
+    # The vault is locked until the server is started with its key.
+    assert response.status_code == 503
+    assert response.headers["content-type"] == "application/problem+json"
+    with session_factory() as session:
+        assert session.get(FplCredential, 1) is None
+
+
 @pytest.mark.parametrize("master_key", [KEY], indirect=True)
 @pytest.mark.parametrize(
     ("before_expiry", "due"),
