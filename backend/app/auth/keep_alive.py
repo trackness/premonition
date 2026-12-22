@@ -1,18 +1,22 @@
 import asyncio
 from collections.abc import AsyncIterator, Callable, Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime, timedelta
 from typing import Annotated, Literal, cast
 
 import httpx2
+import structlog
 from fastapi import Depends
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.auth.models import FplCredential
-from app.auth.vault import Vault
+from app.auth.vault import Vault, VaultUnavailable
 from app.fpl.client import FplClient
+from app.http_client import FplGameUpdating
+
+logger = structlog.get_logger(__name__)
 
 # How long before it expires an access token is due for a refresh.
 DUE_BEFORE_EXPIRY = timedelta(minutes=10)
@@ -134,7 +138,12 @@ async def keep_signed_in(
     clock: Callable[[], datetime],
 ) -> None:
     """The job that refreshes the access token when it comes due."""
-    await get_access_token(fpl, session_factory, vault, lock, clock())
+    # Without a working sign-in there is nothing to keep.
+    with suppress(NotSignedIn, SignInExpired, VaultUnavailable):
+        try:
+            await get_access_token(fpl, session_factory, vault, lock, clock())
+        except httpx2.HTTPError, FplGameUpdating:
+            logger.warning("sign-in refresh failed")
 
 
 async def _redeem(

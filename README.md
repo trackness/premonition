@@ -276,7 +276,7 @@ Schedules are declared in code, in `register_jobs` in `backend/app/scheduler/job
 
 One job checks every minute, first a minute after the start, and collects FPL's gameweeks, clubs and players, then its fixtures, and then the clubs' set-piece notes, each when it was never collected or has outlived its age limit: 24 hours for the notes, 30 minutes for the others. A collection that succeeds clears its earlier failure and records when its data expires. One that fails keeps what is stored, is recorded as failed on its collection (`GET /api/sync/collectors`), is logged at `error` with its traceback by the `app.sync.runner` logger, and is tried again at the next check. It does not stop the collections after it, although neither the fixtures nor the notes can be stored until the clubs are.
 
-Another job runs every five minutes, first five minutes after the start, and refreshes the FPL sign-in's access token once it expires within ten minutes.
+Another job runs every five minutes, first five minutes after the start, and refreshes the FPL sign-in's access token once it expires within ten minutes. Without a working sign-in (none stored, lapsed, or a vault that is not ready) it does nothing. A refresh that fails is logged at `warning` by the `app.auth.keep_alive` logger, leaves the stored sign-in as it is, and is tried again at the next run; one that FPL refuses with `invalid_grant` lapses the sign-in instead.
 
 ### Adding a job
 
