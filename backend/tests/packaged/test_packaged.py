@@ -82,7 +82,7 @@ def test_a_backup_restores_into_a_fresh_volume(compose, up, tmp_path, restore_st
         "app",
         "python",
         "-c",
-        "import sqlite3, sys; db = sqlite3.connect('/data/app.db'); db.execute('INSERT INTO gameweek VALUES (?, ?, ?, ?, ?, ?, ?)', (1, sys.argv[1], '2026-08-15T17:30:00+00:00', 0, 1, 0, 0)); db.commit()",
+        "import sqlite3, sys; from datetime import UTC, datetime, timedelta; now = datetime.now(UTC); db = sqlite3.connect('/data/app.db'); db.execute('INSERT INTO gameweek VALUES (?, ?, ?, ?, ?, ?, ?)', (1, sys.argv[1], '2026-08-15T17:30:00+00:00', 0, 1, 0, 0)); db.execute('INSERT INTO collector_snapshot VALUES (?, ?, ?, ?, ?)', ('bootstrap-static', now.isoformat(), (now + timedelta(days=1)).isoformat(), 'ok', None)); db.commit()",
         name,
     )
     snapshot = tmp_path / "app-backup.db"
@@ -103,7 +103,8 @@ def test_a_backup_restores_into_a_fresh_volume(compose, up, tmp_path, restore_st
             stdin=backup,
         )
     up()
-    assert any(g["name"] == name for g in api("GET", "/api/fpl/gameweeks").json())
+    answer = api("GET", "/api/fpl/gameweeks").json()
+    assert any(g["name"] == name for g in answer["items"])
 
 
 def test_a_failed_migration_starts_no_server(compose, restore_stack):

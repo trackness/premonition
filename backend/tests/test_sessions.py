@@ -60,7 +60,12 @@ def test_a_read_session_does_not_wait_for_a_writer(client, settings):
     other.execute("BEGIN IMMEDIATE")
     try:
         started = time.monotonic()
-        assert client.get("/api/fpl/gameweeks").json() == []
+        assert client.get("/api/fpl/gameweeks").json() == {
+            "state": "not_synced",
+            "items": [],
+            "fetched_at": None,
+            "stale": False,
+        }
         assert time.monotonic() - started < 1
     finally:
         other.close()
