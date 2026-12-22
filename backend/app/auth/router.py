@@ -1,6 +1,6 @@
 import re
 from datetime import UTC, datetime
-from typing import Annotated, Any, Self
+from typing import Annotated
 
 import httpx2
 import jwt
@@ -13,7 +13,6 @@ from pydantic import (
     ConfigDict,
     Field,
     PositiveInt,
-    model_validator,
 )
 from pydantic_core import PydanticCustomError
 from sqlalchemy import select
@@ -76,15 +75,11 @@ class Refreshed(BaseModel):
     expires_at: AwareDatetime
 
 
-def _claims(token: str) -> dict[str, Any]:
-    """What a token says of itself. Unverified: `me/` is what verifies the identity."""
-    return jwt.decode(token, options={"verify_signature": False})
-
-
 def _require_user_jwt(token: str) -> str:
     try:
-        # A token that decodes is base64url and dots, so it can be sent as a header.
-        claims = _claims(token)
+        # Unverified: `me/` is what verifies the identity. A token that decodes is
+        # base64url and dots, so it can be sent as a header.
+        claims = jwt.decode(token, options={"verify_signature": False})
     except jwt.InvalidTokenError:
         # PyJWT's message can quote the token.
         # A `ValueError`'s message would be prefixed with "Value error, ".
@@ -109,15 +104,6 @@ class StoredUser(BaseModel):
     expires_at: AwareDatetime = Field(
         gt=datetime(1970, 1, 1, tzinfo=UTC), lt=datetime(9999, 1, 1, tzinfo=UTC)
     )
-
-    @model_validator(mode="after")
-    def _expire_with_the_token(self) -> Self:
-        # `expires_at` is reckoned by the browser's clock, which can be fast. A token
-        # that outlived its own expiry would not be refreshed in time.
-        own = _claims(self.access_token).get("exp")
-        if isinstance(own, int | float) and own < self.expires_at.timestamp():
-            self.expires_at = datetime.fromtimestamp(max(own, 0), UTC)
-        return self
 
 
 class BrowserSignIn(BaseModel):
