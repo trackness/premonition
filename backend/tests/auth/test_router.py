@@ -479,6 +479,82 @@ def test_an_import_during_a_refresh_is_what_stays_stored(
     assert vault.decrypt(credential.refresh_token) == "leaked-refresh-token"
 
 
+class HandingOverLock(WatchedLock):
+    """Holds up its first holder, after the release, until `next_holder` is done."""
+
+    def __init__(self):
+        super().__init__()
+        self.next_holder: Future | None = None
+        self.handed_over = False
+
+    async def __aexit__(self, *exception):
+        await super().__aexit__(*exception)
+        if not self.handed_over:
+            self.handed_over = True
+            await asyncio.wait([asyncio.wrap_future(self.next_holder)], timeout=5)
+
+
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+def test_a_refresh_that_a_disconnect_overtakes_answers_that_nobody_is_signed_in(
+    master_key, app, session_factory, offline_fpl
+):
+    due = datetime(2027, 3, 13, 15, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: due
+    lock = HandingOverLock()
+
+    async def handing_over_lock():
+        yield lock
+
+    app.dependency_overrides[get_refresh_lock] = handing_over_lock
+    vault = Vault.from_secrets([KEY])
+    with session_factory.begin() as session:
+        session.add(
+            FplCredential(
+                id=1,
+                entry_id=90000001,
+                oidc_authority=AUTHORITY,
+                oidc_client_id="made-up-client",
+                access_token=vault.encrypt("made-up-access-token"),
+                refresh_token=vault.encrypt("made-up-refresh-token"),
+                expires_at=due,
+                updated_at=due - timedelta(hours=8),
+            )
+        )
+    offline_fpl.answer(
+        f"{AUTHORITY}/token",
+        httpx2.Response(
+            200,
+            json={
+                "access_token": "made-up-next-access-token",
+                "expires_in": 28800,
+                "refresh_token": "made-up-next-refresh-token",
+            },
+        ),
+        method="POST",
+    )
+    hold = offline_fpl.hold(f"{AUTHORITY}/token", "POST")
+
+    # An unhandled exception is then answered, as a server does it.
+    with (
+        TestClient(app, raise_server_exceptions=False) as client,
+        ThreadPoolExecutor() as threads,
+    ):
+        try:
+            refresh = threads.submit(client.post, "/api/auth/refresh")
+            assert hold.arrived.wait(5)
+            lock.next_holder = threads.submit(client.post, "/api/auth/disconnect")
+            assert wait([lock.waited_for], timeout=5).done
+        finally:
+            hold.release()
+        response = refresh.result(10)
+        disconnected = lock.next_holder.result(5)
+
+    assert disconnected.status_code == 204
+    assert stored_row(session_factory) is None
+    assert response.status_code == 409
+    assert response.json()["detail"] == "NOT_SIGNED_IN"
+
+
 @pytest.mark.parametrize("master_key", [KEY], indirect=True)
 @pytest.mark.parametrize(
     ("before_expiry", "due"),

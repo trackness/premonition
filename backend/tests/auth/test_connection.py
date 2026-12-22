@@ -1,18 +1,29 @@
-from datetime import UTC, datetime
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from datetime import UTC, datetime, timedelta
 
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from app.auth.keep_alive import get_refresh_lock
 from app.auth.models import FplCredential, VaultKey
 from app.auth.vault import Vault, key_fingerprint
 from app.fpl.freshness import Collection, current_time
-from app.fpl.models import League, LeagueType, Rival
+from app.fpl.models import (
+    Gameweek,
+    League,
+    LeagueType,
+    Rival,
+    SquadSnapshot,
+    SquadSource,
+)
 from app.sync.models import CollectorSnapshot, CollectorStatus
 from tests.auth.test_router import (
+    AUTHORITY,
     FPL_API,
     KEY,
+    WatchedLock,
     made_up_jwt,
     master_key,  # noqa: F401 (a fixture, requested by name)
     sign_in_payload,
@@ -530,6 +541,216 @@ def test_a_public_id_of_another_entry_is_refused_while_a_sign_in_is_stored(
     with session_factory() as session:
         chosen = session.scalars(select(League.id).where(League.selected)).all()
     assert chosen == [league_id]
+
+
+@pytest.mark.usefixtures("master_key")
+@pytest.mark.parametrize(
+    ("master_key", "sign_in"),
+    # `None` is an entry connected by its public ID only.
+    [(KEY, "working"), (None, "lapsed"), (None, None)],
+    ids=["signed-in", "lapsed-without-a-master-key", "read-only"],
+    indirect=["master_key"],
+)
+def test_disconnecting_removes_the_entry_and_keeps_what_is_of_no_entry(
+    client, session_factory, offline_fpl, fpl, sign_in
+):
+    moment = datetime(2026, 12, 23, 8, 0, tzinfo=UTC)
+    # A league the entry has left is named only while no league is selected.
+    left = None if sign_in else "Left League"
+    of_entry = [
+        Collection.ENTRY_LEAGUES,
+        Collection.LEAGUE_STANDINGS,
+        Collection.RIVAL_CHIPS,
+    ]
+    if sign_in:
+        of_entry.append(Collection.MY_TEAM)
+    of_no_entry = (
+        Collection.BOOTSTRAP_STATIC,
+        Collection.FIXTURES,
+        Collection.LIVE_POINTS,
+        Collection.SET_PIECE_NOTES,
+    )
+    with session_factory.begin() as session:
+        # With a master key, the app has stored its fingerprint on starting.
+        if session.get(VaultKey, 1) is None:
+            session.add(
+                VaultKey(id=1, key_fingerprint=key_fingerprint(KEY), created_at=moment)
+            )
+        credential = FplCredential(
+            id=1, entry_id=1234, cleared_league_name=left, updated_at=moment
+        )
+        if sign_in:
+            vault = Vault.from_secrets([KEY])
+            credential.oidc_authority = "https://account.premierleague.com/made-up-as"
+            credential.oidc_client_id = "made-up-client"
+            credential.access_token = vault.encrypt("made-up-access-token")
+            credential.refresh_token = vault.encrypt("made-up-refresh-token")
+            credential.expires_at = moment
+            credential.lapsed_at = moment if sign_in == "lapsed" else None
+        session.add(credential)
+        session.add(
+            Gameweek(
+                id=17,
+                name="Gameweek 17",
+                deadline_time=moment,
+                is_current=True,
+                is_next=False,
+                finished=False,
+                data_checked=False,
+            )
+        )
+        session.add(
+            League(
+                id=70000001,
+                name="Made-up League",
+                league_type=LeagueType.CLASSIC,
+                selected=left is None,
+            )
+        )
+        session.flush()
+        session.add(
+            Rival(
+                league_id=70000001,
+                entry_id=5678,
+                player_name="Made-up Rival",
+                entry_name="Made-up Side",
+                rank=1,
+                total=900,
+                event_total=50,
+                pinned=True,
+                chips_used=[],
+                fetched_at=moment,
+            )
+        )
+        # One is left from an entry that was replaced.
+        for entry_id in (1234, 4321):
+            session.add(
+                SquadSnapshot(
+                    entry_id=entry_id,
+                    gameweek_id=17,
+                    fetched_at=moment,
+                    picks=[],
+                    state_hash="made-up",
+                    source=SquadSource.MY_TEAM if sign_in else SquadSource.PUBLIC,
+                )
+            )
+        for name in (*of_entry, *of_no_entry):
+            session.add(
+                CollectorSnapshot(
+                    name=name, fetched_at=moment, status=CollectorStatus.OK
+                )
+            )
+
+    def rows(model):
+        with session_factory() as session:
+            return session.execute(
+                select(*model.__table__.columns).order_by(*model.__table__.primary_key)
+            ).all()
+
+    def of_no_entry_in_particular():
+        collected = [row for row in rows(CollectorSnapshot) if row.name in of_no_entry]
+        return collected, rows(Gameweek), rows(VaultKey)
+
+    before = of_no_entry_in_particular()
+
+    response = client.post("/api/auth/disconnect")
+
+    assert response.status_code == 204
+    status = client.get("/api/auth/status").json()
+    assert status["entry_id"] is None
+    assert status["sign_in_status"] == "NOT_SIGNED_IN"
+    assert status["lapsed_at"] is None
+    leagues = client.get("/api/fpl/leagues").json()
+    assert leagues["state"] == "not_collected"
+    assert leagues["items"] == []
+    assert leagues["cleared_league_name"] is None
+    # No token stays stored.
+    credential = stored_row(session_factory)
+    assert not credential or not (
+        credential["access_token"] or credential["refresh_token"]
+    )
+    assert rows(League) == []
+    assert rows(Rival) == []
+    assert rows(SquadSnapshot) == []
+    assert {row.name for row in rows(CollectorSnapshot)} == set(of_no_entry)
+    assert of_no_entry_in_particular() == before
+    assert offline_fpl.requests == []
+    if sign_in == "working":
+        # Another entry's payload was refused until now.
+        offline_fpl.answer(f"{FPL_API}me/", httpx2.Response(200, json=fpl("me")))
+        imported = client.post("/api/auth/import", json=sign_in_payload(made_up_jwt()))
+        assert imported.status_code == 200
+        assert imported.json()["entry_id"] == 90000001
+
+
+@pytest.mark.usefixtures("master_key")
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+@pytest.mark.parametrize(
+    "refresh_answer",
+    [
+        httpx2.Response(
+            200,
+            json={
+                "access_token": "made-up-next-access-token",
+                "token_type": "Bearer",
+                "expires_in": 28800,
+                "refresh_token": "made-up-next-refresh-token",
+            },
+        ),
+        httpx2.Response(400, json={"error": "invalid_grant"}),
+    ],
+    ids=["refreshed", "refused"],
+)
+def test_a_disconnect_during_a_refresh_waits_for_it_and_leaves_nothing_stored(
+    app, session_factory, offline_fpl, refresh_answer
+):
+    due = datetime(2026, 12, 23, 8, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: due
+    lock = WatchedLock()
+
+    async def watched_lock():
+        yield lock
+
+    app.dependency_overrides[get_refresh_lock] = watched_lock
+    vault = Vault.from_secrets([KEY])
+    with session_factory.begin() as session:
+        session.add(
+            FplCredential(
+                id=1,
+                entry_id=90000001,
+                oidc_authority=AUTHORITY,
+                oidc_client_id="made-up-client",
+                access_token=vault.encrypt("made-up-access-token"),
+                refresh_token=vault.encrypt("made-up-refresh-token"),
+                expires_at=due,
+                updated_at=due - timedelta(hours=8),
+            )
+        )
+    offline_fpl.answer(f"{AUTHORITY}/token", refresh_answer, method="POST")
+    hold = offline_fpl.hold(f"{AUTHORITY}/token", "POST")
+
+    # The refresh's own failure is then answered, as a server does it.
+    with (
+        TestClient(app, raise_server_exceptions=False) as client,
+        ThreadPoolExecutor() as threads,
+    ):
+        try:
+            refresh = threads.submit(client.post, "/api/auth/refresh")
+            assert hold.arrived.wait(5)
+            disconnected = threads.submit(client.post, "/api/auth/disconnect")
+            # The disconnect now waits for the refresh, or is done without waiting.
+            assert wait(
+                [disconnected, lock.waited_for], timeout=5, return_when=FIRST_COMPLETED
+            ).done
+            waited = not disconnected.done()
+        finally:
+            hold.release()
+        refresh.result(5)
+        response = disconnected.result(5)
+
+    assert waited
+    assert response.status_code == 204
+    assert stored_row(session_factory) is None
 
 
 def test_connecting_a_public_entry_id_needs_no_master_key(app, client, fpl):

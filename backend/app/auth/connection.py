@@ -18,7 +18,7 @@ from app.fpl.leagues import (
     fetch_entry_leagues,
     store_entry_leagues,
 )
-from app.fpl.models import League
+from app.fpl.models import League, SquadSnapshot
 from app.sync.models import CollectorSnapshot
 
 ME_URL = "https://fantasy.premierleague.com/api/me/"
@@ -88,7 +88,9 @@ async def _store_connection(
                     and stored.entry_id is not None
                 ):
                     raise AnotherEntryConnected
-                _forget_previous_entry(session, stored)
+                # Nothing kept for another entry applies to this one.
+                _delete_collected_of_entry(session)
+                stored.cleared_league_name = None
             credential = session.merge(replacement)
             store_entry_leagues(session, leagues, now)
             return credential
@@ -98,18 +100,14 @@ async def _store_connection(
         return await run_in_threadpool(store)
 
 
-def _forget_previous_entry(session: Session, stored: FplCredential) -> None:
-    """Drop what is kept for the stored entry: none of it applies to another."""
+def _delete_collected_of_entry(session: Session, *also: Collection) -> None:
+    """Delete the entry's leagues, what is collected of them and of its team, and `also`."""
     # The rivals go with their leagues.
     session.execute(delete(League))
+    collections = (Collection.MY_TEAM, *SELECTED_LEAGUE_COLLECTIONS, *also)
     session.execute(
-        delete(CollectorSnapshot).where(
-            CollectorSnapshot.name.in_(
-                (Collection.MY_TEAM, *SELECTED_LEAGUE_COLLECTIONS)
-            )
-        )
+        delete(CollectorSnapshot).where(CollectorSnapshot.name.in_(collections))
     )
-    stored.cleared_league_name = None
 
 
 async def connect(
@@ -160,3 +158,20 @@ async def connect_public_entry(
     leagues = await fetch_entry_leagues(fpl, entry_id)
     public = FplCredential(id=1, entry_id=entry_id, updated_at=now)
     return await _store_connection(session_factory, lock, now, leagues, public)
+
+
+async def disconnect(
+    session_factory: sessionmaker[Session], lock: asyncio.Lock
+) -> None:
+    """Remove the connected entry, its sign-in and what was collected for it."""
+
+    def remove() -> None:
+        with session_factory.begin() as session:
+            # A connection stores the leagues anew, and keeps the squads.
+            _delete_collected_of_entry(session, Collection.ENTRY_LEAGUES)
+            session.execute(delete(SquadSnapshot))
+            session.execute(delete(FplCredential))
+
+    # A refresh in flight stores its outcome on the credential.
+    async with lock:
+        await run_in_threadpool(remove)
