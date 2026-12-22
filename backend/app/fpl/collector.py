@@ -509,20 +509,18 @@ class RivalChipsCollector(_FplCollector):
 
     async def collect(self, now: datetime) -> None:
         league_id, entry_ids = await run_in_threadpool(self._read_rivals)
-        # No league selected, or one without rivals: there is nothing to collect.
-        if not entry_ids:
-            return
-        # Each history is stored as it arrives, so that a later failure keeps it.
+        # Each history is stored as it arrives, so that a later failure keeps it. The
+        # last one completes the collection: without rivals, nothing is marked.
         for entry_id in entry_ids:
             data = await self._read_json(HISTORY_URL.format(entry_id=entry_id))
             chips = [
                 {"name": chip["name"], "event": chip["event"]} for chip in data["chips"]
             ]
+            completed_at = now if entry_id == entry_ids[-1] else None
             if not await run_in_threadpool(
-                self._store_chips, league_id, entry_id, chips
+                self._store_chips, league_id, entry_id, chips, completed_at
             ):
                 return
-        await run_in_threadpool(self._mark_if_selected, league_id, now)
 
     def _read_rivals(self) -> tuple[int | None, list[int]]:
         """The selected league, and the entries of its rivals."""
@@ -532,11 +530,16 @@ class RivalChipsCollector(_FplCollector):
             return league_id, list(session.scalars(query))
 
     def _store_chips(
-        self, league_id: int | None, entry_id: int, chips: list[dict[str, Any]]
+        self,
+        league_id: int | None,
+        entry_id: int,
+        chips: list[dict[str, Any]],
+        completed_at: datetime | None,
     ) -> bool:
         """Store a rival's chips, unless league `league_id` is no longer selected.
 
-        Return whether it still is.
+        If they complete the collection, also mark it as collected at `completed_at`.
+        Return whether the league is still selected.
         """
         with self._session_factory.begin() as session:
             # Another league can be selected while FPL answers.
@@ -548,14 +551,9 @@ class RivalChipsCollector(_FplCollector):
                 .where(Rival.league_id == league_id, Rival.entry_id == entry_id)
                 .values(chips_used=chips)
             )
+            if completed_at is not None:
+                self._mark_collected(session, completed_at)
         return True
-
-    def _mark_if_selected(self, league_id: int | None, now: datetime) -> None:
-        """Mark the collection, unless league `league_id` is no longer selected."""
-        with self._session_factory.begin() as session:
-            if selected_league_id(session) != league_id:
-                return
-            self._mark_collected(session, now)
 
 
 class SetPieceNotesCollector(_RowsCollector):
