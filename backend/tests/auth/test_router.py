@@ -1,3 +1,5 @@
+import asyncio
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs
 
@@ -7,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
+from app.auth.keep_alive import get_refresh_lock
 from app.auth.models import FplCredential, VaultKey
 from app.auth.vault import Vault, key_fingerprint
 from app.fpl.freshness import current_time
@@ -296,6 +299,94 @@ def test_an_import_without_a_ready_vault_answers_a_problem_and_stores_nothing(
     assert response.headers["content-type"] == "application/problem+json"
     with session_factory() as session:
         assert session.get(FplCredential, 1) is None
+
+
+class WatchedLock(asyncio.Lock):
+    """Tells when someone has to wait for it."""
+
+    def __init__(self):
+        super().__init__()
+        self.waited_for = Future()
+
+    async def acquire(self):
+        if self.locked() and not self.waited_for.done():
+            self.waited_for.set_result(None)
+        return await super().acquire()
+
+
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+@pytest.mark.parametrize(
+    "refresh_answer",
+    [
+        httpx2.Response(
+            200,
+            json={
+                "access_token": "made-up-next-access-token",
+                "expires_in": 28800,
+                "refresh_token": "made-up-next-refresh-token",
+            },
+        ),
+        httpx2.Response(400, json={"error": "invalid_grant"}),
+    ],
+    ids=["refreshed", "refused"],
+)
+def test_an_import_during_a_refresh_is_what_stays_stored(
+    master_key, app, session_factory, offline_fpl, fpl, refresh_answer
+):
+    due = datetime(2027, 3, 13, 15, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: due
+    lock = WatchedLock()
+
+    async def watched_lock():
+        yield lock
+
+    app.dependency_overrides[get_refresh_lock] = watched_lock
+    vault = Vault.from_secrets([KEY])
+    with session_factory.begin() as session:
+        session.add(
+            FplCredential(
+                id=1,
+                oidc_authority=AUTHORITY,
+                oidc_client_id="made-up-client",
+                access_token=vault.encrypt("made-up-access-token"),
+                refresh_token=vault.encrypt("made-up-refresh-token"),
+                expires_at=due,
+                updated_at=due - timedelta(hours=8),
+            )
+        )
+    access_token = made_up_jwt()
+    offline_fpl.answer(f"{AUTHORITY}/token", refresh_answer, method="POST")
+    offline_fpl.answer(f"{FPL_API}me/", httpx2.Response(200, json=fpl("me")))
+    refresh_hold = offline_fpl.hold(f"{AUTHORITY}/token", "POST")
+    me_hold = offline_fpl.hold(f"{FPL_API}me/")
+
+    with TestClient(app) as client, ThreadPoolExecutor() as threads:
+        try:
+            refresh = threads.submit(client.post, "/api/auth/refresh")
+            assert refresh_hold.arrived.wait(5)
+            imported = threads.submit(
+                client.post, "/api/auth/import", json=sign_in_payload(access_token)
+            )
+            # FPL is asked while the refresh is still in flight: before the lock is taken.
+            assert me_hold.arrived.wait(5)
+            me_hold.release()
+            # The import now waits for the refresh, or has stored without waiting.
+            assert wait(
+                [imported, lock.waited_for], timeout=5, return_when=FIRST_COMPLETED
+            ).done
+        finally:
+            me_hold.release()
+            refresh_hold.release()
+        refresh.result(5)
+        response = imported.result(5)
+        status = client.get("/api/auth/status").json()
+
+    assert response.status_code == 200
+    assert status["sign_in_status"] == "SIGNED_IN"
+    with session_factory() as session:
+        credential = session.get_one(FplCredential, 1)
+    assert vault.decrypt(credential.access_token) == access_token
+    assert vault.decrypt(credential.refresh_token) == "leaked-refresh-token"
 
 
 @pytest.mark.parametrize("master_key", [KEY], indirect=True)
