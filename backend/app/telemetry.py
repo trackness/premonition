@@ -32,6 +32,7 @@ from app.logging import (
     redact_fields,
     redact_query,
     redact_url,
+    redact_value,
 )
 from app.problems import skip_logged_exception
 from app.project import PROJECT_SLUG
@@ -59,8 +60,7 @@ class LogFields(LogRecordProcessor):
 
     def on_emit(self, log_record: ReadWriteLogRecord) -> None:
         # An event of structlog's that is a mapping is the body.
-        body = log_record.log_record.body
-        log_record.log_record.body = redact_fields({"body": body})["body"]
+        log_record.log_record.body = redact_value(log_record.log_record.body)
         attributes = log_record.log_record.attributes
         if isinstance(attributes, MutableMapping):
             for name, value in structlog.contextvars.get_contextvars().items():

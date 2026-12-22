@@ -68,12 +68,12 @@ def _decode[Name](name: Name) -> Name | str:
 
 def redact_fields[Name](fields: Mapping[Name, object]) -> dict[Name | str, Any]:
     return {
-        _decode(name): _REDACTED if _is_sensitive(name) else _redact_value(value)
+        _decode(name): _REDACTED if _is_sensitive(name) else redact_value(value)
         for name, value in fields.items()
     }
 
 
-def _redact_value(value: object) -> object:
+def redact_value(value: object) -> Any:
     if isinstance(value, Mapping):
         return redact_fields(value)
     if isinstance(value, (list, tuple)):
@@ -81,7 +81,7 @@ def _redact_value(value: object) -> object:
         if len(value) == 2 and _is_sensitive(value[0]):
             items = [value[0], _REDACTED]
         else:
-            items = [_redact_value(item) for item in value]
+            items = [redact_value(item) for item in value]
         # structlog takes `exc_info` as a tuple, not as a list.
         return tuple(items) if isinstance(value, tuple) else items
     return value
