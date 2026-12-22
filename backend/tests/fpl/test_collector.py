@@ -1292,6 +1292,10 @@ def test_an_entry_without_public_picks_yet_is_collected_and_keeps_its_last_squad
     )
     # The entry joined after the deadline of gameweek 16, the current one.
     offline_fpl.answer(
+        ENTRY_URL,
+        httpx2.Response(200, json=fpl("entry-90000001") | {"started_event": 17}),
+    )
+    offline_fpl.answer(
         "https://fantasy.premierleague.com/api/entry/90000001/event/16/picks/",
         not_found,
     )
