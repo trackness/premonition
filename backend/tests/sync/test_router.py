@@ -41,6 +41,9 @@ def test_sync_now_collects_everything_whatever_its_age_and_says_what_became_of_i
     )
     offline_fpl.answer(FPL_API + "team/set-piece-notes/", httpx2.Response(404))
 
+    # Whether the stored sign-in works.
+    signed_in = setup in ("working", "no-league")
+
     standings = fpl("leagues-classic-80000001-standings")["standings"]["results"]
     picks = "entry/90000001/event/16/picks/"
     my_team = "my-team/90000001/"
@@ -73,7 +76,7 @@ def test_sync_now_collects_everything_whatever_its_age_and_says_what_became_of_i
     if setup != "no-entry":
         # A token still good while the sign-in works, and otherwise one due for a
         # refresh.
-        connect(session_factory, now + timedelta(days=1 if setup == "working" else -1))
+        connect(session_factory, now + timedelta(days=1 if signed_in else -1))
     # All that applies was collected a minute ago, the live points for good.
     before = now - timedelta(minutes=1)
     with session_factory.begin() as session:
@@ -121,7 +124,7 @@ def test_sync_now_collects_everything_whatever_its_age_and_says_what_became_of_i
         "event/16/live/",
         "team/set-piece-notes/",
     }
-    squad, other = (my_team, picks) if setup == "working" else (picks, my_team)
+    squad, other = (my_team, picks) if signed_in else (picks, my_team)
     if setup != "no-entry":
         public |= {"entry/90000001/", squad}
         if setup != "no-league":
