@@ -108,7 +108,6 @@ async def connect_signed_in_entry(
     vault: Vault,
     lock: asyncio.Lock,
     now: datetime,
-    *,
     authority: str,
     client_id: str,
     access_token: str,

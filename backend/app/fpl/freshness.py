@@ -1,4 +1,4 @@
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Annotated, Literal, Protocol
@@ -65,7 +65,7 @@ CurrentOrNext = Literal["current", "next"]
 
 
 def current_and_next[Item: HasDeadline](
-    gameweeks: Sequence[Item], now: datetime
+    gameweeks: Iterable[Item], now: datetime
 ) -> list[tuple[CurrentOrNext, Item]]:
     """The current and the next of `gameweeks` at `now`, chosen by their deadlines.
 
@@ -82,8 +82,7 @@ def stored_current_and_next(
     session: Session, now: datetime
 ) -> dict[CurrentOrNext, Gameweek]:
     """The current and the next of the stored gameweeks at `now`."""
-    gameweeks = session.scalars(select(Gameweek)).all()
-    return dict(current_and_next(gameweeks, now))
+    return dict(current_and_next(session.scalars(select(Gameweek)), now))
 
 
 def ttl_at(

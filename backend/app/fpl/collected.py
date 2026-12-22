@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.fpl.freshness import is_stale
@@ -25,17 +25,14 @@ def _collection_state(session: Session, fetched_at: datetime | None) -> Collecti
     """The state of a collection last fetched at `fetched_at`."""
     if fetched_at is not None:
         return "ok"
-    any_fetched = select(CollectorSnapshot).where(
-        CollectorSnapshot.fetched_at.is_not(None)
-    )
-    return "not_collected" if session.scalar(any_fetched) else "not_synced"
+    last_fetched = session.scalar(select(func.max(CollectorSnapshot.fetched_at)))
+    return "not_collected" if last_fetched else "not_synced"
 
 
 def _refresh_note(snapshot: CollectorSnapshot | None) -> str | None:
     """The note on a collection whose `collector_snapshot` row is `snapshot`."""
     if snapshot and snapshot.status in (CollectorStatus.FAILED, CollectorStatus.PAUSED):
         return "The last refresh from FPL failed."
-    return None
 
 
 def collected_out[Item](

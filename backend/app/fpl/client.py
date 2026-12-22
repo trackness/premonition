@@ -100,7 +100,6 @@ class FplClient:
         except httpx2.HTTPStatusError as error:
             if error.response.status_code != 404:
                 raise
-            return None
 
     async def read_entry(self, entry_id: int) -> Any:
         """The page of an entry, `entry/{id}/`: it also gives its place in its leagues."""

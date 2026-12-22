@@ -71,7 +71,7 @@ class SyncGuard(asyncio.Lock):
 SyncGuardDep = Annotated[SyncGuard, Depends(scope="lifespan")]
 
 
-@dataclass(frozen=True)
+@dataclass
 class SyncContext:
     """What every sync of one application works with."""
 
@@ -354,7 +354,6 @@ async def _attempt(
             # Shown to the user, so without what the error says: it holds URLs.
             detail="The data could not be collected from FPL.",
         )
-    return None
 
 
 def _locked_down_today(session_factory: sessionmaker[Session], now: datetime) -> bool:
