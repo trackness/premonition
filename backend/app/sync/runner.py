@@ -107,6 +107,18 @@ def _record(session_factory: sessionmaker[Session], changes: CollectorSnapshot) 
         session.merge(changes)
 
 
+class _CompletingSession(Session):
+    """Completes a collector's row as it is written, with `info["expires_at"]`."""
+
+
+@event.listens_for(_CompletingSession, "before_flush")
+def _complete(session: Session, *_: object) -> None:
+    for row in [*session.new, *session.dirty]:
+        if isinstance(row, CollectorSnapshot):
+            row.expires_at = session.info["expires_at"]
+            row.detail = None
+
+
 def _completing(
     session_factory: sessionmaker[Session], expires_at: datetime | None
 ) -> sessionmaker[Session]:
@@ -115,16 +127,11 @@ def _completing(
     In the collector's own transaction, so a run cut short leaves no half-written row:
     one without its expiry would stand for final points.
     """
-    factory = sessionmaker(**session_factory.kw)
-
-    @event.listens_for(factory, "before_flush")
-    def complete(session: Session, *_: object) -> None:
-        for row in [*session.new, *session.dirty]:
-            if isinstance(row, CollectorSnapshot):
-                row.expires_at = expires_at
-                row.detail = None
-
-    return factory
+    return sessionmaker(
+        **session_factory.kw,
+        class_=_CompletingSession,
+        info={"expires_at": expires_at},
+    )
 
 
 async def collect_due(
