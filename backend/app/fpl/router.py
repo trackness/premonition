@@ -1,8 +1,10 @@
+from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter
 from pydantic import AwareDatetime, BaseModel, ConfigDict, computed_field
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app.db import ReadSessionDep
 from app.domain.rules.season_2026_27 import GameweekStatus, gameweek_status
@@ -28,11 +30,24 @@ class GameweekOut(BaseModel):
         return gameweek_status(self.data_checked)
 
 
+CollectionState = Literal["not_synced", "not_collected", "ok"]
+
+
 class CollectedOut[Item](BaseModel):
-    state: Literal["not_synced", "ok"]
+    state: CollectionState
     items: list[Item]
     fetched_at: AwareDatetime | None
     stale: bool
+
+
+def collection_state(session: Session, fetched_at: datetime | None) -> CollectionState:
+    """The state of a collection last fetched at `fetched_at`."""
+    if fetched_at:
+        return "ok"
+    any_fetched = select(CollectorSnapshot).where(
+        CollectorSnapshot.fetched_at.is_not(None)
+    )
+    return "not_collected" if session.scalar(any_fetched) else "not_synced"
 
 
 @router.get("/gameweeks")
@@ -43,7 +58,7 @@ def list_gameweeks(session: ReadSessionDep) -> CollectedOut[GameweekOut]:
         session.scalars(select(Gameweek).order_by(Gameweek.id)) if fetched_at else []
     )
     return CollectedOut(
-        state="ok" if fetched_at else "not_synced",
+        state=collection_state(session, fetched_at),
         items=[GameweekOut.model_validate(gameweek) for gameweek in gameweeks],
         fetched_at=fetched_at,
         stale=False,

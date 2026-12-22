@@ -168,3 +168,45 @@ def test_gameweeks_have_no_items_while_nothing_has_been_synced(client, session_f
         "fetched_at": None,
         "stale": False,
     }
+
+
+def test_gameweeks_are_not_collected_when_only_another_collection_has_been_fetched(
+    client, session_factory
+):
+    with session_factory.begin() as session:
+        session.add(
+            Gameweek(
+                id=1,
+                name="Gameweek 1",
+                deadline_time=datetime(2026, 8, 15, 17, 30, tzinfo=UTC),
+                is_current=False,
+                is_next=False,
+                finished=False,
+                data_checked=False,
+            )
+        )
+        session.add_all(
+            [
+                CollectorSnapshot(
+                    name="bootstrap-static",
+                    fetched_at=None,
+                    expires_at=None,
+                    status=CollectorStatus.FAILED,
+                    detail=None,
+                ),
+                # A collector that has since failed has still synced something.
+                CollectorSnapshot(
+                    name="set-piece-notes",
+                    fetched_at=datetime(2026, 8, 14, 9, 30, tzinfo=UTC),
+                    expires_at=None,
+                    status=CollectorStatus.FAILED,
+                    detail=None,
+                ),
+            ]
+        )
+    assert client.get("/api/fpl/gameweeks").json() == {
+        "state": "not_collected",
+        "items": [],
+        "fetched_at": None,
+        "stale": False,
+    }
