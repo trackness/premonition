@@ -600,6 +600,20 @@ AUDIT = {
                 "picks": [],
                 "chips": {},
                 "state_hash": "h",
+                "source": "my_team",
+            },
+        ),
+        (
+            SquadSnapshot.chips,
+            {
+                "entry_id": 1,
+                "gameweek_id": 1,
+                "fetched_at": NOW,
+                "bank": 0,
+                "free_transfers": 1,
+                "picks": [],
+                "state_hash": "h",
+                "source": "my_team",
             },
         ),
         (
@@ -611,6 +625,7 @@ AUDIT = {
     ],
     ids=[
         "squad_snapshot.pre_fh_picks",
+        "squad_snapshot.chips",
         "solve_run.result",
         "execution_audit.transfers_payload",
         "execution_audit.my_team_payload",
@@ -618,7 +633,10 @@ AUDIT = {
 )
 def test_a_none_json_value_is_stored_as_sql_null(model_engine, parents, column, row):
     with get_session_factory(model_engine).begin() as session:
-        session.add(column.class_(**row, **{column.key: None}))
+        instance = column.class_()
+        for name, value in (row | {column.key: None}).items():
+            setattr(instance, name, value)
+        session.add(instance)
         session.flush()
         unset = session.scalar(select(func.count()).where(column.is_(None)))
 
