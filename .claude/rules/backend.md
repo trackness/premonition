@@ -6,14 +6,14 @@ paths:
 # Backend
 
 - Request bodies that accept one of several shapes use a discriminated union, named with `type` (`type AnyLeakOverride = Annotated[Starts | Cameo | Out, Field(discriminator="kind")]`), so validation errors, the generated schema's included, point at the field and not at a union branch.
-- Every route declares its error statuses with `error_responses(...)` from `app.problems`.
+- Every route declares each error status it can answer with `error_responses(...)` from `app.problems`, except 500, which `create_app` declares for all of them.
 - A handler that awaits nothing is a plain `def`. For the database it takes `ReadSessionDep` if it only reads, which neither waits for a writer nor blocks one and refuses writes, and `SessionDep` if it writes.
 - A handler or job that awaits anything, such as an outbound request or an `asyncio.Lock`, is `async def`. The sessions are synchronous and would block the event loop, so it does each piece of database work through `run_in_threadpool` (FastAPI re-exports Starlette's), in its own short transaction from `SessionFactoryDep`. Never hold a transaction across an `await`.
 - Whoever opens a session owns its transaction: `with session.begin():` on a `SessionDep`, `with session_factory.begin() as session:` on a session of its own. A function that is given a session works in the transaction of its caller.
 - Use FastAPI `BackgroundTasks` only for short, best-effort work after a response.
 - Each background task takes the `SessionFactoryDep` of its endpoint as an argument and opens its own session in a transaction with `session_factory.begin()`, which commits, rolls back on error and closes; never hand the request's session to a task.
 - What is created once at startup and shared, such as a client or a pool, is a [lifespan dependency](https://fastapi.tiangolo.com/advanced/lifespan/) with its own `...Dep` alias; keep nothing on `app.state`. Close it in a `with` block or a `finally`, because a failed startup skips plain code after `yield`. Tests replace it through `app.dependency_overrides`, set before the `TestClient` context, and always use `TestClient` in a `with` block: without it every endpoint fails.
-- Make outbound HTTP calls with the shared client from `HttpClientDep`, and never create a client per request.
+- Ask FPL and its login server through `FplClientDep`, which keeps to the rate limit, repeats a failed read and raises `FplGameUpdating` while the game is being updated. Make any other outbound call with the shared client from `HttpClientDep`. Never create a client per request.
 - After changing ORM models, run `uv run alembic revision --autogenerate -m "<change>"` in `backend/`, review the revision, and run `task backend:migrations:check`, which fails on any model change no revision covers.
 - `ON DELETE CASCADE` does nothing in a migration: a revision that deletes rows deletes the rows that refer to them too.
 - A backend path family that a browser may navigate to, as `/api/` is, belongs in `RESERVED_PREFIXES` in `backend/app/frontend.py`, so unknown paths under it return the API's 404 instead of the SPA.
