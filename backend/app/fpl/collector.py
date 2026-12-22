@@ -7,6 +7,7 @@ from hashlib import sha256
 from operator import itemgetter
 from typing import Any, ClassVar, Protocol
 
+import httpx2
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, sessionmaker
@@ -84,6 +85,15 @@ class _FplCollector:
         response = await self._fpl.get_with_retries(url, headers=headers)
         response.raise_for_status()
         return response.json()
+
+    async def _read_json_if_any(self, url: str) -> Any | None:
+        """As `_read_json`, but `None` for a 404: FPL has nothing at `url`, yet or any more."""
+        try:
+            return await self._read_json(url)
+        except httpx2.HTTPStatusError as error:
+            if error.response.status_code != 404:
+                raise
+            return None
 
     def _mark_collected(
         self, session: Session, now: datetime, expires_at: datetime | None
@@ -386,32 +396,35 @@ class MyTeamCollector(_FplCollector):
             )
         except NotSignedIn, SignInExpired, VaultUnavailable:
             token = None
-        if token is None:
-            url, squad_of = PUBLIC_PICKS_URL, _public_squad
-            headers = None
-        else:
-            url, squad_of = MY_TEAM_URL, _my_team_squad
-            headers = {"X-Api-Authorization": f"Bearer {token}"}
         # Read after the token: the sign-in can be removed while it is fetched.
         entry_id, gameweek = await run_in_threadpool(
             self._read_stored, now, token is not None
         )
         if entry_id is None or gameweek is None:
             return
-        data = await self._read_json(
-            url.format(entry_id=entry_id, gameweek_id=gameweek.id), headers
-        )
-        squad = squad_of(data)
-        squad.entry_id = entry_id
-        squad.gameweek_id = gameweek.id
-        squad.fetched_at = now
-        squad.state_hash = _state_hash(squad.picks)
-        if squad.active_chip == Chip.FREE_HIT:
-            # The squad of the gameweek before returns after the Free Hit.
-            squad.pre_fh_picks = await self._read_public_picks(
-                entry_id, gameweek.id - 1
+        if token is None:
+            # An entry that joined after the deadline has no picks in that gameweek.
+            data = await self._read_json_if_any(
+                PUBLIC_PICKS_URL.format(entry_id=entry_id, gameweek_id=gameweek.id)
             )
-        await run_in_threadpool(self._store, squad, expires_at)
+            squad = None if data is None else _public_squad(data)
+        else:
+            data = await self._read_json(
+                MY_TEAM_URL.format(entry_id=entry_id),
+                {"X-Api-Authorization": f"Bearer {token}"},
+            )
+            squad = _my_team_squad(data)
+        if squad is not None:
+            squad.entry_id = entry_id
+            squad.gameweek_id = gameweek.id
+            squad.fetched_at = now
+            squad.state_hash = _state_hash(squad.picks)
+            if squad.active_chip == Chip.FREE_HIT:
+                # The squad of the gameweek before returns after the Free Hit.
+                squad.pre_fh_picks = await self._read_public_picks(
+                    entry_id, gameweek.id - 1
+                )
+        await run_in_threadpool(self._store, entry_id, squad, now, expires_at)
 
     async def _read_public_picks(
         self, entry_id: int, gameweek_id: int
@@ -429,16 +442,28 @@ class MyTeamCollector(_FplCollector):
             entry_id = connected_entry_id(session)
             return entry_id, _my_team_gameweek(session, now, signed_in)
 
-    def _store(self, squad: SquadSnapshot, expires_at: datetime | None) -> None:
+    def _store(
+        self,
+        entry_id: int,
+        squad: SquadSnapshot | None,
+        now: datetime,
+        expires_at: datetime | None,
+    ) -> None:
+        """Mark the team as collected, and store `squad` if there is one.
+
+        Without one, the last squad that was stored stays.
+        """
         with self._session_factory.begin() as session:
             # The entry can be disconnected or replaced while FPL answers.
-            if connected_entry_id(session) != squad.entry_id:
+            if connected_entry_id(session) != entry_id:
+                return
+            self._mark_collected(session, now, expires_at)
+            if squad is None:
                 return
             if squad.pre_fh_picks is not None:
                 squad.pre_fh_picks = _with_prices_paid(
-                    session, squad.entry_id, squad.pre_fh_picks
+                    session, entry_id, squad.pre_fh_picks
                 )
-            self._mark_collected(session, squad.fetched_at, expires_at)
             session.add(squad)
 
 
