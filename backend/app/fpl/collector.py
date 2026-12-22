@@ -1,15 +1,21 @@
 import asyncio
+import json
 from collections.abc import Callable, Iterator
 from datetime import datetime
 from functools import partial
-from typing import Any, ClassVar, Protocol
+from hashlib import sha256
+from operator import itemgetter
+from typing import Any, ClassVar, Protocol, cast
 
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.auth.keep_alive import get_access_token
+from app.auth.models import FplCredential
 from app.auth.vault import Vault
 from app.db import Base
+from app.domain.rules.season_2026_27 import Chip, chip_half
 from app.fpl.client import FplClient
 from app.fpl.freshness import Collection, current_and_next
 from app.fpl.models import (
@@ -18,10 +24,13 @@ from app.fpl.models import (
     Player,
     PlayerPoints,
     SetPieceNote,
+    SquadSnapshot,
+    SquadSource,
     Team,
 )
 from app.sync.models import CollectorSnapshot, CollectorStatus
 
+MY_TEAM_URL = "https://fantasy.premierleague.com/api/my-team/{entry_id}/"
 BOOTSTRAP_STATIC_URL = "https://fantasy.premierleague.com/api/bootstrap-static/"
 FIXTURES_URL = "https://fantasy.premierleague.com/api/fixtures/"
 LIVE_URL = "https://fantasy.premierleague.com/api/event/{gameweek_id}/live/"
@@ -184,10 +193,87 @@ class MyTeamCollector:
         vault: Vault,
         lock: asyncio.Lock,
     ) -> None:
-        pass
+        self._fpl = fpl
+        self._session_factory = session_factory
+        self._vault = vault
+        self._lock = lock
 
     async def collect(self, now: datetime) -> None:
-        pass
+        token = await get_access_token(
+            self._fpl, self._session_factory, self._vault, self._lock, now
+        )
+        entry_id = await run_in_threadpool(self._entry_id)
+        response = await self._fpl.get_with_retries(
+            MY_TEAM_URL.format(entry_id=entry_id),
+            headers={"X-Api-Authorization": f"Bearer {token}"},
+        )
+        response.raise_for_status()
+        await run_in_threadpool(self._store, entry_id, response.json(), now)
+
+    def _entry_id(self) -> int:
+        with self._session_factory() as session:
+            # A signed-in credential has its entry.
+            return cast(int, session.scalar(select(FplCredential.entry_id)))
+
+    def _store(self, entry_id: int, data: dict[str, Any], now: datetime) -> None:
+        picks = sorted(
+            (
+                {
+                    "element": pick["element"],
+                    "slot": pick["position"],
+                    "purchase_price": pick["purchase_price"],
+                    "selling_price": pick["selling_price"],
+                    "is_captain": pick["is_captain"],
+                    "is_vice_captain": pick["is_vice_captain"],
+                }
+                for pick in data["picks"]
+            ),
+            key=itemgetter("slot"),
+        )
+        transfers = data["transfers"]
+        limit = transfers["limit"]
+        active_chip = None
+        chips_left: dict[str, list[str]] = {"1": [], "2": []}
+        for chip in data["chips"]:
+            if chip.get("name") not in Chip:
+                continue
+            if chip.get("is_pending") or chip.get("status_for_entry") == "active":
+                active_chip = Chip(chip["name"])
+            # A chip without a status is not known to be left to play.
+            elif (
+                chip.get("status_for_entry", "played") != "played"
+                and "start_event" in chip
+                and "stop_event" in chip
+            ):
+                chips_left[str(chip_half(chip["stop_event"]))].append(chip["name"])
+        with self._session_factory.begin() as session:
+            # The entry can be disconnected or replaced while FPL answers.
+            if session.scalar(select(FplCredential.entry_id)) != entry_id:
+                return
+            gameweeks = session.scalars(select(Gameweek)).all()
+            session.add(
+                SquadSnapshot(
+                    entry_id=entry_id,
+                    gameweek_id=dict(current_and_next(gameweeks, now))["next"].id,
+                    fetched_at=now,
+                    bank=transfers["bank"],
+                    free_transfers=None
+                    if limit is None
+                    else max(limit - transfers["made"], 0),
+                    active_chip=active_chip,
+                    picks=picks,
+                    chips=chips_left,
+                    state_hash=sha256(json.dumps(picks).encode()).hexdigest(),
+                    source=SquadSource.MY_TEAM,
+                )
+            )
+            session.merge(
+                CollectorSnapshot(
+                    name=Collection.MY_TEAM,
+                    fetched_at=now,
+                    status=CollectorStatus.OK,
+                )
+            )
 
 
 class SetPieceNotesCollector(_FplCollector):
