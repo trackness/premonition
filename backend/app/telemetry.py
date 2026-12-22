@@ -27,7 +27,7 @@ from opentelemetry.sdk.trace import Span, SpanProcessor, TracerProvider
 
 from app.db import EngineDep, ReadEngineDep
 from app.http_client import HttpClientDep
-from app.logging import redact_query, redact_url
+from app.logging import SENSITIVE_FIELDS, redact_query, redact_url
 from app.problems import skip_logged_exception
 from app.project import PROJECT_SLUG
 
@@ -83,6 +83,10 @@ def add_telemetry() -> None:
     os.environ.setdefault("OTEL_SEMCONV_STABILITY_OPT_IN", "http,database")
     # At shutdown every export to a Collector that hangs waits this long, one after the other.
     os.environ.setdefault("OTEL_EXPORTER_OTLP_TIMEOUT", "3")
+    # Spans carry headers when the capture variables ask. These expressions are searched for in a header's own name.
+    os.environ["OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SANITIZE_FIELDS"] = ",".join(
+        f"^{name.replace('_', '[-_]')}$" for name in SENSITIVE_FIELDS
+    )
 
     # Without a provider a request has no trace ID, and the log needs one even when nothing is exported.
     tracer_provider = TracerProvider()

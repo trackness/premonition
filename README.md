@@ -240,6 +240,8 @@ Over OTLP the same records arrive with their fields as attributes, with two diff
 
 In the server's log on stdout, the values of fields and headers named `authorization`, `x-api-authorization`, `cookie`, `set-cookie`, `access_token`, `refresh_token` or `id_token` are redacted at any depth. Names match in any letter case, with `-` and `_` alike. Text inside messages is not searched.
 
+The headers of these names are also redacted from the spans of outbound requests, which carry request and response headers only when `OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_CLIENT_REQUEST` or `..._CLIENT_RESPONSE` ask for them.
+
 Sign-in parameters (`code`, `state`, tokens and `client_secret`) and the keys of signed URLs are redacted from the URLs in spans, the access log, WebSocket connections included, and the log of outbound requests before they leave the application. The list is `SENSITIVE_QUERY_PARAMETERS`, in `backend/app/logging.py` and, for the browser, `frontend/src/telemetry/redact.ts`; change both. Exception messages are not redacted, and httpx2's `raise_for_status()` puts the full URL in its message. For anything else, OpenTelemetry's [guidance](https://opentelemetry.io/docs/security/handling-sensitive-data/) is not to collect it, or to redact it in a Collector. For example, to redact an `email` parameter:
 
 ```yaml
