@@ -49,12 +49,11 @@ SENSITIVE_HEADER_EXPRESSIONS = tuple(
 )
 
 
-# The OpenTelemetry SDK replaces a nested name of bytes with its `str()`, such as `b'cookie'`.
+# Names are compared as their `str()`. That of a name of bytes, as ASGI's header names are, is such as `b'cookie'`.
 _SENSITIVE_NAMES = SENSITIVE_FIELDS | {f"b'{name}'" for name in SENSITIVE_FIELDS}
 
 
 def _is_sensitive(name: object) -> bool:
-    # ASGI's header names are bytes, whose `str()` is `b'...'` too.
     return str(name).lower().replace("-", "_") in _SENSITIVE_NAMES
 
 

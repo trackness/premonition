@@ -32,7 +32,6 @@ from app.logging import (
     redact_fields,
     redact_query,
     redact_url,
-    redact_value,
 )
 from app.problems import skip_logged_exception
 from app.project import PROJECT_SLUG
@@ -56,16 +55,15 @@ class UrlRedactor(SpanProcessor):
 
 
 class LogFields(LogRecordProcessor):
-    """Give every exported record its fields as on stdout: those bound with contextvars, and credentials redacted."""
+    """Give every exported record the fields bound with contextvars, as on stdout: with credentials redacted."""
 
     def on_emit(self, log_record: ReadWriteLogRecord) -> None:
-        # An event of structlog's that is a mapping is the body.
-        log_record.log_record.body = redact_value(log_record.log_record.body)
         attributes = log_record.log_record.attributes
         if isinstance(attributes, MutableMapping):
             # Redacted before they are assigned, which would flatten a view.
-            bound = structlog.contextvars.get_contextvars()
-            attributes.update(redact_fields({**bound, **attributes}))
+            bound = redact_fields(structlog.contextvars.get_contextvars())
+            for name, value in bound.items():
+                attributes.setdefault(name, value)
 
     def shutdown(self, timeout_millis: float = 30_000, **_: object) -> None:
         pass
