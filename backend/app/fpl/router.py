@@ -32,7 +32,7 @@ class CollectedOut[Item](BaseModel):
     state: Literal["not_synced", "ok"]
     items: list[Item]
     fetched_at: AwareDatetime | None
-    stale: bool | None
+    stale: bool
 
 
 @router.get("/gameweeks")
@@ -46,5 +46,5 @@ def list_gameweeks(session: ReadSessionDep) -> CollectedOut[GameweekOut]:
             for gameweek in session.scalars(select(Gameweek))
         ],
         fetched_at=fetched_at,
-        stale=None,
+        stale=False,
     )
