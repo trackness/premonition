@@ -39,7 +39,12 @@ from app.fpl.freshness import (
     is_stale,
     ttl_at,
 )
-from app.fpl.leagues import EntryLeaguesCollector, connected_entry_id
+from app.fpl.leagues import (
+    SELECTED_LEAGUE_COLLECTIONS,
+    EntryLeaguesCollector,
+    connected_entry_id,
+    selected_league_id,
+)
 from app.fpl.models import Fixture, Gameweek
 from app.http_client import FplGameUpdating
 from app.sync.models import CollectorSnapshot, CollectorStatus
@@ -62,10 +67,12 @@ _COLLECTORS = (
     (Collection.RIVAL_CHIPS, RivalChipsCollector, LEAGUES_TTL),
 )
 
-# These apply only while an entry is connected.
+# These apply only while an entry is connected, those of the selected league only
+# while a league is selected too.
 _OF_THE_ENTRY = {
-    Collection.LEAGUE_STANDINGS,
-    Collection.RIVAL_CHIPS,
+    Collection.ENTRY_LEAGUES,
+    Collection.MY_TEAM,
+    *SELECTED_LEAGUE_COLLECTIONS,
 }
 
 # Shorter before a deadline. A collection not named here keeps its TTL then.
@@ -155,6 +162,11 @@ def _plan(
     """
     with session_factory.begin() as session:
         if collection in _OF_THE_ENTRY and connected_entry_id(session) is None:
+            return None
+        if (
+            collection in SELECTED_LEAGUE_COLLECTIONS
+            and selected_league_id(session) is None
+        ):
             return None
         snapshot = session.get(CollectorSnapshot, collection)
         if collection is Collection.LIVE_POINTS:
