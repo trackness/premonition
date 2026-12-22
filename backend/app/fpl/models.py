@@ -94,6 +94,7 @@ class SquadSnapshot(Base):
     free_transfers: Mapped[int | None]
     active_chip: Mapped[Chip | None] = mapped_column(enum_type(Chip, "active_chip"))
     # Per pick: element, slot, purchase_price, selling_price, is_captain, is_vice_captain.
+    # A public squad's picks have no purchase or selling price.
     picks: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
     pre_fh_picks: Mapped[list[dict[str, Any]] | None] = mapped_column(
         JSON(none_as_null=True)
