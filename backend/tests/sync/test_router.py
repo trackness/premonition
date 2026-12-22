@@ -10,10 +10,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app.auth.models import FplCredential, VaultKey
-from app.auth.vault import key_fingerprint
+from app.auth.vault import Vault, get_vault, key_fingerprint
 from app.fpl.freshness import current_time
 from app.fpl.leagues import choose_league, store_entry_leagues
-from app.fpl.models import League, LeagueType
 from app.scheduler.jobs import get_clock
 from app.sync.models import CollectorSnapshot, CollectorStatus
 from app.sync.runner import SyncGuard
@@ -253,24 +252,45 @@ def test_sync_now_collects_everything_whatever_its_age_and_says_what_became_of_i
             assert {str(r.url) for r in offline_fpl.requests} <= {notes}
 
 
-@pytest.mark.parametrize("collected_before", [False, True], ids=["new", "collected"])
+@pytest.mark.parametrize("during_a_check", [False, True], ids=["alone", "during"])
 @pytest.mark.parametrize(
-    ("moment", "sign_in", "cannot"),
+    ("moment", "sign_in", "cannot", "collected_before"),
     [
-        ("nothing-stored", "working", {"live-points", "my-team"}),
-        ("before-first-deadline", "working", {"live-points"}),
-        ("before-first-deadline", "public", {"live-points", "my-team"}),
-        ("before-first-deadline", "lapsed", {"live-points", "my-team"}),
-        ("before-first-deadline", "no-key", {"live-points", "my-team"}),
-        ("before-first-deadline", "wrong-key", {"live-points", "my-team"}),
-        ("at-first-deadline", "lapsed", set()),
-        ("before-last-deadline", "working", set()),
-        ("at-last-deadline", "working", {"my-team"}),
-        ("at-last-deadline", "lapsed", set()),
+        pytest.param(
+            moment,
+            sign_in,
+            cannot,
+            collected,
+            id=f"{moment}-{sign_in}-{'collected' if collected else 'new'}",
+        )
+        for moment, sign_in, cannot in [
+            ("gameweeks-refused", "working", {"live-points", "my-team"}),
+            ("before-first-deadline", "working", {"live-points"}),
+            ("before-first-deadline", "public", {"live-points", "my-team"}),
+            ("before-first-deadline", "lapsed", {"live-points", "my-team"}),
+            ("before-first-deadline", "no-key", {"live-points", "my-team"}),
+            ("before-first-deadline", "wrong-key", {"live-points", "my-team"}),
+            ("at-first-deadline", "lapsed", set()),
+            ("before-last-deadline", "working", set()),
+            ("at-last-deadline", "working", {"my-team"}),
+            ("at-last-deadline", "lapsed", set()),
+        ]
+        for collected in (False, True)
+        # A sync that has collected before has stored the gameweeks: FPL is then not
+        # asked for them first.
+        if not (collected and moment == "gameweeks-refused")
     ],
 )
 def test_a_pause_is_answered_as_paused_for_all_that_can_be_collected(
-    request, monkeypatch, offline_fpl, fpl, moment, sign_in, cannot, collected_before
+    request,
+    monkeypatch,
+    offline_fpl,
+    fpl,
+    moment,
+    sign_in,
+    cannot,
+    collected_before,
+    during_a_check,
 ):
     # Before `app`, whose settings are read once.
     if sign_in != "no-key":
@@ -287,7 +307,7 @@ def test_a_pause_is_answered_as_paused_for_all_that_can_be_collected(
     # When FPL says it is updating the game. Before a deadline, the pause ends just
     # before it too.
     paused_at = {
-        "nothing-stored": datetime(2026, 12, 23, 9, tzinfo=UTC),
+        "gameweeks-refused": datetime(2026, 12, 23, 9, tzinfo=UTC),
         "before-first-deadline": first - pause - instant,
         "at-first-deadline": first,
         "before-last-deadline": last - pause - instant,
@@ -297,16 +317,7 @@ def test_a_pause_is_answered_as_paused_for_all_that_can_be_collected(
     app.dependency_overrides[current_time] = lambda: now
     app.dependency_overrides[get_clock] = lambda: lambda: now
 
-    # Without stored gameweeks FPL says so to the first request, and otherwise once
-    # they are collected.
-    nothing_stored = moment == "nothing-stored"
-    updating_path = "bootstrap-static/" if nothing_stored else "fixtures/"
-    offline_fpl.answer(
-        FPL_API + updating_path,
-        httpx2.Response(503, json="The game is being updated."),
-        httpx2.Response(200, json=fpl(updating_path.removesuffix("/"))),
-    )
-    for gameweek in (1, 16, 37, 38):
+    for gameweek in range(1, 39):
         offline_fpl.answer(
             f"{FPL_API}event/{gameweek}/live/",
             httpx2.Response(200, json=fpl("event-16-live")),
@@ -343,44 +354,65 @@ def test_a_pause_is_answered_as_paused_for_all_that_can_be_collected(
         "league-standings",
         "rival-chips",
     )
-    before = paused_at - timedelta(days=30) if collected_before else None
+    # When the entry was connected, and when whatever was collected before was.
+    earlier = paused_at - timedelta(days=30)
+    before = earlier if collected_before else None
     if sign_in == "public":
         with session_factory.begin() as session:
-            session.add(FplCredential(id=1, entry_id=90_000_001, updated_at=paused_at))
+            session.add(FplCredential(id=1, entry_id=90_000_001, updated_at=earlier))
     else:
-        # A token due for a refresh.
-        connect(session_factory, datetime(2026, 1, 1, tzinfo=UTC))
+        # A token that has run out by the time FPL updates the game.
+        connect(session_factory, earlier + timedelta(hours=8))
     with session_factory.begin() as session:
-        if sign_in == "lapsed":
-            session.get_one(FplCredential, 1).lapsed_at = datetime(
-                2026, 8, 1, tzinfo=UTC
-            )
-        if sign_in == "wrong-key":
+        session.get_one(FplCredential, 1).updated_at = earlier
+        if sign_in in ("no-key", "wrong-key"):
             # The key the stored tokens are encrypted under.
             session.add(
                 VaultKey(
                     id=1,
                     key_fingerprint=key_fingerprint(MASTER_KEY),
-                    created_at=datetime(2026, 8, 1, tzinfo=UTC),
+                    created_at=earlier,
                 )
             )
-        session.add(
-            League(
-                id=80_000_001,
-                name="Made-up League",
-                league_type=LeagueType.CLASSIC,
-                selected=True,
-                member_count=10,
-                entry_rank=1,
+    # Connecting an entry stores its leagues.
+    connect_leagues(session_factory, fpl, earlier)
+
+    if collected_before:
+        now = earlier
+        # A key that has since gone missing, or been changed, still worked then.
+        if sign_in in ("no-key", "wrong-key"):
+            app.dependency_overrides[get_vault] = lambda: Vault.from_secrets(
+                [MASTER_KEY]
             )
-        )
-        if before:
-            for name in names:
-                session.add(
-                    CollectorSnapshot(
-                        name=name, fetched_at=before, status=CollectorStatus.OK
-                    )
-                )
+        sync_once(app)
+        app.dependency_overrides.pop(get_vault, None)
+        now = paused_at
+    if sign_in == "lapsed":
+        with session_factory.begin() as session:
+            credential = session.get_one(FplCredential, 1)
+            credential.lapsed_at = credential.updated_at = earlier + timedelta(days=1)
+
+    # Stored are the leagues, and after a sync at `earlier` all that it could collect.
+    # Before the first deadline no gameweek is current, so there are no live points,
+    # and only a sign-in gives a team, that of the next gameweek.
+    stored = {"entry-leagues"}
+    if collected_before:
+        stored = set(names)
+        if moment in ("before-first-deadline", "at-first-deadline"):
+            stored -= {"live-points"}
+            if sign_in == "public":
+                stored -= {"my-team"}
+    assert stored_rows(session_factory) == dict.fromkeys(stored, ("ok", earlier))
+
+    # FPL says it is updating the game to the request for the gameweeks, or once they
+    # are collected.
+    gameweeks_refused = moment == "gameweeks-refused"
+    updating_path = "bootstrap-static/" if gameweeks_refused else "fixtures/"
+    offline_fpl.answer(
+        FPL_API + updating_path,
+        httpx2.Response(503, json="The game is being updated."),
+        httpx2.Response(200, json=fpl(updating_path.removesuffix("/"))),
+    )
 
     def outcomes(answer: list[dict[str, str]]) -> dict[str, tuple[object, ...]]:
         return {
@@ -395,48 +427,62 @@ def test_a_pause_is_answered_as_paused_for_all_that_can_be_collected(
 
     detail = "Syncing is paused while FPL updates the game."
     # What an earlier collection left of what cannot be collected stays as it was.
-    untouched = dict.fromkeys(cannot, ("ok", before, None)) if before else {}
+    fetched = {name: earlier if name in stored else None for name in names}
+    untouched = dict.fromkeys(cannot & stored, ("ok", earlier, None))
     paused = {
-        name: ("paused", before, detail) for name in names if name not in cannot
+        name: ("paused", fetched[name], detail) for name in names if name not in cannot
     } | untouched
-    if not nothing_stored:
+    if not gameweeks_refused:
         paused["bootstrap-static"] = ("ok", paused_at, None)
 
+    guard = watch_guard(app)
+    finished = Queue()
     clients: list[TestClient] = []
-    with running(app, clients=clients) as run:
+    with running(app, finished, clients) as run:
 
-        def sync_now() -> dict[str, tuple[object, ...]]:
-            response = clients[0].post("/api/sync")
+        def answered(response: httpx2.Response) -> dict[str, tuple[object, ...]]:
             assert response.status_code == 200
             return outcomes(response.json())
+
+        def sync_now() -> dict[str, tuple[object, ...]]:
+            return answered(clients[0].post("/api/sync"))
 
         def listed() -> dict[str, tuple[object, ...]]:
             return outcomes(clients[0].get("/api/sync/collectors").json())
 
-        assert sync_now() == paused
+        # What a sync of everything leaves of the gameweeks during the pause.
+        gameweeks = before if gameweeks_refused else paused_at
+        held_back = {"bootstrap-static": ("paused", gameweeks, detail)}
+        if during_a_check:
+            # The check meets the 503: Sync Now, run after it, holds back all of it.
+            first_answer = paused | held_back
+            url = FPL_API + updating_path
+            response = pressed_during_a_check(
+                run, finished, clients[0], guard, offline_fpl, url
+            )
+            assert offline_fpl.requests == []
+            assert answered(response) == first_answer
+        else:
+            first_answer = paused
+            assert sync_now() == first_answer
 
         offline_fpl.requests.clear()
         now = paused_at + timedelta(minutes=1)
         run()
         assert offline_fpl.requests == []
-        assert listed() == paused
+        assert listed() == first_answer
 
-        # A sync of everything holds back the gameweeks too, though just collected.
+        # A sync of everything holds back the gameweeks too, however fresh they are.
         now = paused_at + pause - instant
-        fetched_at = before if nothing_stored else paused_at
-        assert sync_now() == paused | {
-            "bootstrap-static": ("paused", fetched_at, detail)
-        }
+        assert sync_now() == paused | held_back
         assert offline_fpl.requests == []
 
         # The pause is over, however often a sync was asked for during it.
         now = paused_at + pause
-        still_cannot = set() if nothing_stored else cannot
+        still_cannot = set() if gameweeks_refused else cannot
         collected = {
             name: ("ok", now, None) for name in names if name not in still_cannot
-        }
-        if before:
-            collected |= dict.fromkeys(still_cannot, ("ok", before, None))
+        } | dict.fromkeys(still_cannot & stored, ("ok", earlier, None))
         assert sync_now() == collected
 
 
