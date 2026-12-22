@@ -36,6 +36,7 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
 )
 
 from app.db import get_engine, get_session_factory
+from app.fpl.client import get_retry_sleep
 from app.http_client import get_http_client, get_rate_limiters
 from app.logging import configure_logging
 from app.main import create_app
@@ -80,7 +81,13 @@ def alembic_config(settings):
 
 
 @pytest.fixture
-def app(alembic_config, offline_fpl):
+def retry_waits() -> list[float]:
+    """The seconds `app` was to wait between attempts, in order. It sleeps none of them."""
+    return []
+
+
+@pytest.fixture
+def app(alembic_config, offline_fpl, retry_waits):
     command.upgrade(alembic_config, "head")
     app = create_app()
 
@@ -92,7 +99,14 @@ def app(alembic_config, offline_fpl):
     async def no_rate_limits():
         yield defaultdict(contextlib.nullcontext)
 
+    async def record_wait(seconds: float) -> None:
+        retry_waits.append(seconds)
+
+    async def recorded_retry_sleep():
+        yield record_wait
+
     app.dependency_overrides[get_http_client] = offline_client
+    app.dependency_overrides[get_retry_sleep] = recorded_retry_sleep
     # A test of the rate itself deletes this one.
     app.dependency_overrides[get_rate_limiters] = no_rate_limits
     return app

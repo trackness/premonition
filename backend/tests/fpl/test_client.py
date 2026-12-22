@@ -1,4 +1,6 @@
 import asyncio
+import contextlib
+from collections import Counter
 from typing import Any
 from urllib.parse import parse_qs
 
@@ -6,7 +8,7 @@ import httpx2
 from fastapi import APIRouter
 from fastapi.testclient import TestClient
 
-from app.fpl.client import FplClientDep
+from app.fpl.client import FplClientDep, get_retry_sleep
 from app.http_client import get_rate_limiters
 
 # Six requests to each host: one more than it may get at once.
@@ -98,3 +100,102 @@ def test_a_request_carries_its_form_and_headers_and_returns_the_answer(
         me_request.headers.get("X-Api-Authorization") == "Bearer made-up-access-token"
     )
     assert answers == [TOKENS, ME]
+
+
+REFUSED = httpx2.ConnectError("refused")
+STALLED = httpx2.ReadTimeout("too slow")
+ANSWER = httpx2.Response(200, text="the answer")
+
+
+def status(code: int) -> httpx2.Response:
+    return httpx2.Response(code)
+
+
+# What FPL answers in turn, how often it is then asked, and what the caller gets.
+# Where the attempts run out, one more would have succeeded.
+RETRIED = [
+    ([REFUSED, STALLED, ANSWER], 3, "200 the answer"),
+    ([status(429), status(500), ANSWER], 3, "200 the answer"),
+    ([status(504), status(520), ANSWER], 3, "200 the answer"),
+    ([REFUSED, REFUSED, REFUSED, ANSWER], 3, "ConnectError"),
+    ([STALLED, STALLED, STALLED, ANSWER], 3, "ReadTimeout"),
+    ([status(502), status(502), status(502), ANSWER], 3, "HTTPStatusError 502"),
+]
+NOT_RETRIED = [
+    ([status(503), ANSWER], 1, "503 "),
+    ([status(404), ANSWER], 1, "404 "),
+]
+SENT_ONCE = [
+    ([REFUSED, ANSWER], 1, "ConnectError"),
+    ([status(500), ANSWER], 1, "500 "),
+]
+READ_URLS = [
+    f"https://fantasy.premierleague.com/api/entry/{90_000_001 + number}/"
+    for number in range(len(RETRIED + NOT_RETRIED + SENT_ONCE))
+]
+
+
+@router.get("/test/failures")
+async def read_through_failures(client: FplClientDep) -> list[str]:
+    """Ask for each URL in turn and say what came of it."""
+    outcomes = []
+    for number, url in enumerate(READ_URLS):
+        try:
+            if number < len(RETRIED + NOT_RETRIED):
+                response = await client.get_with_retries(url, headers={"x-read": "1"})
+            else:
+                response = await client.request("GET", url)
+        except httpx2.HTTPStatusError as error:
+            outcomes.append(f"HTTPStatusError {error.response.status_code}")
+        except httpx2.HTTPError as error:
+            outcomes.append(type(error).__name__)
+        else:
+            outcomes.append(f"{response.status_code} {response.text}")
+    return outcomes
+
+
+class CountingLimiter(contextlib.AbstractAsyncContextManager):
+    entered = 0
+
+    async def __aenter__(self) -> None:
+        self.entered += 1
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        pass
+
+
+def test_a_read_that_fails_is_sent_again_after_growing_random_waits(
+    app, offline_fpl, retry_waits
+):
+    limiter = CountingLimiter()
+
+    async def counting_limiters():
+        yield {"fantasy.premierleague.com": limiter}
+
+    app.dependency_overrides[get_rate_limiters] = counting_limiters
+    app.include_router(router)
+    cases = RETRIED + NOT_RETRIED + SENT_ONCE
+    for url, (answers, _, _) in zip(READ_URLS, cases, strict=True):
+        offline_fpl.answer(url, *answers)
+
+    with TestClient(app) as client:
+        outcomes = client.get("/test/failures").json()
+
+    assert outcomes == [outcome for _, _, outcome in cases]
+    asked = Counter(str(request.url) for request in offline_fpl.requests)
+    assert [asked[url] for url in READ_URLS] == [attempts for _, attempts, _ in cases]
+    # Every attempt carries the caller's headers and counts against the rate limit.
+    with_headers = sum(r.headers.get("x-read") == "1" for r in offline_fpl.requests)
+    assert with_headers == sum(attempts for _, attempts, _ in RETRIED + NOT_RETRIED)
+    assert limiter.entered == len(offline_fpl.requests)
+    # Two waits for each read that was sent three times: longer the second time, never alike.
+    first, second = retry_waits[::2], retry_waits[1::2]
+    assert len(first) == len(second) == len(RETRIED)
+    assert all(0 < short < long for short, long in zip(first, second, strict=True))
+    assert len(set(first)) == len(set(second)) == len(RETRIED)
+
+    # Outside the tests the waits are slept.
+    async def real_sleep():
+        return await anext(get_retry_sleep())
+
+    assert asyncio.run(real_sleep()) is asyncio.sleep
