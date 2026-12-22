@@ -1,18 +1,21 @@
-from datetime import datetime
-from typing import Literal
+from datetime import datetime, timedelta
+from typing import Annotated, Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import AwareDatetime, BaseModel, ConfigDict, computed_field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import ReadSessionDep
 from app.domain.rules.season_2026_27 import GameweekStatus, gameweek_status
-from app.fpl.freshness import Collection
+from app.fpl.freshness import Collection, current_time, is_stale
 from app.fpl.models import Gameweek
 from app.sync.models import CollectorSnapshot
 
 router = APIRouter(prefix="/api/fpl", tags=["fpl"])
+
+GAMEWEEKS_TTL = timedelta(minutes=30)
+GAMEWEEKS_DEADLINE_TTL = timedelta(minutes=5)
 
 
 class GameweekOut(BaseModel):
@@ -51,15 +54,26 @@ def collection_state(session: Session, fetched_at: datetime | None) -> Collectio
 
 
 @router.get("/gameweeks")
-def list_gameweeks(session: ReadSessionDep) -> CollectedOut[GameweekOut]:
+def list_gameweeks(
+    session: ReadSessionDep, now: Annotated[datetime, Depends(current_time)]
+) -> CollectedOut[GameweekOut]:
     snapshot = session.get(CollectorSnapshot, Collection.BOOTSTRAP_STATIC)
     fetched_at = snapshot.fetched_at if snapshot else None
     gameweeks = (
-        session.scalars(select(Gameweek).order_by(Gameweek.id)) if fetched_at else []
+        session.scalars(select(Gameweek).order_by(Gameweek.id)).all()
+        if fetched_at
+        else []
     )
     return CollectedOut(
         state=collection_state(session, fetched_at),
         items=[GameweekOut.model_validate(gameweek) for gameweek in gameweeks],
         fetched_at=fetched_at,
-        stale=False,
+        stale=fetched_at is not None
+        and is_stale(
+            fetched_at,
+            now,
+            [gameweek.deadline_time for gameweek in gameweeks],
+            GAMEWEEKS_TTL,
+            GAMEWEEKS_DEADLINE_TTL,
+        ),
     )
