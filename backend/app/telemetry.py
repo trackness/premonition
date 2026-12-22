@@ -124,7 +124,4 @@ def add_telemetry() -> None:
             handler.addFilter(skip_logged_exception)
             # A failed export is logged; exporting that line would fail and log again, and the server would never stop.
             handler.addFilter(lambda record: is_instrumentation_enabled())
-            # The SDK warns here while it reads a record's attributes; exporting that from inside the export would
-            # print a plain-text line.
-            handler.addFilter(lambda record: record.name != "opentelemetry.attributes")
             handler.addFilter(_redact_record)

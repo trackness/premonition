@@ -234,7 +234,7 @@ For a Prometheus you cannot change, send the metrics to an OpenTelemetry Collect
 
 In the container the migration and the server write JSON lines to stdout; only an error that stops the start, such as an unexpected one in a migration or a value Uvicorn refuses, is plain text. Read them with `docker compose logs app` (`-f` to follow). Docker keeps the last 100 MB of them. A line written during a request carries its trace as `otelTraceID` and `otelSpanID`, which are `0` elsewhere.
 
-Over OTLP the same records arrive with their fields as attributes, with two differences. FastAPI exports its own record of an unhandled exception in an HTTP request, `Unhandled exception in FastAPI request`, and the application's `unhandled exception` line, with the same trace and bound fields, stays on stdout. Fields bound inside a `def` handler are on neither: it runs in a thread with its own copy of the context. A failed export, and OpenTelemetry's warnings about attributes it cannot send as they are, are reported on stdout only. If you also collect the container's output into the same backend, every record is stored twice: choose one.
+Over OTLP the same records arrive with their fields as attributes, with two differences. FastAPI exports its own record of an unhandled exception in an HTTP request, `Unhandled exception in FastAPI request`, and the application's `unhandled exception` line, with the same trace and bound fields, stays on stdout. Fields bound inside a `def` handler are on neither: it runs in a thread with its own copy of the context. A failed export is reported on stdout only. If you also collect the container's output into the same backend, every record is stored twice: choose one.
 
 ### Sensitive data
 
