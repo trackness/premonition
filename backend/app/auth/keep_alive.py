@@ -19,7 +19,8 @@ class TokenAnswer(BaseModel):
     model_config = ConfigDict(hide_input_in_errors=True)
 
     access_token: str
-    refresh_token: str
+    # Optional (RFC 6749 §5.1): without a new one, the old one stays in use.
+    refresh_token: str | None = None
     expires_in: int
 
 
@@ -60,7 +61,8 @@ async def refresh_if_due(
         with session_factory.begin() as session:
             stored = session.get_one(FplCredential, 1)
             stored.access_token = vault.encrypt(answer.access_token)
-            stored.refresh_token = vault.encrypt(answer.refresh_token)
+            if answer.refresh_token is not None:
+                stored.refresh_token = vault.encrypt(answer.refresh_token)
             stored.expires_at = new_expires_at
             stored.updated_at = now
 
