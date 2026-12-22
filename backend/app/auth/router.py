@@ -1,6 +1,9 @@
+from typing import Annotated
+
+import jwt
 from fastapi import APIRouter, HTTPException
 from fastapi.concurrency import run_in_threadpool
-from pydantic import AwareDatetime, BaseModel, ConfigDict
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from app.auth.connection import connect
@@ -50,8 +53,19 @@ class Refreshed(BaseModel):
     expires_at: AwareDatetime
 
 
+def _require_jwt(token: str) -> str:
+    try:
+        # Unverified: `me/` is what verifies the identity. A token that decodes is
+        # base64url and dots, so it can be sent as a header.
+        jwt.decode(token, options={"verify_signature": False})
+    except jwt.InvalidTokenError:
+        # PyJWT's message can quote the token.
+        raise ValueError("not a JWT") from None
+    return token
+
+
 class StoredUser(BaseModel):
-    access_token: str
+    access_token: Annotated[str, AfterValidator(_require_jwt)]
     refresh_token: str
     expires_at: AwareDatetime
 
@@ -60,7 +74,7 @@ class BrowserSignIn(BaseModel):
     """A signed-in user as `oidc-client-ts` keeps it in the browser's storage."""
 
     # `oidc.user:<authority>:<client_id>`
-    key: str
+    key: str = Field(pattern=r"^oidc\.user:.+:[^:/]+$")
     value: StoredUser
 
 
