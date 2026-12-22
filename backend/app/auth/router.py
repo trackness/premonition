@@ -140,11 +140,11 @@ async def import_sign_in(
             vault,
             lock,
             now,
-            authority,
-            client_id,
-            sign_in.value.access_token,
-            sign_in.value.refresh_token,
-            sign_in.value.expires_at,
+            authority=authority,
+            client_id=client_id,
+            access_token=sign_in.value.access_token,
+            refresh_token=sign_in.value.refresh_token,
+            expires_at=sign_in.value.expires_at,
         )
     except SignInRefused:
         raise HTTPException(409, "SIGN_IN_REFUSED") from None
