@@ -121,7 +121,14 @@ def add_telemetry() -> None:
             # The SDK warns here while it reads a record's attributes; exporting that from inside the export would
             # print a plain-text line.
             handler.addFilter(lambda record: record.name != "opentelemetry.attributes")
-            # Before the SDK reads the record's `extra`, which would flatten a view.
+            # Before the SDK reads the record's `extra`, which would flatten a view. `args` are part of the message.
             handler.addFilter(
-                lambda record: vars(record).update(redact_fields(vars(record))) or True
+                lambda record: (
+                    vars(record).update(
+                        redact_fields(
+                            {k: v for k, v in vars(record).items() if k != "args"}
+                        )
+                    )
+                    or True
+                )
             )
