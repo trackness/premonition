@@ -411,11 +411,7 @@ class MyTeamCollector(_FplCollector):
         if entry_id is None or gameweek is None:
             return
         if token is None:
-            # An entry that joined after the deadline has no picks in that gameweek.
-            data = await self._fpl.read_json_if_any(
-                PUBLIC_PICKS_URL.format(entry_id=entry_id, gameweek_id=gameweek.id)
-            )
-            squad = None if data is None else _public_squad(data)
+            squad = await self._read_public_squad(entry_id, gameweek.id)
         else:
             data = await self._fpl.read_json(
                 MY_TEAM_URL.format(entry_id=entry_id),
@@ -433,6 +429,23 @@ class MyTeamCollector(_FplCollector):
                     entry_id, gameweek.id - 1
                 )
         await run_in_threadpool(self._store, entry_id, squad, now, expires_at)
+
+    async def _read_public_squad(
+        self, entry_id: int, gameweek_id: int
+    ) -> SquadSnapshot | None:
+        """The public squad of `entry_id` in gameweek `gameweek_id`.
+
+        `None` if the entry joined after that gameweek's deadline.
+        """
+        data = await self._fpl.read_json_if_any(
+            PUBLIC_PICKS_URL.format(entry_id=entry_id, gameweek_id=gameweek_id)
+        )
+        if data is not None:
+            return _public_squad(data)
+        entry = await self._fpl.read_entry(entry_id)
+        if entry["started_event"] <= gameweek_id:
+            raise LookupError(f"no picks of entry {entry_id} in gameweek {gameweek_id}")
+        return None
 
     async def _read_public_picks(
         self, entry_id: int, gameweek_id: int
