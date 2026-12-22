@@ -5,6 +5,7 @@ from typing import Annotated
 import httpx2
 from fastapi import APIRouter, Depends
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from app.auth.models import FplCredential
 from app.db import SessionFactoryDep
@@ -12,7 +13,7 @@ from app.fpl.client import FplClientDep
 from app.fpl.collector import SignalCollector
 from app.fpl.freshness import current_time
 from app.fpl.leagues import EntryLeaguesCollector
-from app.fpl.models import Gameweek, League
+from app.fpl.models import Gameweek, League, Rival
 from app.sync.models import CollectorSnapshot, CollectorStatus
 
 ENTRY_URL = "https://fantasy.premierleague.com/api/entry/90000001/"
@@ -217,3 +218,68 @@ def test_the_leagues_are_the_private_classic_leagues_of_the_connected_entry(
                 "2026-12-24T09:00:00Z",
                 note="The last refresh from FPL failed.",
             ), status
+
+
+def test_a_league_the_entry_has_left_is_gone_after_the_next_collection(
+    app, offline_fpl, fpl, session_factory
+):
+    entry = fpl("entry-90000001")
+    # Two of its private leagues are gone, and then all of them.
+    fewer = copy.deepcopy(entry)
+    fewer["leagues"]["classic"] = [
+        league
+        for league in entry["leagues"]["classic"]
+        if league["id"] not in (80_000_001, 80_000_009)
+    ]
+    none_private = copy.deepcopy(entry)
+    none_private["leagues"]["classic"] = [
+        league
+        for league in entry["leagues"]["classic"]
+        if league["id"] not in range(80_000_001, 80_000_017)
+    ]
+    offline_fpl.answer(
+        ENTRY_URL,
+        httpx2.Response(200, json=entry),
+        httpx2.Response(200, json=fewer),
+        httpx2.Response(200, json=none_private),
+    )
+    with session_factory.begin() as session:
+        session.add(
+            FplCredential(
+                id=1,
+                entry_id=90_000_001,
+                updated_at=datetime(2026, 12, 20, 9, 0, tzinfo=UTC),
+            )
+        )
+    app.include_router(router)
+
+    def collect_and_list():
+        client.post("/test/collect/entry-leagues").raise_for_status()
+        items = client.get("/api/fpl/leagues").json()["items"]
+        return sorted(item["id"] for item in items)
+
+    with TestClient(app) as client:
+        collect_and_list()
+        # Deleting a league's row deletes its rivals.
+        with session_factory.begin() as session:
+            session.add(
+                Rival(
+                    league_id=80_000_002,
+                    entry_id=90_000_002,
+                    player_name="Made-up Manager",
+                    entry_name="Made-up Team",
+                    rank=1,
+                    total=900,
+                    event_total=60,
+                    pinned=True,
+                    chips_used=[],
+                    fetched_at=datetime(2026, 12, 23, 9, 0, tzinfo=UTC),
+                )
+            )
+
+        remaining = [*range(80_000_002, 80_000_009), *range(80_000_010, 80_000_017)]
+        assert collect_and_list() == remaining
+        with session_factory() as session:
+            assert session.scalars(select(Rival.league_id)).all() == [80_000_002]
+
+        assert collect_and_list() == []
