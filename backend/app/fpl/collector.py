@@ -455,6 +455,11 @@ def _results_from_entry(entry: dict[str, Any], league_id: int) -> list[dict[str,
     ]
 
 
+def _selection(session: Session) -> tuple[int | None, int | None]:
+    """The selected league and the connected entry."""
+    return selected_league_id(session), connected_entry_id(session)
+
+
 class LeagueStandingsCollector(_FplCollector):
     """Collects the top of the selected league, and the user's own entry, as rivals."""
 
@@ -477,7 +482,7 @@ class LeagueStandingsCollector(_FplCollector):
     def _read_selection(self) -> tuple[int | None, int | None]:
         """The selected league and the connected entry."""
         with self._session_factory() as session:
-            return selected_league_id(session), connected_entry_id(session)
+            return _selection(session)
 
     def _store(
         self,
@@ -490,10 +495,7 @@ class LeagueStandingsCollector(_FplCollector):
         with self._session_factory.begin() as session:
             # Another league can be selected, or another entry connected, while FPL
             # answers.
-            if (
-                selected_league_id(session) != league_id
-                or connected_entry_id(session) != entry_id
-            ):
+            if _selection(session) != (league_id, entry_id):
                 return
             of_league = Rival.league_id == league_id
             listed = [result["entry"] for result in results]
@@ -527,7 +529,7 @@ class RivalChipsCollector(_FplCollector):
     _collection = Collection.RIVAL_CHIPS
 
     async def collect(self, now: datetime, expires_at: datetime | None = None) -> None:
-        league_id, entry_ids = await run_in_threadpool(self._read_rivals)
+        selection, entry_ids = await run_in_threadpool(self._read_rivals)
         # Each history is stored as it arrives, so that a later failure keeps it. The
         # last one completes the collection: without rivals, nothing is marked.
         for entry_id in entry_ids:
@@ -537,38 +539,39 @@ class RivalChipsCollector(_FplCollector):
             ]
             completed_at = now if entry_id == entry_ids[-1] else None
             if not await run_in_threadpool(
-                self._store_chips, league_id, entry_id, chips, completed_at, expires_at
+                self._store_chips, selection, entry_id, chips, completed_at, expires_at
             ):
                 return
 
-    def _read_rivals(self) -> tuple[int | None, list[int]]:
-        """The selected league, and the entries of its rivals."""
+    def _read_rivals(self) -> tuple[tuple[int | None, int | None], list[int]]:
+        """The selection, and the entries of the selected league's rivals."""
         with self._session_factory() as session:
-            league_id = selected_league_id(session)
-            query = select(Rival.entry_id).where(Rival.league_id == league_id)
-            return league_id, list(session.scalars(query))
+            selection = _selection(session)
+            query = select(Rival.entry_id).where(Rival.league_id == selection[0])
+            return selection, list(session.scalars(query))
 
     def _store_chips(
         self,
-        league_id: int | None,
+        selection: tuple[int | None, int | None],
         entry_id: int,
         chips: list[dict[str, Any]],
         completed_at: datetime | None,
         expires_at: datetime | None,
     ) -> bool:
-        """Store a rival's chips, unless league `league_id` is no longer selected.
+        """Store a rival's chips, unless `selection` no longer holds.
 
         If they complete the collection, also mark it as collected at `completed_at`,
-        to expire at `expires_at`. Return whether the league is still selected.
+        to expire at `expires_at`. Return whether `selection` still holds.
         """
         with self._session_factory.begin() as session:
-            # Another league can be selected while FPL answers.
-            if selected_league_id(session) != league_id:
+            # Another league can be selected, or another entry connected, while FPL
+            # answers.
+            if _selection(session) != selection:
                 return False
             # A rival removed meanwhile matches no row.
             session.execute(
                 update(Rival)
-                .where(Rival.league_id == league_id, Rival.entry_id == entry_id)
+                .where(Rival.league_id == selection[0], Rival.entry_id == entry_id)
                 .values(chips_used=chips)
             )
             if completed_at is not None:
