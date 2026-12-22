@@ -4,6 +4,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict
 from sqlalchemy import select
 
 from app.auth.keep_alive import (
+    NotSignedIn,
     RefreshLockDep,
     SignInExpired,
     SignInStatus,
@@ -62,6 +63,8 @@ async def refresh_tokens(
         await get_access_token(fpl, session_factory, vault, lock, now)
     except SignInExpired:
         raise HTTPException(409, "SIGN_IN_EXPIRED") from None
+    except NotSignedIn:
+        raise HTTPException(409, "NOT_SIGNED_IN") from None
 
     def read() -> Refreshed:
         with session_factory.begin() as session:
