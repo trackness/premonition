@@ -48,44 +48,57 @@ def _match_in_play(session: Session, gameweek_id: int, now: datetime) -> bool:
     return session.scalar(in_play) is not None
 
 
+def _outlived(
+    snapshot: CollectorSnapshot | None, now: datetime, ttl: timedelta
+) -> bool:
+    """Whether the data of `snapshot` was never fetched or has outlived `ttl` at `now`."""
+    return (
+        snapshot is None
+        or snapshot.fetched_at is None
+        or is_stale(snapshot.fetched_at, now, (), ttl, ttl)
+    )
+
+
+def _plan_live_points(
+    session: Session,
+    snapshot: CollectorSnapshot | None,
+    now: datetime,
+    idle_ttl: timedelta,
+) -> tuple[bool, datetime | None]:
+    """As `_plan`, for the points of the current gameweek at `now`.
+
+    The points of a finalized gameweek never expire: they are due until a collection
+    has succeeded, and then no more.
+    """
+    gameweeks = session.scalars(select(Gameweek)).all()
+    current = dict(current_and_next(gameweeks, now)).get("current")
+    if current is None:
+        return False, None
+    if snapshot and snapshot.fetched_at and snapshot.fetched_at < current.deadline_time:
+        snapshot = None  # The row holds an earlier gameweek's points.
+    if gameweek_status(current.data_checked) is GameweekStatus.FINALIZED:
+        is_final = (
+            snapshot is not None
+            and snapshot.status is CollectorStatus.OK
+            and snapshot.expires_at is None
+        )
+        return not is_final, None
+    ttl = LIVE_POINTS_TTL if _match_in_play(session, current.id, now) else idle_ttl
+    return _outlived(snapshot, now, ttl), now + ttl
+
+
 def _plan(
     session_factory: sessionmaker[Session],
     collection: Collection,
     now: datetime,
     ttl: timedelta,
 ) -> tuple[bool, datetime | None]:
-    """Whether `collection` is due at `now`, and when what is then collected expires.
-
-    The points of a finalized gameweek never expire, and are collected no more.
-    """
+    """Whether `collection` is due at `now`, and when what is then collected expires."""
     with session_factory.begin() as session:
         snapshot = session.get(CollectorSnapshot, collection)
         if collection is Collection.LIVE_POINTS:
-            gameweeks = session.scalars(select(Gameweek)).all()
-            current = dict(current_and_next(gameweeks, now)).get("current")
-            if current is None:
-                return False, None
-            if (
-                snapshot
-                and snapshot.fetched_at
-                and snapshot.fetched_at < current.deadline_time
-            ):
-                snapshot = None  # The row holds an earlier gameweek's points.
-            if gameweek_status(current.data_checked) is GameweekStatus.FINALIZED:
-                is_final = (
-                    snapshot is not None
-                    and snapshot.status is CollectorStatus.OK
-                    and snapshot.expires_at is None
-                )
-                return not is_final, None
-            if _match_in_play(session, current.id, now):
-                ttl = LIVE_POINTS_TTL
-    due = (
-        snapshot is None
-        or snapshot.fetched_at is None
-        or is_stale(snapshot.fetched_at, now, (), ttl, ttl)
-    )
-    return due, now + ttl
+            return _plan_live_points(session, snapshot, now, ttl)
+    return _outlived(snapshot, now, ttl), now + ttl
 
 
 def _record(session_factory: sessionmaker[Session], changes: CollectorSnapshot) -> None:
