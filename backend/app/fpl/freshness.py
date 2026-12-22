@@ -1,17 +1,22 @@
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Annotated, Literal, Protocol
 
 from fastapi import Depends
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.fpl.models import Gameweek
 
 # How long before a deadline, and until it, the shorter TTL applies.
 DEADLINE_WINDOW = timedelta(hours=2)
 
 GAMEWEEKS_TTL = timedelta(minutes=30)
 GAMEWEEKS_DEADLINE_TTL = timedelta(minutes=5)
-LEAGUES_TTL = timedelta(hours=1)
-LEAGUES_DEADLINE_TTL = timedelta(minutes=5)
+# Of all that is collected for the connected entry.
+ENTRY_TTL = timedelta(hours=1)
+ENTRY_DEADLINE_TTL = timedelta(minutes=5)
 SET_PIECE_NOTES_TTL = timedelta(hours=24)
 # While a match is in play, and otherwise until the gameweek is finalized.
 LIVE_POINTS_TTL = timedelta(minutes=2)
@@ -40,6 +45,17 @@ def current_time() -> datetime:
 NowDep = Annotated[datetime, Depends(current_time)]
 
 
+def get_clock() -> Callable[[], datetime]:
+    """What tells the time to whatever outlasts a request, such as a job or a sync.
+
+    It returns a function that gives the present time at each call.
+    """
+    return current_time
+
+
+ClockDep = Annotated[Callable[[], datetime], Depends(get_clock, scope="lifespan")]
+
+
 class HasDeadline(Protocol):
     deadline_time: datetime
 
@@ -47,9 +63,9 @@ class HasDeadline(Protocol):
 CurrentOrNext = Literal["current", "next"]
 
 
-def current_and_next[Gameweek: HasDeadline](
-    gameweeks: Sequence[Gameweek], now: datetime
-) -> list[tuple[CurrentOrNext, Gameweek]]:
+def current_and_next[Item: HasDeadline](
+    gameweeks: Sequence[Item], now: datetime
+) -> list[tuple[CurrentOrNext, Item]]:
     """The current and the next of `gameweeks` at `now`, chosen by their deadlines.
 
     The current one is the last whose deadline has come, and the next one the first
@@ -59,6 +75,14 @@ def current_and_next[Gameweek: HasDeadline](
     passed = [g for g in ordered if g.deadline_time <= now]
     upcoming = [g for g in ordered if g.deadline_time > now]
     return [("current", g) for g in passed[-1:]] + [("next", g) for g in upcoming[:1]]
+
+
+def stored_current_and_next(
+    session: Session, now: datetime
+) -> dict[CurrentOrNext, Gameweek]:
+    """The current and the next of the stored gameweeks at `now`."""
+    gameweeks = session.scalars(select(Gameweek)).all()
+    return dict(current_and_next(gameweeks, now))
 
 
 def ttl_at(
@@ -77,12 +101,6 @@ def ttl_at(
     return ttl
 
 
-def is_stale(
-    fetched_at: datetime,
-    now: datetime,
-    deadlines: Iterable[datetime],
-    ttl: timedelta,
-    deadline_ttl: timedelta,
-) -> bool:
-    """Whether data fetched at `fetched_at` has outlived its TTL at `now`, as `ttl_at`."""
-    return now - fetched_at > ttl_at(now, deadlines, ttl, deadline_ttl)
+def is_stale(fetched_at: datetime, now: datetime, ttl: timedelta) -> bool:
+    """Whether data fetched at `fetched_at` has outlived `ttl` at `now`."""
+    return now - fetched_at > ttl

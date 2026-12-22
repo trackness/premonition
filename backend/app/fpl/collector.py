@@ -22,7 +22,7 @@ from app.auth.vault import Vault, VaultStatus, VaultUnavailable
 from app.db import Base
 from app.domain.rules.season_2026_27 import Chip, chip_half
 from app.fpl.client import FplClient
-from app.fpl.freshness import Collection, CurrentOrNext, current_and_next
+from app.fpl.freshness import Collection, stored_current_and_next
 from app.fpl.leagues import (
     ENTRY_URL,
     Selection,
@@ -60,7 +60,8 @@ class SignalCollector(Protocol):
     async def collect(self, now: datetime, expires_at: datetime | None = None) -> None:
         """Fetch a signal and store it as collected at `now`.
 
-        It is recorded as expiring at `expires_at`, or never if that is `None`.
+        It is recorded as expiring at `expires_at`. If that is `None` it never expires,
+        except the entry's leagues, which then expire as `store_entry_leagues` says.
         """
 
 
@@ -126,14 +127,6 @@ class _RowsCollector(_FplCollector):
             for row in rows:
                 session.merge(row)
             self._mark_collected(session, now, expires_at)
-
-
-def stored_current_and_next(
-    session: Session, now: datetime
-) -> dict[CurrentOrNext, Gameweek]:
-    """The current and the next of the stored gameweeks at `now`."""
-    gameweeks = session.scalars(select(Gameweek)).all()
-    return dict(current_and_next(gameweeks, now))
 
 
 def _my_team_gameweek(
@@ -252,7 +245,7 @@ class LivePointsCollector(_RowsCollector):
 
     def _read_stored(self, now: datetime) -> tuple[Gameweek | None, set[int]]:
         """The current gameweek at `now`, and the IDs of the stored players."""
-        with self._session_factory() as session:
+        with self._session_factory.begin() as session:
             gameweek = stored_current_and_next(session, now).get("current")
             player_ids = set(session.scalars(select(Player.id)))
         return gameweek, player_ids
@@ -432,7 +425,7 @@ class MyTeamCollector(_FplCollector):
         self, now: datetime, signed_in: bool
     ) -> tuple[int | None, Gameweek | None]:
         """The connected entry, and the gameweek that its team is read by at `now`."""
-        with self._session_factory() as session:
+        with self._session_factory.begin() as session:
             entry_id = connected_entry_id(session)
             return entry_id, _my_team_gameweek(session, now, signed_in)
 
@@ -495,7 +488,7 @@ class LeagueStandingsCollector(_FplCollector):
         await run_in_threadpool(self._store, selection, results, now, expires_at)
 
     def _read_selection(self) -> Selection:
-        with self._session_factory() as session:
+        with self._session_factory.begin() as session:
             return current_selection(session)
 
     def _store(
@@ -559,7 +552,7 @@ class RivalChipsCollector(_FplCollector):
 
     def _read_rivals(self) -> tuple[Selection, list[int]]:
         """The selection, and the entries of the selected league's rivals."""
-        with self._session_factory() as session:
+        with self._session_factory.begin() as session:
             selection = current_selection(session)
             query = select(Rival.entry_id).where(Rival.league_id == selection.league_id)
             return selection, list(session.scalars(query))

@@ -274,15 +274,58 @@ The application runs one APScheduler `AsyncIOScheduler` inside its single Uvicor
 
 Schedules are declared in code, in `register_jobs` in `backend/app/scheduler/jobs.py`, and recreated in memory at every start, so a schedule added while the application runs is gone after a restart.
 
-One job checks every minute, first a minute after the start, and collects FPL's gameweeks, clubs and players, then its fixtures, and then the clubs' set-piece notes, each when it was never collected or has outlived its age limit: 24 hours for the notes, 30 minutes for the others, and 5 minutes for the gameweeks, clubs, players and fixtures from 2 hours before a deadline until it. The job also collects the players' points in the current gameweek, with an age limit of 2 minutes while one of its matches is in play, from its kick-off time until it is provisionally finished, and of 30 minutes otherwise. Once FPL has checked the gameweek's data, the points are collected once more, whatever their age, and then no more: their row has no expiry. Points fetched before the current gameweek's deadline are an earlier gameweek's, so a new current gameweek's points are collected at once. Without a current gameweek, as before the first deadline, the points are neither requested nor recorded. Nor is the team without the gameweek it is read by: the next one while the sign-in works (stored, not lapsed, and a vault that is ready), and otherwise the current one, for its public picks. While an entry is connected, the job then collects the entry's private classic leagues, its team, the standings of the selected league and the chips its rivals have played, in that order, each with an age limit of 1 hour, and of 5 minutes from 2 hours before a deadline until it. Without a connected entry none of these four is requested or recorded, and without a selected league neither the standings nor the chips are. A collection that succeeds clears its earlier failure and records when its data expires, if it does. One that fails keeps what is stored, is recorded as failed on its collection (`GET /api/sync/collectors`), is logged at `error` with its traceback by the `app.sync.runner` logger, and is tried again at the next check. It does not stop the collections after it, although neither the fixtures nor the notes can be stored until the clubs are. Neither a failure nor a pause is recorded on one of the entry's four collections if the entry is disconnected or replaced before it is written, nor on the standings or the chips if another league is selected by then.
+### Collecting FPL's data
+
+One job checks every minute, first a minute after the start. In this order, it collects whatever was never collected or has outlived its age limit:
+
+| Collection | Data | Age limit | From 2 hours before a deadline until it |
+| --- | --- | --- | --- |
+| `bootstrap-static` | The gameweeks, clubs and players | 30 minutes | 5 minutes |
+| `fixtures` | The fixtures | 30 minutes | 5 minutes |
+| `set-piece-notes` | The clubs' set-piece notes | 24 hours | 24 hours |
+| `live-points` | The players' points in the current gameweek | 2 minutes while one of its matches is in play, and otherwise 30 minutes | No different |
+| `entry-leagues` | The connected entry's private classic leagues | 1 hour | 5 minutes |
+| `my-team` | The connected entry's team | 1 hour | 5 minutes |
+| `league-standings` | The standings of the selected league | 1 hour | 5 minutes |
+| `rival-chips` | The chips that the entry's rivals in that league have played | 1 hour | 5 minutes |
+
+A collection that does not apply is neither requested nor recorded:
+
+- The last four apply only while an entry is connected, and the standings and the chips only while a league is selected too.
+- The points apply only while there is a current gameweek, so not before the first deadline.
+- The team applies only while the gameweek it is read by exists. That is the next one while the sign-in works (stored, not lapsed, and a vault that is ready), and otherwise the current one, for its public picks.
+
+The points follow the matches of their gameweek:
+
+- A match is in play from its kick-off time until it is provisionally finished.
+- Once FPL has checked the gameweek's data, the points are collected once more, whatever their age, and then no more: their row has no expiry.
+- Points fetched before the current gameweek's deadline are an earlier gameweek's, so a new current gameweek's points are collected at once.
+
+`GET /api/sync/collectors` lists what became of each collection:
+
+- One that succeeds clears its earlier failure and records when its data expires, if it does.
+- One that fails keeps what is stored, is recorded as failed, is logged at `error` with its traceback by the `app.sync.runner` logger, and is tried again at the next check. It does not stop the collections after it, although neither the fixtures nor the notes can be stored until the clubs are.
+- Neither a failure nor a pause is recorded on one of the entry's four collections if the entry is disconnected or replaced before it is written, nor on the standings or the chips if another league is selected by then.
+
+### Pausing while FPL updates the game
 
 When FPL answers that it is updating the game, syncing pauses for 5 minutes from that answer. No sync requests anything from FPL then: what it was to collect, the collection that got the answer included, keeps its data and is recorded as paused, and is collected at the first check after the pause, whatever its age. The pause is logged once, at `warning`, and is forgotten at a restart.
 
-A second job runs at 09:01 UK time every day. On the morning after the last match of the current gameweek, by the stored kick-off times, it collects all of the above whatever their age, the final points included, and on other mornings it does nothing. A collection that fails in this run is recorded and logged in the same way, and the first job tries it again at each check until it succeeds, although its data is young, after a restart too. One that a pause held back is collected at the first check after the pause.
+### Collecting everything
 
-`POST /api/sync` collects all of the above on request, whatever its age, and answers with the collections as `GET /api/sync/collectors` lists them.
+Two things collect all that applies, whatever its age, the final points included:
 
-No two syncs run at once. A scheduled one that falls due while another is running is skipped, without requesting or recording anything. When the 09:01 run is skipped on a morning on which it had everything to collect, the next check collects all of it instead, once; a restart forgets this. A request made while another sync is running waits for it to finish, requesting nothing meanwhile, then collects everything, and is answered when that is done.
+- A second job, at 09:01 UK time on the morning after the last match of the current gameweek, by the stored kick-off times. It runs every day, and on other mornings it does nothing. A collection that fails in this run is recorded and logged in the same way, and the first job tries it again at each check until it succeeds, although its data is young, after a restart too. One that a pause held back is collected at the first check after the pause.
+- `POST /api/sync`, on request. It answers with the collections as `GET /api/sync/collectors` lists them.
+
+### One sync at a time
+
+No two syncs run at once:
+
+- A scheduled one that falls due while another is running is skipped, without requesting or recording anything. When the 09:01 run is skipped on a morning on which it had everything to collect, the next check collects all of it instead, once; a restart forgets this.
+- A request made while another sync is running waits for it to finish, requesting nothing meanwhile, then collects everything, and is answered when that is done.
+
+### Keeping the FPL sign-in
 
 Another job runs every five minutes, first five minutes after the start, and refreshes the FPL sign-in's access token once it expires within ten minutes. Without a working sign-in (none stored, lapsed, or a vault that is not ready) it does nothing. A refresh that fails is logged at `warning` by the `app.auth.keep_alive` logger, leaves the stored sign-in as it is, and is tried again at the next run; one that FPL refuses with `invalid_grant` lapses the sign-in instead.
 
