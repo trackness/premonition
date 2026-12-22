@@ -308,7 +308,8 @@ def test_a_caller_is_given_a_valid_access_token_or_told_why_there_is_none(
     given,
     sends,
 ):
-    # Before `app`, whose settings are read once.
+    # `session_factory` has built `app`: the key takes effect because the settings cache
+    # is cleared before `TestClient(app)` starts the lifespan.
     if ready:
         request.getfixturevalue("master_key")
         get_settings.cache_clear()
@@ -348,3 +349,30 @@ def test_a_caller_is_given_a_valid_access_token_or_told_why_there_is_none(
             assert response.status_code == 409
             assert response.json()["detail"] == "SIGN_IN_EXPIRED"
             assert not offline_fpl.requests
+
+
+@pytest.mark.parametrize("entry", [False, True], ids=["no-row", "entry-without-tokens"])
+def test_a_manual_refresh_without_a_sign_in_answers_that_nobody_is_signed_in(
+    master_key, app, session_factory, offline_fpl, entry
+):
+    if entry:
+        # Connected by its public ID only.
+        with session_factory.begin() as session:
+            session.add(
+                FplCredential(
+                    id=1,
+                    entry_id=1234,
+                    updated_at=datetime(2027, 3, 13, 7, 0, tzinfo=UTC),
+                )
+            )
+
+    # An unhandled exception is then answered, as a server does it.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/api/auth/refresh")
+
+    assert response.status_code == 409
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["detail"] == "NOT_SIGNED_IN"
+    declared = app.openapi()["paths"]["/api/auth/refresh"]["post"]["responses"]
+    assert "409" in declared
+    assert not offline_fpl.requests
