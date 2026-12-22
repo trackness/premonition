@@ -10,7 +10,7 @@ from app.db import ReadSessionDep
 from app.domain.rules.season_2026_27 import GameweekStatus, gameweek_status
 from app.fpl.freshness import Collection, current_time, is_stale
 from app.fpl.models import Gameweek
-from app.sync.models import CollectorSnapshot
+from app.sync.models import CollectorSnapshot, CollectorStatus
 
 router = APIRouter(prefix="/api/fpl", tags=["fpl"])
 
@@ -41,6 +41,7 @@ class CollectedOut[Item](BaseModel):
     items: list[Item]
     fetched_at: AwareDatetime | None
     stale: bool
+    note: str | None
 
 
 def collection_state(session: Session, fetched_at: datetime | None) -> CollectionState:
@@ -76,4 +77,8 @@ def list_gameweeks(
             GAMEWEEKS_TTL,
             GAMEWEEKS_DEADLINE_TTL,
         ),
+        note="The last refresh from FPL failed."
+        if snapshot
+        and snapshot.status in (CollectorStatus.FAILED, CollectorStatus.PAUSED)
+        else None,
     )
