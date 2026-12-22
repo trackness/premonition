@@ -101,7 +101,7 @@ Request validation failures return 422 with the detail `Request validation faile
 }
 ```
 
-An outbound call that fails, and that the application lets propagate, returns 504 (Gateway Timeout) when it timed out and 502 (Bad Gateway) otherwise, with no upstream details in the body.
+An outbound call that fails, and that the application lets propagate, returns 504 (Gateway Timeout) when it timed out and 502 (Bad Gateway) otherwise, with no upstream details in the body. When FPL answers a request with a 503 or an HTML page, which means that it is updating the game, the request is not sent again, and an application that lets this propagate returns 503 (Service Unavailable) with the detail `FPL_GAME_UPDATING`.
 
 ## Deployment
 
