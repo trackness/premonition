@@ -33,6 +33,10 @@ class GameweekOut(BaseModel):
         return gameweek_status(self.data_checked)
 
 
+class CurrentOrNextGameweekOut(GameweekOut):
+    which: Literal["current", "next"]
+
+
 CollectionState = Literal["not_synced", "not_collected", "ok"]
 
 
@@ -85,4 +89,11 @@ def list_gameweeks(
             GAMEWEEKS_DEADLINE_TTL,
         ),
         note=refresh_note(snapshot),
+    )
+
+
+@router.get("/gameweeks/current-and-next")
+def list_current_and_next_gameweeks() -> CollectedOut[CurrentOrNextGameweekOut]:
+    return CollectedOut(
+        state="not_synced", items=[], fetched_at=None, stale=False, note=None
     )
