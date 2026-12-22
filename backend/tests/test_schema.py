@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from enum import StrEnum
 from typing import Any
 
 import pytest
@@ -59,6 +60,14 @@ TABLES = {
 
 
 T = "2026-08-01T00:00:00+00:00"
+
+
+class SquadSource(StrEnum):
+    """Where a squad snapshot comes from: the signed-in `my-team`, or the public picks."""
+
+    MY_TEAM = "my_team"
+    PUBLIC = "public"
+
 
 # A minimal valid row of each table.
 ROWS: dict[str, dict[str, Any]] = {
@@ -392,11 +401,14 @@ def test_free_transfers_stay_within_zero_to_five(model_engine, parents, free_tra
         ("scheduled_rule", "action", RuleAction),
         ("solve_run", "status", SolveStatus),
         ("squad_snapshot", "active_chip", Chip),
+        ("squad_snapshot", "source", SquadSource),
     ],
 )
 def test_enum_columns_accept_exactly_their_values(
     model_engine, parents, table, column, enum
 ):
+    columns = inspect(model_engine).get_columns(table)
+    assert column in {found["name"] for found in columns}
     # Each write starts from an empty table: the parents hold a league with the
     # minimal row's id.
     empty = text(f"DELETE FROM {table}")
