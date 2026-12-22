@@ -12,6 +12,7 @@ from tests.auth.test_router import (
     made_up_jwt,
     master_key,  # noqa: F401 (a fixture, requested by name)
     sign_in_payload,
+    stored_row,
 )
 
 
@@ -137,3 +138,46 @@ def test_an_import_that_fpl_answers_in_an_unexpected_shape_fails_as_fpls(
         if "exception" in record
     ]
     assert "the me answer failed validation" in messages
+
+
+@pytest.mark.usefixtures("master_key")
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+@pytest.mark.parametrize(
+    ("stored_entry", "tokens", "refused"),
+    # FPL confirms the imported sign-in as that of entry 90000001.
+    [(1234, True, True), (1234, False, False), (None, True, False)],
+    ids=["working-sign-in", "entry-without-tokens", "tokens-without-an-entry"],
+)
+def test_only_a_stored_sign_in_of_another_entry_refuses_an_import(
+    client, session_factory, offline_fpl, fpl, stored_entry, tokens, refused
+):
+    vault = Vault.from_secrets([KEY])
+    moment = datetime(2026, 3, 13, 14, 50, tzinfo=UTC)
+    with session_factory.begin() as session:
+        earlier = FplCredential(id=1, entry_id=stored_entry, updated_at=moment)
+        # Without tokens, the entry was connected by its public ID only.
+        if tokens:
+            earlier.oidc_authority = "https://account.premierleague.com/earlier-as"
+            earlier.oidc_client_id = "earlier-client"
+            earlier.access_token = vault.encrypt("earlier-access-token")
+            earlier.refresh_token = vault.encrypt("earlier-refresh-token")
+            earlier.expires_at = moment
+        session.add(earlier)
+    before = stored_row(session_factory)
+    access_token = made_up_jwt()
+    offline_fpl.answer(f"{FPL_API}me/", httpx2.Response(200, json=fpl("me")))
+
+    response = client.post("/api/auth/import", json=sign_in_payload(access_token))
+
+    if refused:
+        assert response.status_code == 409
+        assert response.json()["detail"] == "ANOTHER_ENTRY_CONNECTED"
+        assert stored_row(session_factory) == before
+        return
+    assert response.status_code == 200
+    status = client.get("/api/auth/status").json()
+    assert status["entry_id"] == 90000001
+    assert status["sign_in_status"] == "SIGNED_IN"
+    with session_factory() as session:
+        credential = session.get_one(FplCredential, 1)
+    assert vault.decrypt(credential.access_token) == access_token

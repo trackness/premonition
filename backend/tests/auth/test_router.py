@@ -117,18 +117,33 @@ def test_auth_status_reports_the_stored_fingerprint_on_a_key_mismatch(
 FPL_API = "https://fantasy.premierleague.com/api/"
 
 
+def stored_row(session_factory) -> dict | None:
+    """Every column of the stored sign-in, or `None` without one."""
+    with session_factory() as session:
+        credential = session.get(FplCredential, 1)
+        return credential and {
+            column.key: getattr(credential, column.key)
+            for column in FplCredential.__table__.columns
+        }
+
+
 @pytest.mark.parametrize("master_key", [KEY], indirect=True)
-@pytest.mark.parametrize("lapsed", [False, True], ids=["first-import", "after-a-lapse"])
-def test_importing_a_sign_in_that_fpl_confirms_connects_the_entry(
-    master_key, client, session_factory, offline_fpl, fpl, lapsed
+@pytest.mark.parametrize(
+    "lapsed_entry",
+    # FPL confirms the imported sign-in as that of entry 90000001.
+    [None, 90000001, 1234],
+    ids=["first-import", "after-a-lapse", "after-another-entrys-lapse"],
+)
+def test_importing_a_confirmed_sign_in_connects_its_entry_unless_another_is_stored(
+    master_key, logs, client, session_factory, offline_fpl, fpl, lapsed_entry
 ):
     vault = Vault.from_secrets([KEY])
-    if lapsed:
+    if lapsed_entry:
         with session_factory.begin() as session:
             session.add(
                 FplCredential(
                     id=1,
-                    entry_id=1234,
+                    entry_id=lapsed_entry,
                     oidc_authority="https://account.premierleague.com/earlier-as",
                     oidc_client_id="earlier-client",
                     access_token=vault.encrypt("earlier-access-token"),
@@ -148,6 +163,7 @@ def test_importing_a_sign_in_that_fpl_confirms_connects_the_entry(
     }
     access_token = jwt.encode(claims, "made-up-signing-key-" * 2, algorithm="HS256")
     offline_fpl.answer(f"{FPL_API}me/", httpx2.Response(200, json=fpl("me")))
+    before = stored_row(session_factory)
 
     # As `oidc-client-ts` keeps a signed-in user in the browser's storage.
     response = client.post(
@@ -166,6 +182,18 @@ def test_importing_a_sign_in_that_fpl_confirms_connects_the_entry(
             },
         },
     )
+
+    # The user has to disconnect before another entry can be connected.
+    if lapsed_entry == 1234:
+        assert response.status_code == 409
+        assert response.headers["content-type"] == "application/problem+json"
+        assert response.json()["detail"] == "ANOTHER_ENTRY_CONNECTED"
+        assert stored_row(session_factory) == before
+        shown = response.text + str(logs())
+        secrets = ["made-up-id-token", "made-up-refresh-token"]
+        for part in [*secrets, *access_token.split(".")]:
+            assert part not in shown
+        return
 
     assert response.status_code == 200
     assert response.json()["entry_id"] == 90000001
