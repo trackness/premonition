@@ -96,6 +96,11 @@ def test_credentials_in_fields_are_redacted_at_any_depth(logs):
             },
         ),
         "attempts": [{"Authorization": "Bearer SENTINEL"}],
+        "by_status": {
+            200: 3,
+            "cookie": "session=SENTINEL",
+            401: {"refresh_token": "SENTINEL"},
+        },
     }
     original = copy.deepcopy(fields)
     with structlog.contextvars.bound_contextvars(set_cookie="session=SENTINEL"):
@@ -126,12 +131,24 @@ def test_credentials_in_fields_are_redacted_at_any_depth(logs):
             }
         ],
         "attempts": [{"Authorization": "REDACTED"}],
+        "by_status": {
+            "200": 3,
+            "cookie": "REDACTED",
+            "401": {"refresh_token": "REDACTED"},
+        },
     }
-    # The instrumented application adds the ids of the trace to every record.
-    standard_keys = LOG_KEYS | {"otelTraceID", "otelSpanID"}
+    # The instrumented application adds these to records.
+    standard_keys = LOG_KEYS | {
+        "otelTraceID",
+        "otelSpanID",
+        "otelServiceName",
+        "otelTraceSampled",
+    }
+    # OpenTelemetry also warns about a key that is not a string.
     ours, library = [
         {name: value for name, value in record.items() if name not in standard_keys}
         for record in logs()
+        if record["logger"] in ("app.example", "library")
     ]
     assert ours == {**redacted, "Id_Token": "REDACTED"}
     assert library == redacted
