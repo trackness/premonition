@@ -454,6 +454,41 @@ def test_redacting_fields_leaves_the_message_of_a_record_as_written(
     ] == written
 
 
+def test_debug_logs_carry_no_header_of_an_outbound_request(
+    telemetry_app, otlp_receiver
+):
+    server = telemetry_app(
+        OTEL_EXPORTER_OTLP_ENDPOINT=otlp_receiver.url, LOG_LEVEL="debug"
+    )
+    answer = httpx2.get(
+        f"{server.url}/api/test/debug-outbound",
+        headers={"url": f"{server.url}/api/test/issue-credentials"},
+    )
+    assert answer.status_code == 200
+    stdout = server.stop()
+
+    headers = ("SENTINEL", "operator-secret")
+    assert not [line for line in stdout if any(text in str(line) for text in headers)]
+    assert not [
+        record
+        for record in otlp_receiver.log_records()
+        if any(text.encode() in record.SerializeToString() for text in headers)
+    ]
+    # Debug records without headers stay, the HTTP client's own included.
+    expected = (
+        "application detail",
+        "library detail",
+        "connect_tcp.started",
+        "start_tls.started",
+    )
+    for messages in (
+        [line["event"] for line in stdout],
+        [record.body.string_value for record in otlp_receiver.log_records()],
+    ):
+        for start in expected:
+            assert [message for message in messages if message.startswith(start)], start
+
+
 def test_the_server_stops_when_nothing_listens_at_the_endpoint(telemetry_app):
     with socket.socket() as closed:
         closed.bind(("127.0.0.1", 0))

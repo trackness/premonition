@@ -1,11 +1,14 @@
 """The application with a few routes that exercise its telemetry."""
 
+import contextlib
 import logging
 from typing import Annotated
 
+import httpcore2
 import httpx2
 import structlog
 from fastapi import APIRouter, FastAPI, Header, Response
+from httpcore2._trace import Trace
 from sqlalchemy import text
 
 from app.db import ReadSessionDep, SessionDep
@@ -67,6 +70,38 @@ async def issue_credentials(response: Response) -> None:
         ("X-Debug-Dump", "operator-secret"),
     ):
         response.headers.append(name, value)
+
+
+@router.get("/debug-outbound")
+async def debug_outbound(client: HttpClientDep, url: Annotated[str, Header()]) -> None:
+    log.debug("application detail")
+    logging.getLogger("library").debug("library detail")
+    await client.get(url)
+    # A header that h11 refuses, such as a token with a line break: its error quotes the value.
+    with contextlib.suppress(httpx2.LocalProtocolError):
+        await client.get(url, headers={"Authorization": "Bearer SENTINEL\n"})
+    # HTTP/2 and proxies need packages that are not installed, so these records are traced as httpcore2 does.
+    request = httpcore2.Request("GET", url)
+    async with Trace(
+        "receive_response_headers",
+        logging.getLogger("httpcore2.http2"),
+        request,
+        {"request": request, "stream_id": 1},
+    ) as trace:
+        trace.return_value = (
+            200,
+            [
+                (b"set-cookie", b"session=SENTINEL"),
+                (b"x-session-key", b"operator-secret"),
+            ],
+        )
+    async with Trace(
+        "start_tls",
+        logging.getLogger("httpcore2.proxy"),
+        request,
+        {"server_hostname": "proxied.test", "timeout": 5.0},
+    ):
+        pass
 
 
 @router.get("/log-credentials")
