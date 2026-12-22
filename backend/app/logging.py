@@ -57,8 +57,7 @@ def _redact_value(value: object) -> object:
     if isinstance(value, Mapping):
         return _redact_fields(value)
     if isinstance(value, (list, tuple)):
-        # A tuple, because the renderers expect `exc_info` to stay one.
-        return tuple(map(_redact_value, value))
+        return [_redact_value(item) for item in value]
     return value
 
 
