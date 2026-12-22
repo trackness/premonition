@@ -2,12 +2,12 @@ from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import AwareDatetime, BaseModel, ConfigDict, computed_field
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.db import ReadSessionDep
+from app.db import ReadSessionDep, SessionDep
 from app.domain.rules.season_2026_27 import GameweekStatus, gameweek_status
 from app.fpl.freshness import (
     Collection,
@@ -16,7 +16,9 @@ from app.fpl.freshness import (
     current_time,
     is_stale,
 )
+from app.fpl.leagues import selection_change
 from app.fpl.models import Gameweek, League
+from app.problems import error_responses
 from app.sync.models import CollectorSnapshot, CollectorStatus
 
 router = APIRouter(prefix="/api/fpl", tags=["fpl"])
@@ -169,3 +171,11 @@ def list_leagues(session: ReadSessionDep, now: NowDep) -> CollectedOut[LeagueOut
         LEAGUES_TTL,
         LEAGUES_DEADLINE_TTL,
     )
+
+
+@router.put("/leagues/{league_id}/selected", responses=error_responses(404, 422))
+def select_league(league_id: int, session: SessionDep) -> None:
+    with session.begin(), selection_change(session):
+        if session.get(League, league_id) is None:
+            raise HTTPException(404)
+        session.execute(update(League).values(selected=League.id == league_id))
