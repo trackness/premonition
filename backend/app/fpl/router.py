@@ -8,7 +8,13 @@ from sqlalchemy.orm import Session
 
 from app.db import ReadSessionDep
 from app.domain.rules.season_2026_27 import GameweekStatus, gameweek_status
-from app.fpl.freshness import Collection, current_time, is_stale
+from app.fpl.freshness import (
+    Collection,
+    CurrentOrNext,
+    current_and_next,
+    current_time,
+    is_stale,
+)
 from app.fpl.models import Gameweek
 from app.sync.models import CollectorSnapshot, CollectorStatus
 
@@ -16,6 +22,8 @@ router = APIRouter(prefix="/api/fpl", tags=["fpl"])
 
 GAMEWEEKS_TTL = timedelta(minutes=30)
 GAMEWEEKS_DEADLINE_TTL = timedelta(minutes=5)
+
+NowDep = Annotated[datetime, Depends(current_time)]
 
 
 class GameweekOut(BaseModel):
@@ -31,6 +39,10 @@ class GameweekOut(BaseModel):
     @property
     def status(self) -> GameweekStatus:
         return gameweek_status(self.data_checked)
+
+
+class CurrentOrNextGameweekOut(GameweekOut):
+    which: CurrentOrNext
 
 
 CollectionState = Literal["not_synced", "not_collected", "ok"]
@@ -62,9 +74,7 @@ def refresh_note(snapshot: CollectorSnapshot | None) -> str | None:
 
 
 @router.get("/gameweeks")
-def list_gameweeks(
-    session: ReadSessionDep, now: Annotated[datetime, Depends(current_time)]
-) -> CollectedOut[GameweekOut]:
+def list_gameweeks(session: ReadSessionDep, now: NowDep) -> CollectedOut[GameweekOut]:
     snapshot = session.get(CollectorSnapshot, Collection.BOOTSTRAP_STATIC)
     fetched_at = snapshot.fetched_at if snapshot else None
     gameweeks = (
@@ -85,4 +95,21 @@ def list_gameweeks(
             GAMEWEEKS_DEADLINE_TTL,
         ),
         note=refresh_note(snapshot),
+    )
+
+
+@router.get("/gameweeks/current-and-next")
+def list_current_and_next_gameweeks(
+    session: ReadSessionDep, now: NowDep
+) -> CollectedOut[CurrentOrNextGameweekOut]:
+    listed = list_gameweeks(session, now)
+    return CollectedOut(
+        state=listed.state,
+        items=[
+            CurrentOrNextGameweekOut(which=which, **gameweek.model_dump())
+            for which, gameweek in current_and_next(listed.items, now)
+        ],
+        fetched_at=listed.fetched_at,
+        stale=listed.stale,
+        note=listed.note,
     )

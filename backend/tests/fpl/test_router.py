@@ -340,6 +340,178 @@ def test_gameweeks_past_their_ttl_are_still_listed_marked_stale(
     ]
 
 
+def test_the_current_and_next_gameweeks_move_when_a_deadline_passes_without_a_sync(
+    app, client, session_factory
+):
+    with session_factory.begin() as session:
+        session.add_all(
+            Gameweek(
+                id=id,
+                name=f"Gameweek {id}",
+                deadline_time=datetime(2026, month, day, hour, minute, tzinfo=UTC),
+                # As the last sync, between the deadlines of 2 and 3, left them.
+                is_current=id == 2,
+                is_next=id == 3,
+                finished=id <= 2,
+                data_checked=id == 1,
+            )
+            for id, month, day, hour, minute in [
+                (1, 8, 15, 17, 30),
+                (2, 8, 22, 10, 0),
+                (3, 8, 29, 12, 15),
+                (4, 9, 5, 10, 45),
+            ]
+        )
+        session.add(
+            CollectorSnapshot(
+                name="bootstrap-static",
+                fetched_at=datetime(2026, 8, 24, 9, 30, tzinfo=UTC),
+                expires_at=None,
+                status=CollectorStatus.OK,
+                detail=None,
+            )
+        )
+
+    def answer_at(now):
+        app.dependency_overrides[current_time] = lambda: now
+        items = client.get("/api/fpl/gameweeks/current-and-next").json()["items"]
+        return sorted(
+            (item["which"], item["id"], item["deadline_time"], item["status"])
+            for item in items
+        )
+
+    deadline = datetime(2026, 8, 29, 12, 15, tzinfo=UTC)
+    second_before = deadline - timedelta(seconds=1)
+    answers = [answer_at(second_before)]
+    # Finished is not final: the status changes only once the data is checked.
+    with session_factory.begin() as session:
+        session.get_one(Gameweek, 2).data_checked = True
+    answers += [answer_at(second_before), answer_at(deadline)]
+
+    third = ("next", 3, "2026-08-29T12:15:00Z", "PROVISIONAL")
+    assert answers == [
+        [("current", 2, "2026-08-22T10:00:00Z", "PROVISIONAL"), third],
+        [("current", 2, "2026-08-22T10:00:00Z", "FINALIZED"), third],
+        [
+            ("current", 3, "2026-08-29T12:15:00Z", "PROVISIONAL"),
+            ("next", 4, "2026-09-05T10:45:00Z", "PROVISIONAL"),
+        ],
+    ]
+
+
+def test_the_current_and_next_gameweeks_are_chosen_by_deadline_not_by_id(
+    app, client, session_factory
+):
+    app.dependency_overrides[current_time] = lambda: datetime(
+        2026, 8, 25, 9, 0, tzinfo=UTC
+    )
+    with session_factory.begin() as session:
+        session.add_all(
+            Gameweek(
+                id=id,
+                name=f"Gameweek {id}",
+                deadline_time=datetime(2026, month, day, 10, 0, tzinfo=UTC),
+                is_current=False,
+                is_next=False,
+                finished=False,
+                data_checked=False,
+            )
+            # Rescheduled: on each side of now, the deadlines run against the ids.
+            for id, month, day in [(1, 8, 22), (2, 8, 15), (3, 9, 5), (4, 8, 29)]
+        )
+        session.add(
+            CollectorSnapshot(
+                name="bootstrap-static",
+                fetched_at=datetime(2026, 8, 24, 9, 30, tzinfo=UTC),
+                expires_at=None,
+                status=CollectorStatus.OK,
+                detail=None,
+            )
+        )
+    items = client.get("/api/fpl/gameweeks/current-and-next").json()["items"]
+    assert sorted((item["which"], item["id"]) for item in items) == [
+        ("current", 1),
+        ("next", 4),
+    ]
+
+
+def test_the_current_and_next_gameweeks_say_how_far_the_gameweeks_are_collected(
+    app, client, session_factory
+):
+    def stored(name, fetched_at, status=CollectorStatus.OK):
+        with session_factory.begin() as session:
+            session.merge(
+                CollectorSnapshot(
+                    name=name,
+                    fetched_at=fetched_at,
+                    expires_at=None,
+                    status=status,
+                    detail=None,
+                )
+            )
+
+    def answer_at(now):
+        app.dependency_overrides[current_time] = lambda: now
+        answer = client.get("/api/fpl/gameweeks/current-and-next").json()
+        return (
+            answer["state"],
+            sorted((item["which"], item["id"]) for item in answer["items"]),
+            answer["fetched_at"],
+            answer["stale"],
+            answer["note"],
+        )
+
+    def list_note():
+        return client.get("/api/fpl/gameweeks").json()["note"]
+
+    minute = timedelta(minutes=1)
+    fetched_at = datetime(2026, 8, 20, 9, 0, tzinfo=UTC)
+    answers = [answer_at(fetched_at)]
+    stored("set-piece-notes", datetime(2026, 8, 19, 9, 0, tzinfo=UTC))
+    answers.append(answer_at(fetched_at))
+
+    with session_factory.begin() as session:
+        session.add_all(
+            Gameweek(
+                id=id,
+                name=f"Gameweek {id}",
+                deadline_time=datetime(2026, 8, day, 10, 0, tzinfo=UTC),
+                is_current=id == 1,
+                is_next=id == 2,
+                finished=id == 1,
+                data_checked=id == 1,
+            )
+            for id, day in [(1, 15), (2, 22)]
+        )
+    stored("bootstrap-static", fetched_at)
+    answers += [
+        answer_at(fetched_at + 20 * minute),
+        answer_at(fetched_at + 31 * minute),
+    ]
+    # Within two hours of gameweek 2's deadline the TTL is 5 minutes.
+    refetched_at = datetime(2026, 8, 22, 8, 30, tzinfo=UTC)
+    stored("bootstrap-static", refetched_at)
+    answers.append(answer_at(refetched_at + 6 * minute))
+    stored("bootstrap-static", refetched_at, CollectorStatus.FAILED)
+    answers.append(answer_at(refetched_at + minute))
+    failed_note = list_note()
+    stored("bootstrap-static", refetched_at, CollectorStatus.PAUSED)
+    answers.append(answer_at(refetched_at + minute))
+    paused_note = list_note()
+
+    items = [("current", 1), ("next", 2)]
+    first, second = "2026-08-20T09:00:00Z", "2026-08-22T08:30:00Z"
+    assert answers == [
+        ("not_synced", [], None, False, None),
+        ("not_collected", [], None, False, None),
+        ("ok", items, first, False, None),
+        ("ok", items, first, True, None),
+        ("ok", items, second, True, None),
+        ("ok", items, second, False, failed_note),
+        ("ok", items, second, False, paused_note),
+    ]
+
+
 def test_gameweeks_note_only_their_own_failed_refresh_and_keep_their_last_good_items(
     app, client, session_factory
 ):
