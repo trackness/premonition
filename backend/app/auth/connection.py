@@ -13,7 +13,12 @@ from app.auth.keep_alive import sign_in_status, stored_credential
 from app.auth.models import FplCredential
 from app.auth.vault import Vault
 from app.fpl.client import FplClient
-from app.fpl.leagues import fetch_entry_leagues, store_entry_leagues
+from app.fpl.freshness import Collection
+from app.fpl.leagues import (
+    SELECTED_LEAGUE_COLLECTIONS,
+    fetch_entry_leagues,
+    store_entry_leagues,
+)
 from app.fpl.models import League
 from app.sync.models import CollectorSnapshot
 
@@ -89,7 +94,13 @@ def _forget_previous_entry(session: Session, stored: FplCredential) -> None:
     """Drop what is kept for the stored entry: none of it applies to another."""
     # The rivals go with their leagues.
     session.execute(delete(League))
-    session.execute(delete(CollectorSnapshot))
+    session.execute(
+        delete(CollectorSnapshot).where(
+            CollectorSnapshot.name.in_(
+                (Collection.MY_TEAM, *SELECTED_LEAGUE_COLLECTIONS)
+            )
+        )
+    )
     stored.cleared_league_name = None
 
 
