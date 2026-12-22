@@ -107,6 +107,7 @@ def test_gameweeks_report_provisional_until_data_is_checked(client, session_fact
         ],
         "fetched_at": "2026-08-23T09:30:00Z",
         "stale": ANY,
+        "note": None,
     }
 
 
