@@ -284,6 +284,58 @@ def test_the_refusal_of_an_access_token_that_is_no_jwt_says_why(master_key, clie
     assert error["detail"] == "The access token is not a JSON Web Token (JWT)."
 
 
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+@pytest.mark.parametrize(
+    ("sub", "aud", "refused"),
+    [
+        ("leaked-client", "leaked-client", True),
+        ("leaked-client", ["leaked-client"], True),
+        ("leaked-client", ["made-up-audience", "leaked-client"], True),
+        ("made-up-user", "made-up-user-audience", False),
+        ("made-up-user", ["made-up-user-audience", "made-up-audience"], False),
+        # Both claims are optional: without them, `me/` is left to decide.
+        (None, None, False),
+        ("made-up-user", None, False),
+        (None, "made-up-audience", False),
+    ],
+    ids=[
+        "audience-is-the-subject",
+        "only-audience-is-the-subject",
+        "one-audience-is-the-subject",
+        "subject-within-the-audience",
+        "subject-within-one-audience",
+        "neither-subject-nor-audience",
+        "no-audience",
+        "no-subject",
+    ],
+)
+def test_an_import_of_a_token_issued_to_its_own_audience_is_refused(
+    master_key, client, session_factory, offline_fpl, fpl, logs, sub, aud, refused
+):
+    # A claim given as `None` is left out of the token.
+    named = {"sub": sub, "aud": aud}
+    claims = {"client_id": "made-up-client"}
+    claims |= {name: value for name, value in named.items() if value is not None}
+    access_token = jwt.encode(claims, "made-up-signing-key-" * 2, algorithm="HS256")
+    offline_fpl.answer(f"{FPL_API}me/", httpx2.Response(200, json=fpl("me")))
+
+    response = client.post("/api/auth/import", json=sign_in_payload(access_token))
+
+    assert response.status_code == (422 if refused else 200)
+    if refused:
+        [error] = response.json()["errors"]
+        assert error["pointer"] == "#/value/access_token"
+        assert (
+            error["detail"] == "The access token does not belong to a signed-in user."
+        )
+        assert offline_fpl.requests == []
+        with session_factory() as session:
+            assert session.get(FplCredential, 1) is None
+        shown = response.text + str(logs())
+        for part in ["leaked-", *access_token.split(".")]:
+            assert part not in shown
+
+
 @pytest.mark.parametrize(
     "master_key", [None, "b" * 32], ids=["missing-key", "key-mismatch"], indirect=True
 )
