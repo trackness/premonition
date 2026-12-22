@@ -24,6 +24,7 @@ def master_key(monkeypatch, request):
     """The app starts under the parametrized key, if any: request this before `client`."""
     if request.param is not None:
         monkeypatch.setenv("PREMONITION_MASTER_KEY", request.param)
+    return request.param
 
 
 @pytest.mark.parametrize(
@@ -674,6 +675,58 @@ def test_a_manual_refresh_without_a_ready_vault_answers_a_declared_problem(
     assert response.headers["content-type"] == "application/problem+json"
     declared = app.openapi()["paths"]["/api/auth/refresh"]["post"]["responses"]
     assert "503" in declared
+
+
+@pytest.mark.parametrize(
+    "master_key", [None, "b" * 32], ids=["missing-key", "key-mismatch"], indirect=True
+)
+@pytest.mark.parametrize(
+    ("stored", "detail"),
+    [
+        (None, "NOT_SIGNED_IN"),
+        ("entry", "NOT_SIGNED_IN"),
+        ("lapsed", "SIGN_IN_EXPIRED"),
+    ],
+    ids=["no-row", "entry-without-tokens", "lapsed"],
+)
+def test_a_manual_refresh_with_nothing_to_refresh_says_why_without_a_ready_vault(
+    master_key, app, session_factory, offline_fpl, stored, detail
+):
+    vault = Vault.from_secrets([KEY])
+    with session_factory.begin() as session:
+        # An installation that has never had a key has no fingerprint of one.
+        if master_key or stored == "lapsed":
+            session.add(
+                VaultKey(id=1, key_fingerprint=key_fingerprint(KEY), created_at=LAPSED)
+            )
+        if stored == "entry":
+            # Connected by its public ID only.
+            session.add(FplCredential(id=1, entry_id=1234, updated_at=LAPSED))
+        if stored == "lapsed":
+            session.add(
+                FplCredential(
+                    id=1,
+                    entry_id=1234,
+                    oidc_authority=AUTHORITY,
+                    oidc_client_id="made-up-client",
+                    access_token=vault.encrypt("made-up-access-token"),
+                    refresh_token=vault.encrypt("made-up-refresh-token"),
+                    expires_at=LAPSED + timedelta(minutes=10),
+                    lapsed_at=LAPSED,
+                    updated_at=LAPSED,
+                )
+            )
+
+    # An unhandled exception is then answered, as a server does it.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/api/auth/refresh")
+
+    assert response.status_code == 409
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["detail"] == detail
+    declared = app.openapi()["paths"]["/api/auth/refresh"]["post"]["responses"]
+    assert "409" in declared
+    assert not offline_fpl.requests
 
 
 @pytest.mark.parametrize("master_key", [KEY], indirect=True)
