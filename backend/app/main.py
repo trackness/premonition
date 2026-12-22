@@ -11,6 +11,7 @@ from app.fixtures.router import router as fixtures_router
 from app.fpl.router import router as fpl_router
 from app.frontend import add_frontend
 from app.http_client import add_outbound_error_handlers
+from app.leagues.router import router as leagues_router
 from app.logging import configure_logging
 from app.notifications.router import router as notifications_router
 from app.problems import add_problem_details, error_responses
@@ -56,6 +57,7 @@ def create_app() -> FastAPI:
     app.include_router(execution_router)
     app.include_router(fixtures_router)
     app.include_router(fpl_router)
+    app.include_router(leagues_router)
     app.include_router(health.router)
     app.include_router(notifications_router)
     app.include_router(projections_router)

@@ -579,7 +579,7 @@
     "/api/fpl/leagues": {
       "get": {
         "tags": [
-          "fpl"
+          "leagues"
         ],
         "summary": "List Leagues",
         "operationId": "list_leagues",
@@ -610,7 +610,7 @@
     "/api/fpl/leagues/{league_id}/selected": {
       "put": {
         "tags": [
-          "fpl"
+          "leagues"
         ],
         "summary": "Select League",
         "operationId": "select_league",

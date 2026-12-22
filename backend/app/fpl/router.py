@@ -1,32 +1,25 @@
 from collections.abc import Callable
-from datetime import datetime, timedelta
-from typing import Literal
+from datetime import datetime
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
 from pydantic import AwareDatetime, BaseModel, ConfigDict, computed_field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.auth.models import FplCredential
-from app.db import ReadSessionDep, SessionDep
+from app.db import ReadSessionDep
 from app.domain.rules.season_2026_27 import GameweekStatus, gameweek_status
+from app.fpl.collected import CollectedOut, collected_out
 from app.fpl.freshness import (
-    ENTRY_DEADLINE_TTL,
-    ENTRY_TTL,
     GAMEWEEKS_DEADLINE_TTL,
     GAMEWEEKS_TTL,
     Collection,
     CurrentOrNext,
     NowDep,
     current_and_next,
-    is_stale,
     ttl_at,
 )
 from app.fpl.models import Gameweek
-from app.leagues.models import League
-from app.leagues.selection import choose_league
-from app.problems import error_responses
-from app.sync.models import CollectorSnapshot, CollectorStatus
+from app.sync.models import CollectorSnapshot
 
 router = APIRouter(prefix="/api/fpl", tags=["fpl"])
 
@@ -48,55 +41,6 @@ class GameweekOut(BaseModel):
 
 class CurrentOrNextGameweekOut(GameweekOut):
     which: CurrentOrNext
-
-
-CollectionState = Literal["not_synced", "not_collected", "ok"]
-
-
-class CollectedOut[Item](BaseModel):
-    state: CollectionState
-    items: list[Item]
-    fetched_at: AwareDatetime | None
-    stale: bool
-    note: str | None
-
-
-def collection_state(session: Session, fetched_at: datetime | None) -> CollectionState:
-    """The state of a collection last fetched at `fetched_at`."""
-    if fetched_at is not None:
-        return "ok"
-    any_fetched = select(CollectorSnapshot).where(
-        CollectorSnapshot.fetched_at.is_not(None)
-    )
-    return "not_collected" if session.scalar(any_fetched) else "not_synced"
-
-
-def refresh_note(snapshot: CollectorSnapshot | None) -> str | None:
-    """The note on a collection whose `collector_snapshot` row is `snapshot`."""
-    if snapshot and snapshot.status in (CollectorStatus.FAILED, CollectorStatus.PAUSED):
-        return "The last refresh from FPL failed."
-    return None
-
-
-def collected_out[Item](
-    session: Session,
-    snapshot: CollectorSnapshot | None,
-    items: list[Item],
-    now: datetime,
-    ttl: timedelta,
-) -> CollectedOut[Item]:
-    """The answer with the `items` of the collection whose row is `snapshot`.
-
-    They are stale once they have outlived `ttl`.
-    """
-    fetched_at = snapshot.fetched_at if snapshot else None
-    return CollectedOut(
-        state=collection_state(session, fetched_at),
-        items=items,
-        fetched_at=fetched_at,
-        stale=fetched_at is not None and is_stale(fetched_at, now, ttl),
-        note=refresh_note(snapshot),
-    )
 
 
 def gameweeks_out[Item](
@@ -136,44 +80,3 @@ def list_current_and_next_gameweeks(
             for which, gameweek in current_and_next(gameweeks, now)
         ],
     )
-
-
-class LeagueOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    name: str
-    member_count: int | None
-    entry_rank: int | None
-    selected: bool
-
-
-class LeaguesOut(CollectedOut[LeagueOut]):
-    # The selected league the entry has left, until the user chooses one.
-    cleared_league_name: str | None
-
-
-@router.get("/leagues")
-def list_leagues(session: ReadSessionDep, now: NowDep) -> LeaguesOut:
-    deadlines = session.scalars(select(Gameweek.deadline_time))
-    listed = collected_out(
-        session,
-        session.get(CollectorSnapshot, Collection.ENTRY_LEAGUES),
-        [
-            LeagueOut.model_validate(league)
-            for league in session.scalars(select(League).order_by(League.id))
-        ],
-        now,
-        ttl_at(now, deadlines, ENTRY_TTL, ENTRY_DEADLINE_TTL),
-    )
-    return LeaguesOut(
-        **listed.model_dump(),
-        cleared_league_name=session.scalar(select(FplCredential.cleared_league_name)),
-    )
-
-
-@router.put("/leagues/{league_id}/selected", responses=error_responses(404, 422))
-def select_league(league_id: int, session: SessionDep) -> None:
-    with session.begin():
-        if not choose_league(session, league_id):
-            raise HTTPException(404)
