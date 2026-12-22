@@ -66,9 +66,8 @@ async def _confirmed_entry(fpl: FplClient, access_token: str) -> int:
     return player.entry
 
 
-async def _store_connection(
+def _store_connection(
     session_factory: sessionmaker[Session],
-    lock: asyncio.Lock,
     now: datetime,
     leagues: list[dict[str, Any]],
     replacement: FplCredential,
@@ -78,27 +77,21 @@ async def _store_connection(
     If the stored entry is another, what is kept for it is dropped. Raises
     `AnotherEntryConnected` instead if its sign-in is stored.
     """
-
-    def store() -> FplCredential:
-        with session_factory.begin() as session:
-            stored = stored_credential(session)
-            if stored.entry_id != replacement.entry_id:
-                # An entry connected by its public ID only has no sign-in to protect.
-                if (
-                    sign_in_status(stored) != "NOT_SIGNED_IN"
-                    and stored.entry_id is not None
-                ):
-                    raise AnotherEntryConnected
-                # Nothing kept for another entry applies to this one.
-                _delete_collected_of_entry(session)
-                stored.cleared_league_name = None
-            credential = session.merge(replacement)
-            store_entry_leagues(session, leagues, now)
-            return credential
-
-    # A refresh in flight would otherwise store its outcome over this connection.
-    async with lock:
-        return await run_in_threadpool(store)
+    with session_factory.begin() as session:
+        stored = stored_credential(session)
+        if stored.entry_id != replacement.entry_id:
+            # An entry connected by its public ID only has no sign-in to protect.
+            if (
+                sign_in_status(stored) != "NOT_SIGNED_IN"
+                and stored.entry_id is not None
+            ):
+                raise AnotherEntryConnected
+            # Nothing kept for another entry applies to this one.
+            _delete_collected_of_entry(session)
+            stored.cleared_league_name = None
+        credential = session.merge(replacement)
+        store_entry_leagues(session, leagues, now)
+        return credential
 
 
 def _delete_collected_of_entry(session: Session, *also: Collection) -> None:
@@ -143,13 +136,16 @@ async def connect_signed_in_entry(
         updated_at=now,
         lapsed_at=None,
     )
-    return await _store_connection(session_factory, lock, now, leagues, signed_in)
+    # A refresh in flight would otherwise store its outcome over this sign-in.
+    async with lock:
+        return await run_in_threadpool(
+            _store_connection, session_factory, now, leagues, signed_in
+        )
 
 
 async def connect_public_entry(
     fpl: FplClient,
     session_factory: sessionmaker[Session],
-    lock: asyncio.Lock,
     now: datetime,
     entry_id: int,
 ) -> FplCredential:
@@ -159,7 +155,9 @@ async def connect_public_entry(
     """
     leagues = await fetch_entry_leagues(fpl, entry_id)
     public = FplCredential(id=1, entry_id=entry_id, updated_at=now)
-    return await _store_connection(session_factory, lock, now, leagues, public)
+    return await run_in_threadpool(
+        _store_connection, session_factory, now, leagues, public
+    )
 
 
 async def disconnect(

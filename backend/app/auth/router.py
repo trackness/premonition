@@ -165,12 +165,11 @@ async def connect_entry(
     fpl: FplClientDep,
     session_factory: SessionFactoryDep,
     vault: VaultDep,
-    lock: RefreshLockDep,
     now: NowDep,
 ) -> Connection:
     try:
         credential = await connect_public_entry(
-            fpl, session_factory, lock, now, entry.entry_id
+            fpl, session_factory, now, entry.entry_id
         )
     except httpx2.HTTPStatusError as error:
         if error.response.status_code != 404:
