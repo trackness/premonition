@@ -18,7 +18,7 @@ from app.fpl.leagues import (
     fetch_entry_leagues,
     store_entry_leagues,
 )
-from app.fpl.models import League
+from app.fpl.models import League, SquadSnapshot
 from app.sync.models import CollectorSnapshot
 
 ME_URL = "https://fantasy.premierleague.com/api/me/"
@@ -160,3 +160,21 @@ async def connect_public_entry(
     leagues = await fetch_entry_leagues(fpl, entry_id)
     public = FplCredential(id=1, entry_id=entry_id, updated_at=now)
     return await _store_connection(session_factory, lock, now, leagues, public)
+
+
+async def disconnect(session_factory: sessionmaker[Session]) -> None:
+    """Remove the connected entry, its sign-in and what was collected for it."""
+
+    def remove() -> None:
+        with session_factory.begin() as session:
+            _forget_previous_entry(session, stored_credential(session))
+            # These stay when another entry connects.
+            session.execute(delete(SquadSnapshot))
+            session.execute(
+                delete(CollectorSnapshot).where(
+                    CollectorSnapshot.name == Collection.ENTRY_LEAGUES
+                )
+            )
+            session.execute(delete(FplCredential))
+
+    await run_in_threadpool(remove)

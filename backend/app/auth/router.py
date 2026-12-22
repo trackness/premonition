@@ -20,6 +20,7 @@ from app.auth.connection import (
     SignInRefused,
     connect,
     connect_public_entry,
+    disconnect,
 )
 from app.auth.keep_alive import (
     NotSignedIn,
@@ -175,6 +176,11 @@ async def connect_entry(
     except AnotherEntryConnected:
         raise HTTPException(409, "ANOTHER_ENTRY_CONNECTED") from None
     return _connection(credential)
+
+
+@router.post("/disconnect", status_code=204)
+async def disconnect_entry(session_factory: SessionFactoryDep) -> None:
+    await disconnect(session_factory)
 
 
 @router.post("/refresh", responses=error_responses(409, 502, 503, 504))
