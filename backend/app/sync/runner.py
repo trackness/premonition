@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
@@ -58,14 +59,19 @@ _DEADLINE_TTLS = {
 _NO_PAUSE = datetime.min.replace(tzinfo=UTC)
 
 
-class SyncPause:
-    """The pause that all syncs of one application observe, kept between their runs."""
+class SyncGuard(asyncio.Lock):
+    """Held by the sync of one application that is running: no other runs meanwhile.
+
+    It also keeps what one sync leaves for the ones after it.
+    """
 
     # Until when no sync asks FPL for anything.
-    until: datetime = _NO_PAUSE
+    paused_until: datetime = _NO_PAUSE
+    # Whether a sync of everything was skipped: the next sync to run is then one.
+    everything_skipped: bool = False
 
 
-SyncPauseDep = Annotated[SyncPause, Depends(scope="lifespan")]
+SyncGuardDep = Annotated[SyncGuard, Depends(scope="lifespan")]
 
 
 def _current_gameweek(session: Session, now: datetime) -> Gameweek | None:
@@ -188,25 +194,44 @@ async def collect_due(
     fpl: FplClient,
     session_factory: sessionmaker[Session],
     clock: Callable[[], datetime],
-    pause: SyncPause,
+    guard: SyncGuard,
     *,
     everything: bool = False,
 ) -> None:
-    """Collect whichever of FPL's public data is due, or `everything` whatever its age."""
+    """Collect whichever of FPL's public data is due, or `everything` whatever its age.
+
+    Skipped while another sync runs.
+    """
+    if guard.locked():
+        guard.everything_skipped |= everything
+        return
+    async with guard:
+        everything = everything or guard.everything_skipped
+        guard.everything_skipped = False
+        await _collect(fpl, session_factory, clock, guard, everything)
+
+
+async def _collect(
+    fpl: FplClient,
+    session_factory: sessionmaker[Session],
+    clock: Callable[[], datetime],
+    guard: SyncGuard,
+    everything: bool,
+) -> None:
     now = clock()
     for collection, collector, ttl in _COLLECTORS:
         due, expires_at = await run_in_threadpool(
             _plan, session_factory, collection, now, ttl
         )
         if due or everything:
-            if now < pause.until:
+            if now < guard.paused_until:
                 await run_in_threadpool(_record_paused, session_factory, collection)
                 continue
             try:
                 factory = _completing(session_factory, expires_at)
                 await collector(fpl, factory).collect(now)
             except FplGameUpdating:
-                pause.until = clock() + UPDATING_PAUSE
+                guard.paused_until = clock() + UPDATING_PAUSE
                 logger.warning("sync paused: FPL is updating the game")
                 await run_in_threadpool(_record_paused, session_factory, collection)
             except Exception:
@@ -244,8 +269,8 @@ async def collect_after_lockdown(
     fpl: FplClient,
     session_factory: sessionmaker[Session],
     clock: Callable[[], datetime],
-    pause: SyncPause,
+    guard: SyncGuard,
 ) -> None:
     """Collect everything on the morning the current gameweek is locked down."""
     if await run_in_threadpool(_locked_down_today, session_factory, clock()):
-        await collect_due(fpl, session_factory, clock, pause, everything=True)
+        await collect_due(fpl, session_factory, clock, guard, everything=True)

@@ -2,6 +2,7 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from queue import Queue
+from threading import Event
 
 import httpx2
 import pytest
@@ -20,13 +21,18 @@ FPL_API = "https://fantasy.premierleague.com/api/"
 
 
 @contextmanager
-def running(app: FastAPI) -> Generator[Callable[..., None]]:
+def running(
+    app: FastAPI, finished: Queue | None = None
+) -> Generator[Callable[..., None]]:
     """The started application, as a function that runs the jobs due every minute.
 
     Given a time `at`, it runs instead the jobs whose schedules fire exactly then.
+    Given an event `until`, it returns once that is set and leaves the job running:
+    the end of the run then arrives in `finished`.
     """
     schedulers: list[AsyncIOScheduler] = []
-    finished = Queue()
+    if finished is None:
+        finished = Queue()
 
     def kept_scheduler() -> AsyncIOScheduler:
         scheduler = get_scheduler()
@@ -49,7 +55,12 @@ def running(app: FastAPI) -> Generator[Callable[..., None]]:
                 job.pause()
         assert due
 
-        def run(*, at: datetime | None = None, may_raise: bool = False) -> None:
+        def run(
+            *,
+            at: datetime | None = None,
+            may_raise: bool = False,
+            until: Event | None = None,
+        ) -> None:
             chosen = due
             if at is not None:
                 chosen = [
@@ -59,8 +70,11 @@ def running(app: FastAPI) -> Generator[Callable[..., None]]:
                 ]
             for job in chosen:
                 job.modify(next_run_time=datetime.now(UTC))
-                event = finished.get(timeout=10)
-                assert may_raise or event.exception is None
+                if until is None:
+                    event = finished.get(timeout=10)
+                    assert may_raise or event.exception is None
+                else:
+                    assert until.wait(timeout=10)
                 if job not in due:
                     job.pause()
 
@@ -812,6 +826,130 @@ def test_a_collection_that_failed_before_a_restart_is_tried_again_at_the_first_c
                 assert (row.status, row.fetched_at) == ("ok", lockdown + minute)
 
         assert requested_at(lockdown + 2 * minute, run) == set()
+
+
+@pytest.mark.parametrize(
+    ("full_sync_is_running", "morning", "picked_up"),
+    [
+        # A check falls due while the 09:01 sync is still running. What that sync
+        # collected has since grown old enough for the check after.
+        pytest.param(
+            True,
+            datetime(2026, 12, 22, 9, 1, tzinfo=UTC),
+            {"bootstrap-static/", "fixtures/"},
+            id="check-during-the-09:01-sync",
+        ),
+        # The 09:01 sync of the morning after gameweek 16 falls due during a check:
+        # everything is wanted, the final points included.
+        pytest.param(
+            False,
+            datetime(2026, 12, 22, 9, 1, tzinfo=UTC),
+            {
+                "bootstrap-static/",
+                "fixtures/",
+                "team/set-piece-notes/",
+                "event/16/live/",
+            },
+            id="09:01-sync-during-a-check",
+        ),
+        # A day later the 09:01 sync has nothing to collect.
+        pytest.param(
+            False,
+            datetime(2026, 12, 23, 9, 1, tzinfo=UTC),
+            set(),
+            id="09:01-sync-of-another-day-during-a-check",
+        ),
+    ],
+)
+def test_a_timed_sync_that_falls_due_while_another_runs_is_skipped_until_the_next_check(
+    app,
+    session_factory,
+    offline_fpl,
+    fpl,
+    logs,
+    full_sync_is_running,
+    morning,
+    picked_up,
+):
+    minute = timedelta(minutes=1)
+    now = morning - 2 * minute
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+    # FPL has checked the data of gameweek 16: its points are final.
+    bootstrap = fpl("bootstrap-static")
+    for event in bootstrap["events"]:
+        if event["id"] == 16:
+            event.update(finished=True, data_checked=True)
+    fixtures = fpl("fixtures")
+    for fixture in fixtures:
+        if fixture["event"] == 16:
+            fixture.update(started=True, finished_provisional=True)
+    for path, data in (("bootstrap-static/", bootstrap), ("fixtures/", fixtures)):
+        offline_fpl.answer(FPL_API + path, httpx2.Response(200, json=data))
+    notes_url = FPL_API + "team/set-piece-notes/"
+    paths = (
+        "bootstrap-static/",
+        "fixtures/",
+        "team/set-piece-notes/",
+        "event/16/live/",
+    )
+
+    def requested() -> set[str]:
+        urls = {str(request.url) for request in offline_fpl.requests}
+        offline_fpl.requests.clear()
+        return {url.removeprefix(FPL_API) for url in urls}.intersection(paths)
+
+    def rows() -> set[tuple[object, ...]]:
+        with session_factory() as session:
+            return {
+                (row.name, row.status, row.fetched_at, row.expires_at, row.detail)
+                for row in session.scalars(select(CollectorSnapshot))
+            }
+
+    finished = Queue()
+    with running(app, finished) as run:
+        run()
+        # The set-piece notes are due again, for the sync that is to be held up.
+        with session_factory.begin() as session:
+            session.get_one(CollectorSnapshot, "set-piece-notes").fetched_at = (
+                morning - timedelta(hours=25)
+            )
+        held = offline_fpl.hold(notes_url)
+        try:
+            if full_sync_is_running:
+                now = morning
+                run(at=morning, until=held.arrived)
+            else:
+                now = morning - minute
+                run(until=held.arrived)
+            # FPL answers any later request at once.
+            offline_fpl.hold(notes_url).release()
+            offline_fpl.requests.clear()
+            before = rows()
+
+            if full_sync_is_running:
+                now = morning + 31 * minute
+                run()
+                next_check = morning + 32 * minute
+            else:
+                now = morning
+                run(at=morning)
+                next_check = morning + minute
+            assert requested() == set()
+            assert rows() == before
+        finally:
+            held.release()
+        assert finished.get(timeout=10).exception is None
+        requested()
+
+        now = next_check
+        run()
+        assert requested() == picked_up
+
+        now = next_check + minute
+        run()
+        assert requested() == set()
+
+    assert [record for record in logs() if record["level"] == "error"] == []
 
 
 def test_live_points_are_collected_every_2_minutes_from_kickoff_until_full_time(
