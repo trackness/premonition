@@ -1,0 +1,44 @@
+from collections.abc import Callable
+from datetime import datetime
+
+from fastapi.concurrency import run_in_threadpool
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.fpl.client import FplClient
+from app.fpl.collector import BootstrapStaticCollector, FixturesCollector
+from app.fpl.freshness import Collection, is_stale
+from app.fpl.router import GAMEWEEKS_TTL
+from app.sync.models import CollectorSnapshot
+
+# In this order: fixtures refer to the gameweeks and clubs.
+_COLLECTORS = (
+    (Collection.BOOTSTRAP_STATIC, BootstrapStaticCollector),
+    (Collection.FIXTURES, FixturesCollector),
+)
+
+
+def _is_due(
+    session_factory: sessionmaker[Session], collection: Collection, now: datetime
+) -> bool:
+    with session_factory() as session:
+        fetched_at = session.scalar(
+            select(CollectorSnapshot.fetched_at).where(
+                CollectorSnapshot.name == collection
+            )
+        )
+    return fetched_at is None or is_stale(
+        fetched_at, now, (), GAMEWEEKS_TTL, GAMEWEEKS_TTL
+    )
+
+
+async def collect_due(
+    fpl: FplClient,
+    session_factory: sessionmaker[Session],
+    clock: Callable[[], datetime],
+) -> None:
+    """Collect whichever of FPL's public data is due."""
+    now = clock()
+    for collection, collector in _COLLECTORS:
+        if await run_in_threadpool(_is_due, session_factory, collection, now):
+            await collector(fpl, session_factory).collect(now)

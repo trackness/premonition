@@ -272,7 +272,7 @@ Keep `@opentelemetry/api` inside the range that the browser packages accept (1.1
 
 The application runs one APScheduler `AsyncIOScheduler` inside its single Uvicorn process, under `task dev` and in the container alike, whatever `WEB_CONCURRENCY` says. Do not add workers: each would run every scheduled job again.
 
-Schedules are declared in code, in `register_jobs` in `backend/app/scheduler/jobs.py`, and recreated in memory at every start, so a schedule added while the application runs is gone after a restart. The baseline declares no jobs.
+Schedules are declared in code, in `register_jobs` in `backend/app/scheduler/jobs.py`, and recreated in memory at every start, so a schedule added while the application runs is gone after a restart. One job checks every minute, first a minute after the start, and collects FPL's gameweeks, clubs and players, and then its fixtures, each when it was never collected or is more than 30 minutes old.
 
 ### Adding a job
 
