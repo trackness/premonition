@@ -1,7 +1,6 @@
 import subprocess
 import sys
 from datetime import UTC, datetime
-from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +31,7 @@ from app.fpl.models import (
     LeagueType,
     Player,
     SquadSnapshot,
+    SquadSource,
     Team,
 )
 from app.notifications.models import Severity, SinkKind
@@ -66,13 +66,6 @@ TABLES = {
 
 
 T = "2026-08-01T00:00:00+00:00"
-
-
-class SquadSource(StrEnum):
-    """Where a squad snapshot comes from: the signed-in `my-team`, or the public picks."""
-
-    MY_TEAM = "my_team"
-    PUBLIC = "public"
 
 
 # A minimal valid row of each table.
