@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import AsyncIterator, Generator
+from collections.abc import AsyncIterator, Callable, Generator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Annotated, Literal, cast
@@ -124,6 +124,17 @@ async def get_access_token(
             if _is_due(credential, now):
                 return await _redeem(fpl, session_factory, vault, now, credential)
     return vault.decrypt(cast(bytes, credential.access_token))
+
+
+async def keep_signed_in(
+    fpl: FplClient,
+    session_factory: sessionmaker[Session],
+    vault: Vault,
+    lock: asyncio.Lock,
+    clock: Callable[[], datetime],
+) -> None:
+    """The job that refreshes the access token when it comes due."""
+    await get_access_token(fpl, session_factory, vault, lock, clock())
 
 
 async def _redeem(

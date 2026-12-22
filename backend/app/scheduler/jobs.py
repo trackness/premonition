@@ -4,6 +4,8 @@ from typing import Annotated
 
 from fastapi import Depends
 
+from app.auth.keep_alive import RefreshLockDep, keep_signed_in
+from app.auth.vault import VaultDep
 from app.db import SessionFactoryDep
 from app.fpl.client import FplClientDep
 from app.fpl.freshness import current_time
@@ -24,6 +26,8 @@ def register_jobs(
     fpl: FplClientDep,
     session_factory: SessionFactoryDep,
     clock: ClockDep,
+    vault: VaultDep,
+    lock: RefreshLockDep,
 ) -> None:
     """Add the application's jobs here with `scheduler.add_job`; this runs at every startup.
 
@@ -34,4 +38,16 @@ def register_jobs(
         "interval",
         minutes=1,
         kwargs={"fpl": fpl, "session_factory": session_factory, "clock": clock},
+    )
+    scheduler.add_job(
+        keep_signed_in,
+        "interval",
+        minutes=5,
+        kwargs={
+            "fpl": fpl,
+            "session_factory": session_factory,
+            "vault": vault,
+            "lock": lock,
+            "clock": clock,
+        },
     )
