@@ -32,15 +32,15 @@ async def fetch_entry_leagues(
 
 @contextmanager
 def selection_change(session: Session) -> Generator[None]:
-    """Surround a write in `session` that may select a league.
+    """Surround a write in `session` that may change the selected league.
 
-    If it selects one where none was selected, the collections of the selected
-    league are deleted in the same transaction.
+    If it does, what was collected for the league selected before no longer
+    applies, and its collections are deleted in the same transaction.
     """
     selected_league = select(League.id).where(League.selected)
     selected_before = session.scalar(selected_league)
     yield
-    if selected_before is None and session.scalar(selected_league) is not None:
+    if session.scalar(selected_league) != selected_before:
         session.execute(
             delete(CollectorSnapshot).where(
                 CollectorSnapshot.name.in_(SELECTED_LEAGUE_COLLECTIONS)
