@@ -2,6 +2,7 @@ import io
 import json
 import logging
 
+import httpx2
 import pytest
 import structlog
 
@@ -66,3 +67,65 @@ def test_a_field_keeps_a_name_that_records_use(logs):
     structlog.get_logger("app.example").info("uploaded", filename="a.txt", size=3)
     (record,) = logs()
     assert (record["filename"], record["size"]) == ("a.txt", 3)
+
+
+def test_credentials_in_fields_are_redacted_at_any_depth(logs):
+    fields = {
+        "authorization": "Bearer SENTINEL",
+        "COOKIE": "session=SENTINEL",
+        "x_api_authorization": "Bearer SENTINEL",
+        "headers": httpx2.Headers(
+            [
+                ("Set-Cookie", "session=SENTINEL"),
+                ("Set-Cookie", "csrf=SENTINEL"),
+                ("X-API-Authorization", "Bearer SENTINEL"),
+                ("Content-Type", "application/json"),
+            ]
+        ),
+        "responses": (
+            {
+                "body": {
+                    "access_token": {"value": "SENTINEL"},
+                    "Refresh-Token": "SENTINEL",
+                    "id_token": "SENTINEL",
+                    "token_type": "Bearer",
+                    "access_token_expires_in": 28800,
+                    "detail": "no authorization header",
+                }
+            },
+        ),
+    }
+    with structlog.contextvars.bound_contextvars(set_cookie="session=SENTINEL"):
+        structlog.get_logger("app.example").bind(Id_Token="SENTINEL").info(
+            "token refused", **fields
+        )
+        logging.getLogger("library").info("token refused", extra=fields)
+    redacted = {
+        "set_cookie": "REDACTED",
+        "authorization": "REDACTED",
+        "COOKIE": "REDACTED",
+        "x_api_authorization": "REDACTED",
+        "headers": {
+            "set-cookie": "REDACTED",
+            "x-api-authorization": "REDACTED",
+            "content-type": "application/json",
+        },
+        "responses": [
+            {
+                "body": {
+                    "access_token": "REDACTED",
+                    "Refresh-Token": "REDACTED",
+                    "id_token": "REDACTED",
+                    "token_type": "Bearer",
+                    "access_token_expires_in": 28800,
+                    "detail": "no authorization header",
+                }
+            }
+        ],
+    }
+    ours, library = [
+        {name: value for name, value in record.items() if name not in LOG_KEYS}
+        for record in logs()
+    ]
+    assert ours == {**redacted, "Id_Token": "REDACTED"}
+    assert library == redacted
