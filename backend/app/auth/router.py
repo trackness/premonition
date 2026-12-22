@@ -1,8 +1,13 @@
+from typing import Annotated
+
+import jwt
 from fastapi import APIRouter, HTTPException
 from fastapi.concurrency import run_in_threadpool
-from pydantic import AwareDatetime, BaseModel, ConfigDict
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic_core import PydanticCustomError
 from sqlalchemy import select
 
+from app.auth.connection import connect
 from app.auth.keep_alive import (
     NotSignedIn,
     RefreshLockDep,
@@ -13,7 +18,7 @@ from app.auth.keep_alive import (
     stored_credential,
 )
 from app.auth.models import FplCredential, VaultKey
-from app.auth.vault import VaultDep, VaultStatus
+from app.auth.vault import Vault, VaultDep, VaultStatus
 from app.db import ReadSessionDep, SessionFactoryDep
 from app.fpl.client import FplClientDep
 from app.fpl.freshness import NowDep
@@ -49,6 +54,75 @@ class Refreshed(BaseModel):
     expires_at: AwareDatetime
 
 
+def _require_ready(vault: Vault) -> None:
+    """Answer 503 unless the vault can encrypt and decrypt."""
+    # Called by the handler, not a dependency: an invalid body is still a 422.
+    if vault.status is not VaultStatus.READY:
+        raise HTTPException(503)
+
+
+def _require_jwt(token: str) -> str:
+    try:
+        # Unverified: `me/` is what verifies the identity. A token that decodes is
+        # base64url and dots, so it can be sent as a header.
+        jwt.decode(token, options={"verify_signature": False})
+    except jwt.InvalidTokenError:
+        # PyJWT's message can quote the token.
+        # A `ValueError`'s message would be prefixed with "Value error, ".
+        raise PydanticCustomError(
+            "jwt", "The access token is not a JSON Web Token (JWT)."
+        ) from None
+    return token
+
+
+class StoredUser(BaseModel):
+    access_token: Annotated[str, AfterValidator(_require_jwt)]
+    refresh_token: str
+    expires_at: AwareDatetime
+
+
+class BrowserSignIn(BaseModel):
+    """A signed-in user as `oidc-client-ts` keeps it in the browser's storage."""
+
+    # `oidc.user:<authority>:<client_id>`
+    key: str = Field(pattern=r"^oidc\.user:.+:[^:/]+$")
+    value: StoredUser
+
+
+class Connection(BaseModel):
+    entry_id: int | None
+    sign_in_status: SignInStatus
+
+
+@router.post("/import", responses=error_responses(422, 502, 503, 504))
+async def import_sign_in(
+    sign_in: BrowserSignIn,
+    fpl: FplClientDep,
+    session_factory: SessionFactoryDep,
+    vault: VaultDep,
+    lock: RefreshLockDep,
+    now: NowDep,
+) -> Connection:
+    _require_ready(vault)
+    # The authority is a URL, with colons of its own.
+    authority, client_id = sign_in.key.removeprefix("oidc.user:").rsplit(":", 1)
+    credential = await connect(
+        fpl,
+        session_factory,
+        vault,
+        lock,
+        now,
+        authority,
+        client_id,
+        sign_in.value.access_token,
+        sign_in.value.refresh_token,
+        sign_in.value.expires_at,
+    )
+    return Connection(
+        entry_id=credential.entry_id, sign_in_status=sign_in_status(credential)
+    )
+
+
 @router.post("/refresh", responses=error_responses(409, 502, 503, 504))
 async def refresh_tokens(
     fpl: FplClientDep,
@@ -57,8 +131,7 @@ async def refresh_tokens(
     lock: RefreshLockDep,
     now: NowDep,
 ) -> Refreshed:
-    if vault.status is not VaultStatus.READY:
-        raise HTTPException(503)
+    _require_ready(vault)
     try:
         await get_access_token(fpl, session_factory, vault, lock, now)
     except SignInExpired:

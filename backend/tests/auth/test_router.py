@@ -1,11 +1,15 @@
+import asyncio
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs
 
 import httpx2
+import jwt
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
+from app.auth.keep_alive import get_refresh_lock
 from app.auth.models import FplCredential, VaultKey
 from app.auth.vault import Vault, key_fingerprint
 from app.fpl.freshness import current_time
@@ -108,6 +112,291 @@ def test_auth_status_reports_the_stored_fingerprint_on_a_key_mismatch(
         body = client.get("/api/auth/status").json()
     assert body["vault_status"] == "KEY_MISMATCH"
     assert body["key_fingerprint"] == key_fingerprint("a" * 32)
+
+
+FPL_API = "https://fantasy.premierleague.com/api/"
+
+
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+@pytest.mark.parametrize("lapsed", [False, True], ids=["first-import", "after-a-lapse"])
+def test_importing_a_sign_in_that_fpl_confirms_connects_the_entry(
+    master_key, client, session_factory, offline_fpl, fpl, lapsed
+):
+    vault = Vault.from_secrets([KEY])
+    if lapsed:
+        with session_factory.begin() as session:
+            session.add(
+                FplCredential(
+                    id=1,
+                    entry_id=1234,
+                    oidc_authority="https://account.premierleague.com/earlier-as",
+                    oidc_client_id="earlier-client",
+                    access_token=vault.encrypt("earlier-access-token"),
+                    refresh_token=vault.encrypt("earlier-refresh-token"),
+                    expires_at=PAST,
+                    lapsed_at=LAPSED,
+                    updated_at=LAPSED,
+                )
+            )
+    expires_at = datetime(2027, 3, 13, 23, 0, tzinfo=UTC)
+    claims = {
+        "iss": AUTHORITY,
+        "sub": "made-up-user",
+        "aud": "made-up-audience",
+        "client_id": "made-up-client",
+        "exp": int(expires_at.timestamp()),
+    }
+    access_token = jwt.encode(claims, "made-up-signing-key-" * 2, algorithm="HS256")
+    offline_fpl.answer(f"{FPL_API}me/", httpx2.Response(200, json=fpl("me")))
+
+    # As `oidc-client-ts` keeps a signed-in user in the browser's storage.
+    response = client.post(
+        "/api/auth/import",
+        json={
+            "key": f"oidc.user:{AUTHORITY}:made-up-client",
+            "value": {
+                "id_token": "made-up-id-token",
+                "session_state": None,
+                "access_token": access_token,
+                "refresh_token": "made-up-refresh-token",
+                "token_type": "Bearer",
+                "scope": "openid profile email offline_access",
+                "profile": {"sub": "made-up-user"},
+                "expires_at": int(expires_at.timestamp()),
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["entry_id"] == 90000001
+    assert response.json()["sign_in_status"] == "SIGNED_IN"
+    status = client.get("/api/auth/status").json()
+    assert status["entry_id"] == 90000001
+    assert status["sign_in_status"] == "SIGNED_IN"
+    # FPL was asked who holds this token: without it, `me/` names no entry.
+    assert any(
+        f"Bearer {access_token}"
+        in (r.headers.get("authorization"), r.headers.get("x-api-authorization"))
+        for r in offline_fpl.requests
+        if str(r.url) == f"{FPL_API}me/"
+    )
+    with session_factory() as session:
+        credential = session.get_one(FplCredential, 1)
+    assert credential.oidc_authority == AUTHORITY
+    assert credential.oidc_client_id == "made-up-client"
+    assert vault.decrypt(credential.access_token) == access_token
+    assert vault.decrypt(credential.refresh_token) == "made-up-refresh-token"
+    assert credential.expires_at == expires_at
+
+
+def made_up_jwt() -> str:
+    claims = {"sub": "made-up-user", "aud": "made-up-audience"}
+    return jwt.encode(claims, "made-up-signing-key-" * 2, algorithm="HS256")
+
+
+def sign_in_payload(access_token: str) -> dict:
+    return {
+        "key": f"oidc.user:{AUTHORITY}:made-up-client",
+        "value": {
+            "id_token": "leaked-id-token",
+            "access_token": access_token,
+            "refresh_token": "leaked-refresh-token",
+            "token_type": "Bearer",
+            "expires_at": 1804978800,
+        },
+    }
+
+
+def with_key(key):
+    return lambda payload: payload.update(key=key)
+
+
+def with_value(**fields):
+    return lambda payload: payload["value"].update(fields)
+
+
+def without(field):
+    return lambda payload: payload["value"].pop(field)
+
+
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+@pytest.mark.parametrize(
+    ("spoil", "pointer", "fpl_stays_unasked"),
+    [
+        (with_key(f"oidc.other:{AUTHORITY}:made-up-client"), "#/key", False),
+        (with_key(f"oidc.user:{AUTHORITY}"), "#/key", False),
+        (with_key(f"oidc.user:{AUTHORITY}:"), "#/key", False),
+        (with_key("oidc.user:made-up-client"), "#/key", False),
+        (without("access_token"), None, False),
+        (without("refresh_token"), None, False),
+        (without("expires_at"), None, False),
+        (with_value(access_token=[made_up_jwt()]), None, False),
+        (with_value(refresh_token=["leaked-refresh-token"]), None, False),
+        (with_value(expires_at="leaked-expiry"), None, False),
+        (with_value(access_token=made_up_jwt() + "\n"), None, True),
+        (with_value(access_token="leaked-not-a-jwt"), None, True),
+    ],
+    ids=[
+        "key-of-another-kind",
+        "key-without-a-client-id",
+        "key-with-an-empty-client-id",
+        "key-without-an-authority",
+        "no-access-token",
+        "no-refresh-token",
+        "no-expiry",
+        "access-token-not-a-string",
+        "refresh-token-not-a-string",
+        "expiry-not-a-number",
+        "access-token-ending-in-a-line-break",
+        "access-token-not-a-jwt",
+    ],
+)
+def test_a_refused_import_is_a_validation_error_that_leaks_no_token(
+    master_key, app, offline_fpl, fpl, logs, spoil, pointer, fpl_stays_unasked
+):
+    access_token = made_up_jwt()
+    payload = sign_in_payload(access_token)
+    spoil(payload)
+    offline_fpl.answer(f"{FPL_API}me/", httpx2.Response(200, json=fpl("me")))
+
+    # An unhandled exception is then answered and logged, as a server does it.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/api/auth/import", json=payload)
+
+    assert response.status_code == 422
+    assert response.headers["content-type"] == "application/problem+json"
+    if pointer:
+        assert pointer in [error["pointer"] for error in response.json()["errors"]]
+    if fpl_stays_unasked:
+        assert offline_fpl.requests == []
+    shown = response.text + str(logs())
+    for part in ["leaked-", *access_token.split(".")]:
+        assert part not in shown
+
+
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+def test_the_refusal_of_an_access_token_that_is_no_jwt_says_why(master_key, client):
+    response = client.post("/api/auth/import", json=sign_in_payload("leaked-not-a-jwt"))
+
+    [error] = response.json()["errors"]
+    assert error["pointer"] == "#/value/access_token"
+    # What the user reads, so whole: it names the value and repeats nothing of it.
+    assert error["detail"] == "The access token is not a JSON Web Token (JWT)."
+
+
+@pytest.mark.parametrize(
+    "master_key", [None, "b" * 32], ids=["missing-key", "key-mismatch"], indirect=True
+)
+def test_an_import_without_a_ready_vault_answers_a_problem_and_stores_nothing(
+    master_key, app, session_factory, offline_fpl, fpl
+):
+    with session_factory.begin() as session:
+        session.add(
+            VaultKey(
+                id=1,
+                key_fingerprint=key_fingerprint(KEY),
+                created_at=datetime.now(UTC),
+            )
+        )
+    offline_fpl.answer(f"{FPL_API}me/", httpx2.Response(200, json=fpl("me")))
+
+    # An unhandled exception is then answered, as a server does it.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/api/auth/import", json=sign_in_payload(made_up_jwt()))
+
+    # The vault is locked until the server is started with its key.
+    assert response.status_code == 503
+    assert response.headers["content-type"] == "application/problem+json"
+    with session_factory() as session:
+        assert session.get(FplCredential, 1) is None
+
+
+class WatchedLock(asyncio.Lock):
+    """Tells when someone has to wait for it."""
+
+    def __init__(self):
+        super().__init__()
+        self.waited_for = Future()
+
+    async def acquire(self):
+        if self.locked() and not self.waited_for.done():
+            self.waited_for.set_result(None)
+        return await super().acquire()
+
+
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+@pytest.mark.parametrize(
+    "refresh_answer",
+    [
+        httpx2.Response(
+            200,
+            json={
+                "access_token": "made-up-next-access-token",
+                "expires_in": 28800,
+                "refresh_token": "made-up-next-refresh-token",
+            },
+        ),
+        httpx2.Response(400, json={"error": "invalid_grant"}),
+    ],
+    ids=["refreshed", "refused"],
+)
+def test_an_import_during_a_refresh_is_what_stays_stored(
+    master_key, app, session_factory, offline_fpl, fpl, refresh_answer
+):
+    due = datetime(2027, 3, 13, 15, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: due
+    lock = WatchedLock()
+
+    async def watched_lock():
+        yield lock
+
+    app.dependency_overrides[get_refresh_lock] = watched_lock
+    vault = Vault.from_secrets([KEY])
+    with session_factory.begin() as session:
+        session.add(
+            FplCredential(
+                id=1,
+                oidc_authority=AUTHORITY,
+                oidc_client_id="made-up-client",
+                access_token=vault.encrypt("made-up-access-token"),
+                refresh_token=vault.encrypt("made-up-refresh-token"),
+                expires_at=due,
+                updated_at=due - timedelta(hours=8),
+            )
+        )
+    access_token = made_up_jwt()
+    offline_fpl.answer(f"{AUTHORITY}/token", refresh_answer, method="POST")
+    offline_fpl.answer(f"{FPL_API}me/", httpx2.Response(200, json=fpl("me")))
+    refresh_hold = offline_fpl.hold(f"{AUTHORITY}/token", "POST")
+    me_hold = offline_fpl.hold(f"{FPL_API}me/")
+
+    with TestClient(app) as client, ThreadPoolExecutor() as threads:
+        try:
+            refresh = threads.submit(client.post, "/api/auth/refresh")
+            assert refresh_hold.arrived.wait(5)
+            imported = threads.submit(
+                client.post, "/api/auth/import", json=sign_in_payload(access_token)
+            )
+            # FPL is asked while the refresh is still in flight: before the lock is taken.
+            assert me_hold.arrived.wait(5)
+            me_hold.release()
+            # The import now waits for the refresh, or has stored without waiting.
+            assert wait(
+                [imported, lock.waited_for], timeout=5, return_when=FIRST_COMPLETED
+            ).done
+        finally:
+            me_hold.release()
+            refresh_hold.release()
+        refresh.result(5)
+        response = imported.result(5)
+        status = client.get("/api/auth/status").json()
+
+    assert response.status_code == 200
+    assert status["sign_in_status"] == "SIGNED_IN"
+    with session_factory() as session:
+        credential = session.get_one(FplCredential, 1)
+    assert vault.decrypt(credential.access_token) == access_token
+    assert vault.decrypt(credential.refresh_token) == "leaked-refresh-token"
 
 
 @pytest.mark.parametrize("master_key", [KEY], indirect=True)
