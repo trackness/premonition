@@ -507,9 +507,9 @@ class LeagueStandingsCollector(_FplCollector):
         entry_id, league_id = selection
         if league_id is None:
             return
-        data = await self._read_json(STANDINGS_URL.format(league_id=league_id))
-        # The first page of the standings.
-        results = data["standings"]["results"][:50]
+        data = await self._read_json_if_any(STANDINGS_URL.format(league_id=league_id))
+        # The first page of the standings. A league that was deleted has none.
+        results = [] if data is None else data["standings"]["results"][:50]
         if entry_id is not None and entry_id not in [r["entry"] for r in results]:
             entry = await self._read_json(ENTRY_URL.format(entry_id=entry_id))
             results += _results_from_entry(entry, league_id)
