@@ -103,6 +103,27 @@ async def log_credentials() -> None:
     logging.getLogger("library").info("token refused", extra=fields)
 
 
+@router.get("/log-byte-names")
+async def log_byte_names() -> None:
+    fields = {
+        "entry_id": 3,
+        # Headers as `dict` makes them from ASGI's list, with names and values of bytes.
+        "headers": {
+            b"host": b"app.test",
+            b"cookie": b"session=SENTINEL",
+            b"authorization": b"Bearer SENTINEL",
+        },
+        "responses": [
+            {
+                b"Set-Cookie": b"session=SENTINEL",
+                b"X-API-Authorization": b"Bearer SENTINEL",
+            }
+        ],
+    }
+    log.info("headers read", **fields)
+    logging.getLogger("library").info("headers read", extra=fields)
+
+
 @router.get("/log")
 async def write_log() -> None:
     structlog.contextvars.bind_contextvars(tenant="t1")

@@ -1,3 +1,5 @@
+import contextlib
+import json
 import socket
 from urllib.parse import urlsplit
 
@@ -319,6 +321,61 @@ def test_exported_log_records_carry_no_credentials(telemetry_app, otlp_receiver)
         if b"SENTINEL" in request.message.SerializeToString()
     ]
     assert not [line for line in stdout if "SENTINEL" in str(line)]
+
+
+def as_text(value):
+    """Logged data with bytes, and the `b'...'` that stands for them, read as text."""
+    match value:
+        case dict():
+            return {as_text(name): as_text(item) for name, item in value.items()}
+        case list():
+            return [as_text(item) for item in value]
+        case bytes():
+            return value.decode()
+        case str() if value.startswith("b'") and value.endswith("'"):
+            return value[2:-1]
+        case "[REDACTED]":
+            return "REDACTED"
+        case _:
+            return value
+
+
+def test_credentials_under_names_of_bytes_are_redacted_in_every_log(
+    telemetry_app, otlp_receiver
+):
+    server = telemetry_app(OTEL_EXPORTER_OTLP_ENDPOINT=otlp_receiver.url)
+    httpx2.get(f"{server.url}/api/test/log-byte-names")
+    # A line that is not JSON must reach the assertions below; the server has stopped by then.
+    with contextlib.suppress(json.JSONDecodeError):
+        server.stop()
+    output = server.log.read_text()
+
+    redacted = {
+        "entry_id": 3,
+        "headers": {
+            "host": "app.test",
+            "cookie": "REDACTED",
+            "authorization": "REDACTED",
+        },
+        "responses": [{"Set-Cookie": "REDACTED", "X-API-Authorization": "REDACTED"}],
+    }
+    assert [
+        as_text({item.key: plain(item.value) for item in record.attributes})
+        for record in otlp_receiver.log_records()
+        if record.body.string_value == "headers read"
+    ] == [redacted] * 2
+    assert not [
+        request.path
+        for request in otlp_receiver.requests
+        if b"SENTINEL" in request.message.SerializeToString()
+    ]
+    assert "SENTINEL" not in output
+    lines = [json.loads(line) for line in output.splitlines()]
+    assert [
+        as_text({name: line.get(name) for name in redacted})
+        for line in lines
+        if line["event"] == "headers read"
+    ] == [redacted] * 2
 
 
 def test_the_server_stops_when_nothing_listens_at_the_endpoint(telemetry_app):
