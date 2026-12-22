@@ -442,6 +442,83 @@ def test_live_points_of_the_current_gameweek_are_stored_and_replaced(
     )
 
 
+def test_live_points_of_a_player_not_yet_stored_wait_for_bootstrap_static(
+    app, offline_fpl, fpl, session_factory
+):
+    before = fpl("bootstrap-static")
+    live = fpl("event-16-live")
+
+    # FPL adds a player under the next ID, and lists him in the running gameweek's
+    # live answer before he has played. He is like a recorded player of the same
+    # club who has not played at all.
+    entry_of = {e["id"]: e for e in live["elements"]}
+    unused = next(
+        e
+        for e in before["elements"]
+        if e["status"] == "a"
+        and not e["minutes"]
+        and not entry_of[e["id"]]["stats"]["minutes"]
+    )
+    added = max(e["id"] for e in before["elements"]) + 1
+    player = unused | {
+        "id": added,
+        "code": 9_999_999,
+        "opta_code": "p9999999",
+        "photo": "9999999.jpg",
+        "first_name": f"First{added}",
+        "second_name": f"Second{added}",
+        "web_name": f"Player{added}",
+        "team_join_date": "2026-12-18",
+        "cost_change_start": 0,
+        "cost_change_start_fall": 0,
+        "transfers_in": 0,
+        "transfers_in_event": 0,
+        "transfers_out": 0,
+        "transfers_out_event": 0,
+    }
+    after = before | {"elements": [*before["elements"], player]}
+    listing_him = live | {
+        "elements": [*live["elements"], entry_of[unused["id"]] | {"id": added}]
+    }
+
+    offline_fpl.answer(
+        BOOTSTRAP_URL,
+        httpx2.Response(200, json=before),
+        httpx2.Response(200, json=after),
+    )
+    offline_fpl.answer(
+        "https://fantasy.premierleague.com/api/event/16/live/",
+        httpx2.Response(200, json=listing_him),
+    )
+    first_time = datetime(2026, 12, 20, 23, 0, tzinfo=UTC)
+    second_time = datetime(2026, 12, 21, 9, 0, tzinfo=UTC)
+    now = first_time
+    app.dependency_overrides[current_time] = lambda: now
+    app.include_router(router)
+
+    # A failure of the collector is to show as the answer's status.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        client.post("/test/collect/bootstrap-static").raise_for_status()
+        assert client.post("/test/collect/live-points").status_code == 200
+        assert points_in_database(session_factory) == in_live(16, live)
+        assert collected(session_factory, "live-points") == (
+            first_time,
+            CollectorStatus.OK,
+        )
+        with session_factory() as session:
+            assert session.get(Player, added) is None
+
+        now = second_time
+        client.post("/test/collect/bootstrap-static").raise_for_status()
+        client.post("/test/collect/live-points").raise_for_status()
+
+    assert points_in_database(session_factory) == in_live(16, listing_him)
+    assert collected(session_factory, "live-points") == (
+        second_time,
+        CollectorStatus.OK,
+    )
+
+
 @router.post("/test/collect/set-piece-notes")
 async def collect_set_piece_notes(
     fpl: FplClientDep,
