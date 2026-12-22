@@ -227,3 +227,28 @@ def test_an_import_stores_the_private_classic_leagues_of_the_entry(
     assert {item["id"]: item["name"] for item in leagues["items"]} == private
     selected = [item["id"] for item in leagues["items"] if item["selected"]]
     assert selected == ([80000003] if read_only else [])
+
+
+def test_connecting_a_public_entry_id_needs_no_master_key(app, client, fpl):
+    now = datetime(2026, 12, 24, 8, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: now
+
+    response = client.post("/api/auth/connect", json={"entry_id": 90000001})
+
+    assert response.status_code == 200
+    assert response.json()["entry_id"] == 90000001
+    assert response.json()["sign_in_status"] == "NOT_SIGNED_IN"
+    status = client.get("/api/auth/status").json()
+    assert status["vault_status"] == "MISSING_KEY"
+    assert status["entry_id"] == 90000001
+    assert status["sign_in_status"] == "NOT_SIGNED_IN"
+    leagues = client.get("/api/fpl/leagues").json()
+    assert leagues["state"] == "ok"
+    assert datetime.fromisoformat(leagues["fetched_at"]) == now
+    # The recorded entry is in public leagues too: these are its private Classic ones.
+    private = {
+        league["id"]: league["name"]
+        for league in fpl("entry-90000001")["leagues"]["classic"]
+        if league["id"] in range(80000001, 80000017)
+    }
+    assert {item["id"]: item["name"] for item in leagues["items"]} == private
