@@ -7,8 +7,9 @@ from sqlalchemy import select
 
 from app.auth.models import FplCredential
 from app.auth.vault import Vault
-from app.fpl.freshness import current_time
-from app.fpl.models import League, LeagueType
+from app.fpl.freshness import Collection, current_time
+from app.fpl.models import League, LeagueType, Rival
+from app.sync.models import CollectorSnapshot, CollectorStatus
 from tests.auth.test_router import (
     FPL_API,
     KEY,
@@ -299,6 +300,82 @@ def test_another_error_status_while_connecting_a_public_entry_is_fpls_failure(
     with session_factory() as session:
         assert session.get(FplCredential, 1) is None
         assert session.scalars(select(League)).all() == []
+
+
+@pytest.mark.usefixtures("master_key")
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+@pytest.mark.parametrize(
+    ("selected", "left"),
+    # The new entry is in league 80000001 and not in league 70000001.
+    [(80000001, None), (70000001, None), (None, "Left League")],
+    ids=["chose-a-shared-league", "chose-its-own-league", "had-left-a-league"],
+)
+def test_an_import_of_another_entry_replaces_the_read_only_one(
+    app, client, session_factory, offline_fpl, fpl, selected, left
+):
+    earlier = datetime(2026, 12, 23, 8, 0, tzinfo=UTC)
+    now = datetime(2026, 12, 24, 8, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: now
+    of_previous = (
+        Collection.MY_TEAM,
+        Collection.LEAGUE_STANDINGS,
+        Collection.RIVAL_CHIPS,
+    )
+    with session_factory.begin() as session:
+        session.add(
+            FplCredential(
+                id=1, entry_id=1234, cleared_league_name=left, updated_at=earlier
+            )
+        )
+        for league_id in (80000001, 70000001):
+            session.add(
+                League(
+                    id=league_id,
+                    name="Earlier name",
+                    league_type=LeagueType.CLASSIC,
+                    selected=league_id == selected,
+                )
+            )
+        session.flush()
+        for league_id in (80000001, 70000001):
+            session.add(
+                Rival(
+                    league_id=league_id,
+                    entry_id=5678,
+                    player_name="Made-up Rival",
+                    entry_name="Made-up Side",
+                    rank=1,
+                    total=900,
+                    event_total=50,
+                    pinned=True,
+                    chips_used=[],
+                    fetched_at=earlier,
+                )
+            )
+        for name in (*of_previous, Collection.ENTRY_LEAGUES):
+            session.add(
+                CollectorSnapshot(
+                    name=name, fetched_at=earlier, status=CollectorStatus.OK
+                )
+            )
+    offline_fpl.answer(f"{FPL_API}me/", httpx2.Response(200, json=fpl("me")))
+
+    response = client.post(
+        "/api/auth/import", json=sign_in_payload(made_up_jwt())
+    ).raise_for_status()
+
+    assert response.json()["entry_id"] == 90000001
+    assert response.json()["sign_in_status"] == "SIGNED_IN"
+    leagues = client.get("/api/fpl/leagues").json()
+    assert datetime.fromisoformat(leagues["fetched_at"]) == now
+    assert leagues["cleared_league_name"] is None
+    assert {item["id"] for item in leagues["items"]} == set(range(80000001, 80000017))
+    assert [item["id"] for item in leagues["items"] if item["selected"]] == []
+    with session_factory() as session:
+        assert session.scalars(select(Rival)).all() == []
+        assert [session.get(CollectorSnapshot, name) for name in of_previous] == [
+            None
+        ] * 3
 
 
 def test_connecting_a_public_entry_id_needs_no_master_key(app, client, fpl):
