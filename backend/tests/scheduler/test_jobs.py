@@ -343,3 +343,46 @@ def test_a_failed_bootstrap_static_holds_back_due_fixtures_only_while_no_clubs_a
         now = later
         run(may_raise=True)
         assert fetched() == {"bootstrap-static": collected_at, "fixtures": later}
+
+
+def test_each_failed_collection_is_logged_as_an_error_with_its_traceback(
+    app, session_factory, offline_fpl, logs
+):
+    collected_at = datetime(2026, 9, 1, 12, tzinfo=UTC)
+    now = collected_at
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+
+    with running(app) as run:
+        run()
+        # A different error for each, to tell the two tracebacks apart.
+        offline_fpl.answer(
+            FPL_API + "bootstrap-static/",
+            httpx2.ConnectError("[Errno 111] Connection refused"),
+        )
+        offline_fpl.answer(FPL_API + "fixtures/", httpx2.Response(500))
+        now = collected_at + timedelta(minutes=31)
+        run(may_raise=True)
+
+    errors = [
+        record
+        for record in logs()
+        if record["level"] == "error" and record["logger"] == "app.sync.runner"
+    ]
+    for collection, error in (
+        ("bootstrap-static", "httpx2.ConnectError"),
+        ("fixtures", "httpx2.HTTPStatusError"),
+    ):
+        tracebacks = [
+            record.get("exception", "")
+            for record in errors
+            # Named by the record itself, not only by the URL in its traceback.
+            if any(
+                collection in str(value)
+                for key, value in record.items()
+                if key != "exception"
+            )
+        ]
+        assert any(
+            traceback.startswith("Traceback") and error in traceback
+            for traceback in tracebacks
+        ), collection
