@@ -32,6 +32,7 @@ def test_gameweeks_are_empty_before_the_first_sync(client):
         "items": [],
         "fetched_at": None,
         "stale": False,
+        "note": None,
     }
 
 
