@@ -3,6 +3,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 from sqlalchemy import select
 
+from app.auth.connection import connect
 from app.auth.keep_alive import (
     NotSignedIn,
     RefreshLockDep,
@@ -47,6 +48,51 @@ class Refreshed(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     expires_at: AwareDatetime
+
+
+class StoredUser(BaseModel):
+    access_token: str
+    refresh_token: str
+    expires_at: AwareDatetime
+
+
+class BrowserSignIn(BaseModel):
+    """A signed-in user as `oidc-client-ts` keeps it in the browser's storage."""
+
+    # `oidc.user:<authority>:<client_id>`
+    key: str
+    value: StoredUser
+
+
+class Connection(BaseModel):
+    entry_id: int | None
+    sign_in_status: SignInStatus
+
+
+@router.post("/import", responses=error_responses(422, 502, 503, 504))
+async def import_sign_in(
+    sign_in: BrowserSignIn,
+    fpl: FplClientDep,
+    session_factory: SessionFactoryDep,
+    vault: VaultDep,
+    now: NowDep,
+) -> Connection:
+    # The authority is a URL, with colons of its own.
+    authority, client_id = sign_in.key.removeprefix("oidc.user:").rsplit(":", 1)
+    credential = await connect(
+        fpl,
+        session_factory,
+        vault,
+        now,
+        authority,
+        client_id,
+        sign_in.value.access_token,
+        sign_in.value.refresh_token,
+        sign_in.value.expires_at,
+    )
+    return Connection(
+        entry_id=credential.entry_id, sign_in_status=sign_in_status(credential)
+    )
 
 
 @router.post("/refresh", responses=error_responses(409, 502, 503, 504))
