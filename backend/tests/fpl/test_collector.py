@@ -1297,8 +1297,8 @@ def test_the_top_50_of_the_selected_league_are_stored_as_rivals(
     app.dependency_overrides[current_time] = lambda: now
     app.include_router(router)
 
-    # Stored already: a pinned rival who is still listed, two who are not, and one of
-    # another league who is listed in this one too.
+    # Stored already: a pinned rival who is still listed, two who are not, and two of
+    # another league, one of them listed in this one too.
     known = top_50[1]["entry"]
     chips = [{"name": "wildcard", "event": 3}]
     with session_factory.begin() as session:
@@ -1317,10 +1317,11 @@ def test_the_top_50_of_the_selected_league_are_stored_as_rivals(
                 stored_rival(80_000_001, 90_000_998),
                 stored_rival(80_000_001, 90_000_999, pinned=True),
                 stored_rival(80_000_002, known),
+                stored_rival(80_000_002, 90_000_997, pinned=True, chips_used=chips),
             ]
         )
     before_any = rivals_in_database(session_factory)
-    other = {(80_000_002, known): before_any[80_000_002, known]}
+    other = {key: rival for key, rival in before_any.items() if key[0] == 80_000_002}
 
     def stored() -> tuple[Any, ...]:
         with session_factory() as session:
