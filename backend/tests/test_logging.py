@@ -96,6 +96,39 @@ def test_bytes_that_are_not_utf_8_in_the_place_of_a_name_are_logged_as_they_are(
     assert "SENTINEL" not in output
 
 
+def test_an_exception_logged_outside_its_except_block_keeps_its_traceback(logs):
+    def refuse():
+        raise ValueError("token refused")
+
+    try:
+        refuse()
+    except ValueError as error:
+        caught = error
+
+    def log_exception():
+        logging.getLogger("library").error("sync failed", exc_info=caught)
+        structlog.get_logger("app.example").error(
+            "sync failed", exc_info=(type(caught), caught, caught.__traceback__)
+        )
+
+    log_exception()
+    library, ours = [
+        record.get("exception", "")
+        for record in logs()
+        if record["logger"] in ("app.example", "library")
+    ]
+    for exception in (library, ours):
+        assert "in refuse" in exception
+        assert exception.endswith("ValueError: token refused")
+
+    terminal = Terminal()
+    configure_logging("INFO", terminal)
+    log_exception()
+    output = terminal.getvalue()
+    assert output.count("in refuse") == 2
+    assert output.count("ValueError: token refused") == 2
+
+
 def test_credentials_in_fields_are_redacted_at_any_depth(logs):
     fields = {
         "authorization": "Bearer SENTINEL",
