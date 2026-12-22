@@ -30,6 +30,8 @@ def store_entry_leagues(
     session: Session, leagues: list[dict[str, Any]], now: datetime
 ) -> None:
     """Store `leagues`, collected at `now`, in the transaction of `session`."""
+    selected_league = select(League.id).where(League.selected)
+    selected_before = session.scalar(selected_league)
     kept = [league["id"] for league in leagues]
     session.execute(delete(League).where(League.id.not_in(kept)))
     for league in leagues:
@@ -38,9 +40,17 @@ def store_entry_leagues(
                 id=league["id"],
                 name=league["name"],
                 league_type=LeagueType.CLASSIC,
-                selected=False,
+                selected=len(leagues) == 1,
                 member_count=league["rank_count"],
                 entry_rank=league["entry_rank"],
+            )
+        )
+    if session.scalar(selected_league) != selected_before:
+        # What was collected for the league selected before no longer applies.
+        of_the_selected_league = (Collection.LEAGUE_STANDINGS, Collection.RIVAL_CHIPS)
+        session.execute(
+            delete(CollectorSnapshot).where(
+                CollectorSnapshot.name.in_(of_the_selected_league)
             )
         )
     session.merge(
