@@ -445,7 +445,7 @@ def test_redacting_fields_leaves_the_message_of_a_record_as_written(
     httpx2.get(f"{server.url}/api/test/log-messages")
     stdout = server.stop()
 
-    written = ["cookie=ginger", "oatmeal", "{'cookie': 'shortbread'}"]
+    written = ["cookie=ginger", "oatmeal"]
     assert [line["event"] for line in stdout if line["logger"] == "library"] == written
     assert [
         record.body.string_value

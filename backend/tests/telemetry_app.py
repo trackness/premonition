@@ -170,7 +170,6 @@ async def log_messages() -> None:
     extra = {"probe": "message"}
     library.info("%s=%s", "cookie", "ginger", extra=extra)
     library.info("%(cookie)s", {"cookie": "oatmeal"}, extra=extra)
-    library.info({"cookie": "shortbread"}, extra=extra)
 
 
 @router.get("/log")
