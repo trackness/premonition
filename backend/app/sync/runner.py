@@ -83,10 +83,8 @@ def _match_in_play(session: Session, gameweek_id: int, now: datetime) -> bool:
     return session.scalar(in_play) is not None
 
 
-def _outlived(
-    snapshot: CollectorSnapshot | None, now: datetime, ttl: timedelta
-) -> bool:
-    """Whether the data of `snapshot` is wanted at `now`.
+def _is_due(snapshot: CollectorSnapshot | None, now: datetime, ttl: timedelta) -> bool:
+    """Whether the data of `snapshot` is to be collected at `now`.
 
     It is if it was never fetched, has outlived `ttl`, or the last sync of it failed or
     was held back by a pause.
@@ -123,7 +121,7 @@ def _plan_live_points(
         )
         return not is_final, None
     ttl = LIVE_POINTS_TTL if _match_in_play(session, current.id, now) else idle_ttl
-    return _outlived(snapshot, now, ttl), now + ttl
+    return _is_due(snapshot, now, ttl), now + ttl
 
 
 def _plan(
@@ -139,7 +137,7 @@ def _plan(
             return _plan_live_points(session, snapshot, now, ttl)
         deadlines = session.scalars(select(Gameweek.deadline_time))
         ttl = ttl_at(now, deadlines, ttl, _DEADLINE_TTLS.get(collection, ttl))
-    return _outlived(snapshot, now, ttl), now + ttl
+    return _is_due(snapshot, now, ttl), now + ttl
 
 
 def _record(session_factory: sessionmaker[Session], changes: CollectorSnapshot) -> None:
