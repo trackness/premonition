@@ -53,7 +53,7 @@ async def refresh_if_due(
     try:
         answer = TokenAnswer.model_validate_json(response.content)
     except ValidationError as error:
-        raise httpx2.DecodingError("the token answer failed validation") from error
+        raise httpx2.DecodingError("") from error
     new_expires_at = now + timedelta(seconds=answer.expires_in)
 
     def store() -> None:
