@@ -4,6 +4,7 @@ import jwt
 from fastapi import APIRouter, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic_core import PydanticCustomError
 from sqlalchemy import select
 
 from app.auth.connection import connect
@@ -67,7 +68,10 @@ def _require_jwt(token: str) -> str:
         jwt.decode(token, options={"verify_signature": False})
     except jwt.InvalidTokenError:
         # PyJWT's message can quote the token.
-        raise ValueError("not a JWT") from None
+        # A `ValueError`'s message would be prefixed with "Value error, ".
+        raise PydanticCustomError(
+            "jwt", "The access token is not a JSON Web Token (JWT)."
+        ) from None
     return token
 
 
