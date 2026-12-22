@@ -1,6 +1,6 @@
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from typing import Annotated
+from typing import Annotated, Any
 
 import httpx2
 from fastapi import Depends
@@ -82,6 +82,23 @@ class FplClient:
             reraise=True,
         )
         return await retrying(get)
+
+    async def read_json(
+        self, url: str, headers: Mapping[str, str] | None = None
+    ) -> Any:
+        """The decoded answer of `url`, read with retries. An error status is raised."""
+        response = await self.get_with_retries(url, headers=headers)
+        response.raise_for_status()
+        return response.json()
+
+    async def read_json_if_any(self, url: str) -> Any | None:
+        """As `read_json`, but `None` for a 404: FPL has nothing at `url`, yet or any more."""
+        try:
+            return await self.read_json(url)
+        except httpx2.HTTPStatusError as error:
+            if error.response.status_code != 404:
+                raise
+            return None
 
 
 def get_fpl_client(

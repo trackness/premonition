@@ -1,13 +1,12 @@
 import asyncio
 import json
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator
 from datetime import datetime
 from functools import partial
 from hashlib import sha256
 from operator import itemgetter
 from typing import Any, ClassVar, Protocol
 
-import httpx2
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, sessionmaker
@@ -78,23 +77,6 @@ class _FplCollector:
         self._fpl = fpl
         self._session_factory = session_factory
 
-    async def _read_json(
-        self, url: str, headers: Mapping[str, str] | None = None
-    ) -> Any:
-        """The decoded answer of `url`, read with retries. An error status is raised."""
-        response = await self._fpl.get_with_retries(url, headers=headers)
-        response.raise_for_status()
-        return response.json()
-
-    async def _read_json_if_any(self, url: str) -> Any | None:
-        """As `_read_json`, but `None` for a 404: FPL has nothing at `url`, yet or any more."""
-        try:
-            return await self._read_json(url)
-        except httpx2.HTTPStatusError as error:
-            if error.response.status_code != 404:
-                raise
-            return None
-
     def _mark_collected(
         self, session: Session, now: datetime, expires_at: datetime | None
     ) -> None:
@@ -123,7 +105,7 @@ class _RowsCollector(_FplCollector):
 
         Any failure is raised, and leaves what is stored as it was.
         """
-        data = await self._read_json(url)
+        data = await self._fpl.read_json(url)
         await run_in_threadpool(self._store, rows(data), now, expires_at)
 
     def _delete_replaced(self, session: Session) -> None:
@@ -401,12 +383,12 @@ class MyTeamCollector(_FplCollector):
             return
         if token is None:
             # An entry that joined after the deadline has no picks in that gameweek.
-            data = await self._read_json_if_any(
+            data = await self._fpl.read_json_if_any(
                 PUBLIC_PICKS_URL.format(entry_id=entry_id, gameweek_id=gameweek.id)
             )
             squad = None if data is None else _public_squad(data)
         else:
-            data = await self._read_json(
+            data = await self._fpl.read_json(
                 MY_TEAM_URL.format(entry_id=entry_id),
                 {"X-Api-Authorization": f"Bearer {token}"},
             )
@@ -431,7 +413,7 @@ class MyTeamCollector(_FplCollector):
         `None` if the entry did not play that gameweek.
         """
         url = PUBLIC_PICKS_URL.format(entry_id=entry_id, gameweek_id=gameweek_id)
-        data = await self._read_json_if_any(url)
+        data = await self._fpl.read_json_if_any(url)
         return None if data is None else _squad_picks(data["picks"])
 
     def _read_stored(
@@ -504,11 +486,13 @@ class LeagueStandingsCollector(_FplCollector):
         entry_id, league_id = selection
         if league_id is None:
             return
-        data = await self._read_json_if_any(STANDINGS_URL.format(league_id=league_id))
+        data = await self._fpl.read_json_if_any(
+            STANDINGS_URL.format(league_id=league_id)
+        )
         # The first page of the standings. A league that was deleted has none.
         results = [] if data is None else data["standings"]["results"][:50]
         if entry_id is not None and entry_id not in [r["entry"] for r in results]:
-            entry = await self._read_json(ENTRY_URL.format(entry_id=entry_id))
+            entry = await self._fpl.read_json(ENTRY_URL.format(entry_id=entry_id))
             results += _results_from_entry(entry, league_id)
         await run_in_threadpool(self._store, selection, results, now, expires_at)
 
@@ -565,7 +549,9 @@ class RivalChipsCollector(_FplCollector):
         # Each history is stored as it arrives, so that a later failure keeps it. The
         # last one completes the collection: without rivals, nothing is marked.
         for entry_id in entry_ids:
-            data = await self._read_json_if_any(HISTORY_URL.format(entry_id=entry_id))
+            data = await self._fpl.read_json_if_any(
+                HISTORY_URL.format(entry_id=entry_id)
+            )
             chips = (
                 None
                 if data is None
