@@ -112,7 +112,8 @@ def store_entry_leagues(
 ) -> None:
     """Store `leagues`, collected at `now`, in the transaction of `session`.
 
-    They expire at `expires_at`, or `ENTRY_TTL` after `now` if that is `None`.
+    They expire at `expires_at`, or `ENTRY_TTL` after `now` if that is `None`, as when
+    an entry is connected: unlike other data, leagues are never stored for good.
     """
     with selection_change(session):
         kept = [league["id"] for league in leagues]

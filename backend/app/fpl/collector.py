@@ -60,7 +60,8 @@ class SignalCollector(Protocol):
     async def collect(self, now: datetime, expires_at: datetime | None = None) -> None:
         """Fetch a signal and store it as collected at `now`.
 
-        It is recorded as expiring at `expires_at`, or never if that is `None`.
+        It is recorded as expiring at `expires_at`. If that is `None` it never expires,
+        except the entry's leagues, which then expire as `store_entry_leagues` says.
         """
 
 
