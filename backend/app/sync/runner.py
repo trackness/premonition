@@ -9,7 +9,7 @@ from app.fpl.client import FplClient
 from app.fpl.collector import BootstrapStaticCollector, FixturesCollector
 from app.fpl.freshness import Collection, is_stale
 from app.fpl.router import GAMEWEEKS_TTL
-from app.sync.models import CollectorSnapshot
+from app.sync.models import CollectorSnapshot, CollectorStatus
 
 # In this order: fixtures refer to the gameweeks and clubs.
 _COLLECTORS = (
@@ -32,13 +32,10 @@ def _is_due(
     )
 
 
-def _record_success(
-    session_factory: sessionmaker[Session], collection: Collection, now: datetime
-) -> None:
+def _record(session_factory: sessionmaker[Session], changes: CollectorSnapshot) -> None:
+    """Write what `changes` sets to its collection's row, and leave the rest of it."""
     with session_factory.begin() as session:
-        snapshot = session.get_one(CollectorSnapshot, collection)
-        snapshot.expires_at = now + GAMEWEEKS_TTL
-        snapshot.detail = None
+        session.merge(changes)
 
 
 async def collect_due(
@@ -50,5 +47,18 @@ async def collect_due(
     now = clock()
     for collection, collector in _COLLECTORS:
         if await run_in_threadpool(_is_due, session_factory, collection, now):
-            await collector(fpl, session_factory).collect(now)
-            await run_in_threadpool(_record_success, session_factory, collection, now)
+            try:
+                await collector(fpl, session_factory).collect(now)
+            except Exception:
+                failure = CollectorSnapshot(
+                    name=collection,
+                    status=CollectorStatus.FAILED,
+                    # Shown to the user, so without what the error says: it holds URLs.
+                    detail="The data could not be collected from FPL.",
+                )
+                await run_in_threadpool(_record, session_factory, failure)
+                raise  # The scheduler logs it, with its traceback.
+            success = CollectorSnapshot(
+                name=collection, expires_at=now + GAMEWEEKS_TTL, detail=None
+            )
+            await run_in_threadpool(_record, session_factory, success)
