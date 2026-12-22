@@ -7,7 +7,7 @@ from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
 from pydantic_core import PydanticCustomError
 from sqlalchemy import select
 
-from app.auth.connection import connect
+from app.auth.connection import SignInRefused, connect
 from app.auth.keep_alive import (
     NotSignedIn,
     RefreshLockDep,
@@ -101,7 +101,7 @@ class Connection(BaseModel):
     sign_in_status: SignInStatus
 
 
-@router.post("/import", responses=error_responses(422, 502, 503, 504))
+@router.post("/import", responses=error_responses(409, 422, 502, 503, 504))
 async def import_sign_in(
     sign_in: BrowserSignIn,
     fpl: FplClientDep,
@@ -113,18 +113,21 @@ async def import_sign_in(
     _require_ready(vault)
     # The authority is a URL, with colons of its own.
     authority, client_id = sign_in.key.removeprefix("oidc.user:").rsplit(":", 1)
-    credential = await connect(
-        fpl,
-        session_factory,
-        vault,
-        lock,
-        now,
-        authority,
-        client_id,
-        sign_in.value.access_token,
-        sign_in.value.refresh_token,
-        sign_in.value.expires_at,
-    )
+    try:
+        credential = await connect(
+            fpl,
+            session_factory,
+            vault,
+            lock,
+            now,
+            authority,
+            client_id,
+            sign_in.value.access_token,
+            sign_in.value.refresh_token,
+            sign_in.value.expires_at,
+        )
+    except SignInRefused:
+        raise HTTPException(409, "SIGN_IN_REFUSED") from None
     return Connection(
         entry_id=credential.entry_id, sign_in_status=sign_in_status(credential)
     )

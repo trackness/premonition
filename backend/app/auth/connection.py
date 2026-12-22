@@ -1,8 +1,9 @@
 import asyncio
 from datetime import datetime
 
+import httpx2
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.auth.models import FplCredential
@@ -12,12 +13,41 @@ from app.fpl.client import FplClient
 ME_URL = "https://fantasy.premierleague.com/api/me/"
 
 
+class SignInRefused(Exception):
+    """FPL does not confirm a user for the access token."""
+
+
 class Player(BaseModel):
-    entry: int
+    entry: int | None
 
 
 class Me(BaseModel):
-    player: Player
+    # A validation error would otherwise show what FPL says about the user.
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+    player: Player | None
+
+
+async def _confirmed_entry(fpl: FplClient, access_token: str) -> int:
+    """The entry FPL says holds an access token.
+
+    Raises `SignInRefused` if FPL does not confirm a user for it.
+    """
+    response = await fpl.get_with_retries(
+        ME_URL,
+        headers={"X-Api-Authorization": f"Bearer {access_token}"},
+    )
+    if response.status_code in (401, 403):
+        raise SignInRefused
+    # Any other error status is FPL's failure.
+    response.raise_for_status()
+    try:
+        player = Me.model_validate_json(response.content).player
+    except ValidationError as error:
+        raise httpx2.DecodingError("the me answer failed validation") from error
+    if player is None or player.entry is None:
+        raise SignInRefused
+    return player.entry
 
 
 async def connect(
@@ -32,12 +62,11 @@ async def connect(
     refresh_token: str,
     expires_at: datetime,
 ) -> FplCredential:
-    """Store a sign-in as that of the entry FPL says holds its access token."""
-    response = await fpl.get_with_retries(
-        ME_URL,
-        headers={"X-Api-Authorization": f"Bearer {access_token}"},
-    )
-    entry_id = Me.model_validate_json(response.content).player.entry
+    """Store a sign-in as that of the entry FPL says holds its access token.
+
+    Raises `SignInRefused` if FPL does not confirm a user for it.
+    """
+    entry_id = await _confirmed_entry(fpl, access_token)
 
     def store() -> FplCredential:
         with session_factory.begin() as session:
