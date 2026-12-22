@@ -16,7 +16,6 @@ class FplClient:
         self,
         method: str,
         url: str,
-        *,
         data: Mapping[str, str] | None = None,
         headers: Mapping[str, str] | None = None,
     ) -> httpx2.Response:
