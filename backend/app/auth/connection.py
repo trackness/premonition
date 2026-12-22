@@ -1,8 +1,9 @@
 import asyncio
 from datetime import datetime
 
+import httpx2
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.auth.models import FplCredential
@@ -21,6 +22,9 @@ class Player(BaseModel):
 
 
 class Me(BaseModel):
+    # A validation error would otherwise show what FPL says about the user.
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     player: Player | None
 
 
@@ -37,7 +41,10 @@ async def _confirmed_entry(fpl: FplClient, access_token: str) -> int:
         raise SignInRefused
     # Any other error status is FPL's failure.
     response.raise_for_status()
-    player = Me.model_validate_json(response.content).player
+    try:
+        player = Me.model_validate_json(response.content).player
+    except ValidationError as error:
+        raise httpx2.DecodingError("the me answer failed validation") from error
     if player is None or player.entry is None:
         raise SignInRefused
     return player.entry
