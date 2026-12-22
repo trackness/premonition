@@ -64,8 +64,9 @@ def _redact_value(value: object) -> object:
     if isinstance(value, (list, tuple)):
         # A header in a list of headers is a pair of its name and value.
         if len(value) == 2 and _is_sensitive(value[0]):
-            return [value[0], _REDACTED]
-        items = [_redact_value(item) for item in value]
+            items = [value[0], _REDACTED]
+        else:
+            items = [_redact_value(item) for item in value]
         # structlog takes `exc_info` as a tuple, not as a list.
         return tuple(items) if isinstance(value, tuple) else items
     return value
