@@ -40,6 +40,8 @@ def register_jobs(
         "session_factory": session_factory,
         "clock": clock,
         "guard": guard,
+        "vault": vault,
+        "lock": lock,
     }
     scheduler.add_job(collect_due, "interval", minutes=1, kwargs=sync)
     scheduler.add_job(

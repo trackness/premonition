@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Annotated
 
 import structlog
@@ -9,6 +10,7 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.auth.vault import Vault
 from app.domain.rules.season_2026_27 import (
     GameweekStatus,
     finalization_time,
@@ -18,13 +20,17 @@ from app.fpl.client import FplClient
 from app.fpl.collector import (
     BootstrapStaticCollector,
     FixturesCollector,
+    LeagueStandingsCollector,
     LivePointsCollector,
+    MyTeamCollector,
+    RivalChipsCollector,
     SetPieceNotesCollector,
     stored_current_and_next,
 )
 from app.fpl.freshness import (
     GAMEWEEKS_DEADLINE_TTL,
     GAMEWEEKS_TTL,
+    LEAGUES_TTL,
     LIVE_POINTS_IDLE_TTL,
     LIVE_POINTS_TTL,
     SET_PIECE_NOTES_TTL,
@@ -33,6 +39,7 @@ from app.fpl.freshness import (
     is_stale,
     ttl_at,
 )
+from app.fpl.leagues import EntryLeaguesCollector, connected_entry_id
 from app.fpl.models import Fixture, Gameweek
 from app.http_client import FplGameUpdating
 from app.sync.models import CollectorSnapshot, CollectorStatus
@@ -41,13 +48,27 @@ logger = structlog.get_logger(__name__)
 
 # Each with its TTL. In this order: fixtures refer to the gameweeks and clubs,
 # set-piece notes to the clubs, and live points to the gameweeks and players. The
-# fixtures also say whether a match is in play.
+# fixtures also say whether a match is in play. The team is read by the gameweeks,
+# the standings are of a league the leagues list, and the chips are of the rivals in
+# the standings.
 _COLLECTORS = (
     (Collection.BOOTSTRAP_STATIC, BootstrapStaticCollector, GAMEWEEKS_TTL),
     (Collection.FIXTURES, FixturesCollector, GAMEWEEKS_TTL),
     (Collection.SET_PIECE_NOTES, SetPieceNotesCollector, SET_PIECE_NOTES_TTL),
     (Collection.LIVE_POINTS, LivePointsCollector, LIVE_POINTS_IDLE_TTL),
+    (Collection.ENTRY_LEAGUES, EntryLeaguesCollector, LEAGUES_TTL),
+    (Collection.MY_TEAM, MyTeamCollector, LEAGUES_TTL),
+    (Collection.LEAGUE_STANDINGS, LeagueStandingsCollector, LEAGUES_TTL),
+    (Collection.RIVAL_CHIPS, RivalChipsCollector, LEAGUES_TTL),
 )
+
+# These apply only while an entry is connected.
+_OF_THE_ENTRY = {
+    Collection.ENTRY_LEAGUES,
+    Collection.MY_TEAM,
+    Collection.LEAGUE_STANDINGS,
+    Collection.RIVAL_CHIPS,
+}
 
 # Shorter before a deadline. A collection not named here keeps its TTL then.
 _DEADLINE_TTLS = {
@@ -129,9 +150,14 @@ def _plan(
     collection: Collection,
     now: datetime,
     ttl: timedelta,
-) -> tuple[bool, datetime | None]:
-    """Whether `collection` is due at `now`, and when what is then collected expires."""
+) -> tuple[bool, datetime | None] | None:
+    """Whether `collection` is due at `now`, and when what is then collected expires.
+
+    `None` if it does not apply.
+    """
     with session_factory.begin() as session:
+        if collection in _OF_THE_ENTRY and connected_entry_id(session) is None:
+            return None
         snapshot = session.get(CollectorSnapshot, collection)
         if collection is Collection.LIVE_POINTS:
             return _plan_live_points(session, snapshot, now, ttl)
@@ -162,10 +188,12 @@ async def collect_due(
     session_factory: sessionmaker[Session],
     clock: Callable[[], datetime],
     guard: SyncGuard,
+    vault: Vault,
+    lock: asyncio.Lock,
     *,
     everything: bool = False,
 ) -> None:
-    """Collect whichever of FPL's public data is due, or `everything` whatever its age.
+    """Collect whichever of FPL's data is due, or `everything` whatever its age.
 
     Skipped while another sync runs.
     """
@@ -175,7 +203,8 @@ async def collect_due(
     async with guard:
         everything = everything or guard.everything_skipped
         guard.everything_skipped = False
-        await _collect(fpl, session_factory, clock, guard, everything)
+        my_team = partial(MyTeamCollector, vault=vault, lock=lock)
+        await _collect(fpl, session_factory, clock, guard, my_team, everything)
 
 
 async def _collect(
@@ -183,19 +212,22 @@ async def _collect(
     session_factory: sessionmaker[Session],
     clock: Callable[[], datetime],
     guard: SyncGuard,
+    my_team: Callable[[FplClient, sessionmaker[Session]], MyTeamCollector],
     everything: bool,
 ) -> None:
     now = clock()
     for collection, collector, ttl in _COLLECTORS:
-        due, expires_at = await run_in_threadpool(
-            _plan, session_factory, collection, now, ttl
-        )
+        plan = await run_in_threadpool(_plan, session_factory, collection, now, ttl)
+        if plan is None:
+            continue
+        due, expires_at = plan
         if due or everything:
             if now < guard.paused_until:
                 await run_in_threadpool(_record_paused, session_factory, collection)
                 continue
+            build = my_team if collector is MyTeamCollector else collector
             try:
-                await collector(fpl, session_factory).collect(now, expires_at)
+                await build(fpl, session_factory).collect(now, expires_at)
             except FplGameUpdating:
                 guard.paused_until = clock() + UPDATING_PAUSE
                 logger.warning("sync paused: FPL is updating the game")
@@ -236,7 +268,11 @@ async def collect_after_lockdown(
     session_factory: sessionmaker[Session],
     clock: Callable[[], datetime],
     guard: SyncGuard,
+    vault: Vault,
+    lock: asyncio.Lock,
 ) -> None:
     """Collect everything on the morning the current gameweek is locked down."""
     if await run_in_threadpool(_locked_down_today, session_factory, clock()):
-        await collect_due(fpl, session_factory, clock, guard, everything=True)
+        await collect_due(
+            fpl, session_factory, clock, guard, vault, lock, everything=True
+        )
