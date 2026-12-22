@@ -63,8 +63,6 @@ class SyncMemory:
 
     # Until when no sync asks FPL for anything.
     paused_until: datetime = _NO_PAUSE
-    # Whose last attempt failed: they are wanted again whatever their age.
-    failed: frozenset[Collection] = frozenset()
 
 
 def get_sync_memory() -> SyncMemory:
@@ -94,12 +92,13 @@ def _outlived(
 ) -> bool:
     """Whether the data of `snapshot` is wanted at `now`.
 
-    It is if it was never fetched, has outlived `ttl`, or was held back by a pause.
+    It is if it was never fetched, has outlived `ttl`, or the last sync of it failed or
+    was held back by a pause.
     """
     return (
         snapshot is None
         or snapshot.fetched_at is None
-        or snapshot.status is CollectorStatus.PAUSED
+        or snapshot.status is not CollectorStatus.OK
         or is_stale(snapshot.fetched_at, now, (), ttl, ttl)
     )
 
@@ -205,7 +204,7 @@ async def collect_due(
         due, expires_at = await run_in_threadpool(
             _plan, session_factory, collection, now, ttl
         )
-        if due or everything or collection in memory.failed:
+        if due or everything:
             if now < memory.paused_until:
                 await run_in_threadpool(_record_paused, session_factory, collection)
                 continue
@@ -226,9 +225,6 @@ async def collect_due(
                     detail="The data could not be collected from FPL.",
                 )
                 await run_in_threadpool(_record, session_factory, failure)
-                memory.failed |= {collection}
-            else:
-                memory.failed -= {collection}
 
 
 def _locked_down_today(session_factory: sessionmaker[Session], now: datetime) -> bool:
