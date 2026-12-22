@@ -534,3 +534,76 @@ def test_with_no_match_in_play_live_points_are_collected_every_30_minutes_until_
 
     with running(app) as run:
         assert live_requests_at(finalized_at + timedelta(days=2), run) == 0
+
+
+@pytest.mark.parametrize(
+    "collected_before",
+    [
+        pytest.param(True, id="after-an-earlier-collection"),
+        pytest.param(False, id="first-start-after-the-gameweek-is-final"),
+    ],
+)
+def test_the_final_live_points_are_tried_at_each_check_until_a_collection_succeeds(
+    app, session_factory, offline_fpl, fpl, collected_before
+):
+    # The next day, when FPL has checked the data of gameweek 16.
+    finalized_at = datetime(2026, 12, 22, 9, tzinfo=UTC)
+    minute = timedelta(minutes=1)
+    now = finalized_at
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+    bootstrap = fpl("bootstrap-static")
+    live_url = FPL_API + "event/16/live/"
+
+    def fpl_has_checked_the_gameweek() -> None:
+        for event in bootstrap["events"]:
+            if event["id"] == 16:
+                event.update(finished=True, data_checked=True)
+        offline_fpl.answer(
+            FPL_API + "bootstrap-static/", httpx2.Response(200, json=bootstrap)
+        )
+        offline_fpl.answer(live_url, httpx2.ConnectError("[Errno 111] refused"))
+
+    def live_requested_at(time: datetime, run: Callable[..., None]) -> bool:
+        nonlocal now
+        now = time
+        offline_fpl.requests.clear()
+        run()
+        return any(str(r.url) == live_url for r in offline_fpl.requests)
+
+    def live_row() -> tuple[str, datetime | None, datetime | None]:
+        with session_factory() as session:
+            row = session.get_one(CollectorSnapshot, "live-points")
+            return row.status, row.fetched_at, row.expires_at
+
+    if collected_before:
+        with running(app) as run:
+            assert live_requested_at(finalized_at - timedelta(days=1), run)
+        # A minute old when the gameweek is first seen checked.
+        with session_factory.begin() as session:
+            session.get_one(CollectorSnapshot, "live-points").fetched_at = (
+                finalized_at - minute
+            )
+    fpl_has_checked_the_gameweek()
+
+    with running(app) as run:
+        assert live_requested_at(finalized_at, run)
+        assert live_row()[0] == "failed"
+        assert live_requested_at(finalized_at + minute, run)
+
+    # After a restart, with FPL still failing and then answering again.
+    with running(app) as run:
+        assert live_requested_at(finalized_at + 2 * minute, run)
+        live = fpl("event-16-live")
+        corrected = live["elements"][0]
+        corrected["stats"]["total_points"] += 1
+        offline_fpl.answer(live_url, httpx2.Response(200, json=live))
+        succeeded_at = finalized_at + 3 * minute
+        assert live_requested_at(succeeded_at, run)
+        assert live_row() == ("ok", succeeded_at, None)
+        with session_factory() as session:
+            points = session.get_one(PlayerPoints, (corrected["id"], 16))
+            assert points.total_points == corrected["stats"]["total_points"]
+        assert not live_requested_at(succeeded_at + timedelta(hours=1), run)
+
+    with running(app) as run:
+        assert not live_requested_at(succeeded_at + timedelta(days=1), run)
