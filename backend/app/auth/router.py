@@ -1,9 +1,17 @@
 from typing import Annotated
 
+import httpx2
 import jwt
 from fastapi import APIRouter, HTTPException
 from fastapi.concurrency import run_in_threadpool
-from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    PositiveInt,
+)
 from pydantic_core import PydanticCustomError
 from sqlalchemy import select
 
@@ -141,10 +149,10 @@ async def import_sign_in(
 
 
 class PublicEntry(BaseModel):
-    entry_id: int
+    entry_id: PositiveInt
 
 
-@router.post("/connect", responses=error_responses(422, 502, 503, 504))
+@router.post("/connect", responses=error_responses(404, 422, 502, 503, 504))
 async def connect_entry(
     entry: PublicEntry,
     fpl: FplClientDep,
@@ -152,9 +160,12 @@ async def connect_entry(
     lock: RefreshLockDep,
     now: NowDep,
 ) -> Connection:
-    credential = await connect_public_entry(
-        fpl, session_factory, lock, now, entry.entry_id
-    )
+    try:
+        credential = await connect_public_entry(
+            fpl, session_factory, lock, now, entry.entry_id
+        )
+    except httpx2.HTTPStatusError:
+        raise HTTPException(404, "ENTRY_NOT_FOUND") from None
     return Connection(
         entry_id=credential.entry_id, sign_in_status=sign_in_status(credential)
     )
