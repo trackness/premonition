@@ -420,7 +420,13 @@ def _results_from_entry(entry: dict[str, Any], league_id: int) -> list[dict[str,
             ),
             "entry_name": entry["name"],
             "rank": league["entry_rank"],
-            "total": league["active_phases"][0]["total"] or 0,
+            # Phase 1 is the whole of the league's season.
+            "total": next(
+                phase["total"]
+                for phase in league["active_phases"]
+                if phase["phase"] == 1
+            )
+            or 0,
             "event_total": entry["summary_event_points"] or 0,
         }
         for league in entry["leagues"]["classic"]
