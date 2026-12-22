@@ -183,6 +183,65 @@ async def read_through_failures(client: FplClientDep) -> list[str]:
     return outcomes
 
 
+@router.get("/test/needs-fpl")
+async def answer_from_fpl(client: FplClientDep, sign_in: bool) -> int:
+    """Read `me/`, or refresh the sign-in, and hand back the status FPL gave."""
+    if sign_in:
+        response = await client.request("POST", TOKEN_URL, data=REFRESH_GRANT)
+    else:
+        response = await client.get_with_retries(ME_URL)
+    return response.status_code
+
+
+UPDATING = httpx2.Response(503, json="The game is being updated.")
+
+
+def page(code: int) -> httpx2.Response:
+    html = "<!DOCTYPE html><html><body>The game is being updated.</body></html>"
+    return httpx2.Response(code, html=html)
+
+
+def test_an_answer_that_needs_fpl_while_it_updates_the_game_is_a_503_that_says_so(
+    app, offline_fpl
+):
+    app.include_router(router)
+    paused = (503, "application/problem+json", "FPL_GAME_UPDATING", 1)
+    refused = httpx2.Response(400, json={"error": "invalid_grant"})
+    # Whether it is the sign-in, what FPL answers, and what comes of it: status,
+    # media type, the problem's detail or FPL's status, and the requests sent.
+    cases = [
+        (False, UPDATING, paused),
+        (False, page(200), paused),
+        (False, page(500), paused),
+        (True, UPDATING, paused),
+        (True, page(200), paused),
+        (True, page(400), paused),
+        (True, refused, (200, "application/json", 400, 1)),
+    ]
+    outcomes = []
+
+    with TestClient(app) as client:
+        for sign_in, answer, _ in cases:
+            # A second request would get through.
+            offline_fpl.answer(ME_URL, answer, httpx2.Response(200, json=ME))
+            offline_fpl.answer(
+                TOKEN_URL, answer, httpx2.Response(200, json=TOKENS), method="POST"
+            )
+            sent_before = len(offline_fpl.requests)
+            response = client.get("/test/needs-fpl", params={"sign_in": sign_in})
+            body = response.json()
+            outcomes.append(
+                (
+                    response.status_code,
+                    response.headers["content-type"],
+                    body.get("detail") if response.is_error else body,
+                    len(offline_fpl.requests) - sent_before,
+                )
+            )
+
+    assert outcomes == [outcome for _, _, outcome in cases]
+
+
 class CountingLimiter(contextlib.AbstractAsyncContextManager):
     entered = 0
 
