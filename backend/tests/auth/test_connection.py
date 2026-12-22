@@ -1,10 +1,12 @@
-from datetime import UTC, datetime
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from datetime import UTC, datetime, timedelta
 
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from app.auth.keep_alive import get_refresh_lock
 from app.auth.models import FplCredential, VaultKey
 from app.auth.vault import Vault, key_fingerprint
 from app.fpl.freshness import Collection, current_time
@@ -18,8 +20,10 @@ from app.fpl.models import (
 )
 from app.sync.models import CollectorSnapshot, CollectorStatus
 from tests.auth.test_router import (
+    AUTHORITY,
     FPL_API,
     KEY,
+    WatchedLock,
     made_up_jwt,
     master_key,  # noqa: F401 (a fixture, requested by name)
     sign_in_payload,
@@ -677,6 +681,76 @@ def test_disconnecting_removes_the_entry_and_keeps_what_is_of_no_entry(
         imported = client.post("/api/auth/import", json=sign_in_payload(made_up_jwt()))
         assert imported.status_code == 200
         assert imported.json()["entry_id"] == 90000001
+
+
+@pytest.mark.usefixtures("master_key")
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+@pytest.mark.parametrize(
+    "refresh_answer",
+    [
+        httpx2.Response(
+            200,
+            json={
+                "access_token": "made-up-next-access-token",
+                "token_type": "Bearer",
+                "expires_in": 28800,
+                "refresh_token": "made-up-next-refresh-token",
+            },
+        ),
+        httpx2.Response(400, json={"error": "invalid_grant"}),
+    ],
+    ids=["refreshed", "refused"],
+)
+def test_a_disconnect_during_a_refresh_waits_for_it_and_leaves_nothing_stored(
+    app, session_factory, offline_fpl, refresh_answer
+):
+    due = datetime(2026, 12, 23, 8, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: due
+    lock = WatchedLock()
+
+    async def watched_lock():
+        yield lock
+
+    app.dependency_overrides[get_refresh_lock] = watched_lock
+    vault = Vault.from_secrets([KEY])
+    with session_factory.begin() as session:
+        session.add(
+            FplCredential(
+                id=1,
+                entry_id=90000001,
+                oidc_authority=AUTHORITY,
+                oidc_client_id="made-up-client",
+                access_token=vault.encrypt("made-up-access-token"),
+                refresh_token=vault.encrypt("made-up-refresh-token"),
+                expires_at=due,
+                updated_at=due - timedelta(hours=8),
+            )
+        )
+    offline_fpl.answer(f"{AUTHORITY}/token", refresh_answer, method="POST")
+    hold = offline_fpl.hold(f"{AUTHORITY}/token", "POST")
+
+    # The refresh's own failure is then answered, as a server does it.
+    with (
+        TestClient(app, raise_server_exceptions=False) as client,
+        ThreadPoolExecutor() as threads,
+    ):
+        try:
+            refresh = threads.submit(client.post, "/api/auth/refresh")
+            assert hold.arrived.wait(5)
+            disconnected = threads.submit(client.post, "/api/auth/disconnect")
+            # The disconnect now waits for the refresh, or is done without waiting.
+            assert wait(
+                [disconnected, lock.waited_for], timeout=5, return_when=FIRST_COMPLETED
+            ).done
+            waited = not disconnected.done()
+        finally:
+            hold.release()
+        refresh.result(5)
+        response = disconnected.result(5)
+
+    assert waited
+    assert response.status_code == 204
+    assert stored_row(session_factory) is None
 
 
 def test_connecting_a_public_entry_id_needs_no_master_key(app, client, fpl):
