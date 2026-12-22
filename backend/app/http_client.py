@@ -1,4 +1,5 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
+from contextlib import AbstractAsyncContextManager
 from typing import Annotated
 
 import httpx2
@@ -19,6 +20,16 @@ async def get_http_client() -> AsyncIterator[httpx2.AsyncClient]:
 HttpClientDep = Annotated[
     httpx2.AsyncClient, Depends(get_http_client, scope="lifespan")
 ]
+
+# By host: a request to a host is sent inside its limiter.
+RateLimiters = Mapping[str, AbstractAsyncContextManager[None]]
+
+
+async def get_rate_limiters() -> AsyncIterator[RateLimiters]:
+    yield {}
+
+
+RateLimitersDep = Annotated[RateLimiters, Depends(get_rate_limiters, scope="lifespan")]
 
 
 def add_outbound_error_handlers(app: FastAPI) -> None:
