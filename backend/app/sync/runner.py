@@ -10,25 +10,37 @@ from app.fpl.client import FplClient
 from app.fpl.collector import (
     BootstrapStaticCollector,
     FixturesCollector,
+    LivePointsCollector,
     SetPieceNotesCollector,
 )
 from app.fpl.freshness import (
     GAMEWEEKS_TTL,
+    LIVE_POINTS_TTL,
     SET_PIECE_NOTES_TTL,
     Collection,
     is_stale,
 )
+from app.fpl.models import Fixture
 from app.sync.models import CollectorSnapshot, CollectorStatus
 
 logger = structlog.get_logger(__name__)
 
-# Each with its TTL. In this order: fixtures refer to the gameweeks and clubs, and
-# set-piece notes to the clubs.
+# Each with its TTL. In this order: fixtures refer to the gameweeks and clubs,
+# set-piece notes to the clubs, and live points to the gameweeks and players. The
+# fixtures also say whether a match is in play.
 _COLLECTORS = (
     (Collection.BOOTSTRAP_STATIC, BootstrapStaticCollector, GAMEWEEKS_TTL),
     (Collection.FIXTURES, FixturesCollector, GAMEWEEKS_TTL),
     (Collection.SET_PIECE_NOTES, SetPieceNotesCollector, SET_PIECE_NOTES_TTL),
+    (Collection.LIVE_POINTS, LivePointsCollector, LIVE_POINTS_TTL),
 )
+
+
+def _match_in_play(session: Session, now: datetime) -> bool:
+    in_play = select(Fixture.id).where(
+        Fixture.kickoff_time <= now, Fixture.finished_provisional.is_(False)
+    )
+    return session.scalar(in_play) is not None
 
 
 def _is_due(
@@ -38,6 +50,8 @@ def _is_due(
     ttl: timedelta,
 ) -> bool:
     with session_factory.begin() as session:
+        if collection is Collection.LIVE_POINTS and not _match_in_play(session, now):
+            return False
         fetched_at = session.scalar(
             select(CollectorSnapshot.fetched_at).where(
                 CollectorSnapshot.name == collection
