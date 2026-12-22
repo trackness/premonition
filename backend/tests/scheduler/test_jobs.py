@@ -366,7 +366,9 @@ def test_each_failed_collection_is_logged_as_an_error_with_its_traceback(
     errors = [
         record
         for record in logs()
-        if record["level"] == "error" and record["logger"] == "app.sync.runner"
+        if record["level"] == "error"
+        and record["logger"] == "app.sync.runner"
+        and record.get("event") == "collection failed"
     ]
     for collection, error in (
         ("bootstrap-static", "httpx2.ConnectError"),
