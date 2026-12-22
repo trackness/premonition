@@ -1,7 +1,7 @@
 # premonition: instructions for Claude
 
-- Read files with Read and change them with Edit or Write. The shell is for git, searching, tests, formatters and the project's own tasks and scripts. A hook refuses the rest.
-- `task check` must pass before a branch is pushed. A commit hook runs the tests each commit needs. `task format` applies the formatters.
+- Read files with Read and change them with Edit or Write. The shell is for git, searching, tests, formatters and the project's own tasks and scripts.
+- Before each commit, run the tests of what it changes: no hook does it. `task check` must pass before a branch is pushed. `task format` applies the formatters.
 - One side only: `task backend:check` or `task frontend:check`.
 - One test file: `uv run pytest --no-cov tests/test_db.py` in `backend/`, `pnpm exec vitest run src/home.test.tsx` in `frontend/`.
 - The other checks are under [Checks](README.md#checks).
