@@ -1,8 +1,10 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
+from contextlib import AbstractAsyncContextManager
 from typing import Annotated
 
 import httpx2
 import structlog
+from aiolimiter import AsyncLimiter
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
@@ -19,6 +21,18 @@ async def get_http_client() -> AsyncIterator[httpx2.AsyncClient]:
 HttpClientDep = Annotated[
     httpx2.AsyncClient, Depends(get_http_client, scope="lifespan")
 ]
+
+# By host: a request to a host is sent inside its limiter.
+RateLimiters = Mapping[str, AbstractAsyncContextManager[None]]
+
+
+async def get_rate_limiters() -> AsyncIterator[RateLimiters]:
+    # 5 requests a second for each host; FPL publishes no limit.
+    hosts = ("fantasy.premierleague.com", "account.premierleague.com")
+    yield {host: AsyncLimiter(5, 1) for host in hosts}
+
+
+RateLimitersDep = Annotated[RateLimiters, Depends(get_rate_limiters, scope="lifespan")]
 
 
 def add_outbound_error_handlers(app: FastAPI) -> None:

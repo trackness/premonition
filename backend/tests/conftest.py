@@ -1,3 +1,4 @@
+import asyncio
 import contextlib
 import io
 import json
@@ -10,8 +11,9 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections import defaultdict
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -34,6 +36,7 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
 )
 
 from app.db import get_engine, get_session_factory
+from app.http_client import get_http_client, get_rate_limiters
 from app.logging import configure_logging
 from app.main import create_app
 from app.settings import Settings, get_settings
@@ -77,9 +80,22 @@ def alembic_config(settings):
 
 
 @pytest.fixture
-def app(alembic_config):
+def app(alembic_config, offline_fpl):
     command.upgrade(alembic_config, "head")
-    return create_app()
+    app = create_app()
+
+    async def offline_client() -> AsyncIterator[httpx2.AsyncClient]:
+        transport = httpx2.MockTransport(offline_fpl.handle)
+        async with httpx2.AsyncClient(transport=transport) as client:
+            yield client
+
+    async def no_rate_limits():
+        yield defaultdict(contextlib.nullcontext)
+
+    app.dependency_overrides[get_http_client] = offline_client
+    # A test of the rate itself deletes this one.
+    app.dependency_overrides[get_rate_limiters] = no_rate_limits
+    return app
 
 
 @pytest.fixture
@@ -493,3 +509,88 @@ def fpl() -> Callable[[str], Any]:
         return _read_fpl(name)
 
     return answer
+
+
+FPL_API = "https://fantasy.premierleague.com/api/"
+
+# Where FPL serves each recorded answer, under FPL_API.
+RECORDED_FPL_PATHS = {
+    "bootstrap-static/": "bootstrap-static",
+    "fixtures/": "fixtures",
+    "event/16/live/": "event-16-live",
+    "team/set-piece-notes/": "set-piece-notes",
+    "entry/90000001/": "entry-90000001",
+    "entry/90000001/history/": "entry-90000001-history",
+    "leagues-classic/80000001/standings/": "leagues-classic-80000001-standings",
+}
+
+
+@dataclass
+class Hold:
+    """Requests that wait: `arrived` is set by the first, `release()` answers them all."""
+
+    arrived: threading.Event = field(default_factory=threading.Event)
+    released: threading.Event = field(default_factory=threading.Event)
+
+    def release(self) -> None:
+        self.released.set()
+
+
+class OfflineFpl:
+    """Stands in for FPL. It serves the recorded answers and what a test adds, and nothing else.
+
+    A URL is matched whole, its query included.
+    """
+
+    def __init__(self, fpl: Callable[[str], Any]) -> None:
+        self.requests: list[httpx2.Request] = []
+        self._fpl = fpl
+        self._answers: dict[tuple[str, str], list[httpx2.Response | Exception]] = {}
+        self._holds: dict[tuple[str, str], Hold] = {}
+
+    def answer(
+        self, url: str, *answers: httpx2.Response | Exception, method: str = "GET"
+    ) -> None:
+        """Answer successive requests with `answers` in turn, and later ones with the last.
+
+        An exception is raised as the failure of the request: `httpx2.ConnectError("refused")`.
+        """
+        assert answers
+        self._answers[method, url] = list(answers)
+
+    def hold(self, url: str, method: str = "GET") -> Hold:
+        """Keep the answers to these requests back until the test releases them."""
+        hold = self._holds[method, url] = Hold()
+        return hold
+
+    async def handle(self, request: httpx2.Request) -> httpx2.Response:
+        self.requests.append(request)
+        key = request.method, str(request.url)
+        # Taken on arrival, so that a sequence follows the order of the requests.
+        answer = self._next_answer(*key)
+        if hold := self._holds.get(key):
+            hold.arrived.set()
+            # Polled: a test releases from its own thread, not from the application's loop.
+            async with asyncio.timeout(10):
+                while not hold.released.is_set():
+                    await asyncio.sleep(0.005)
+        if isinstance(answer, Exception):
+            raise answer
+        # A copy, because a response can be read only as the answer to one request.
+        return httpx2.Response(
+            answer.status_code, headers=answer.headers, content=answer.content
+        )
+
+    def _next_answer(self, method: str, url: str) -> httpx2.Response | Exception:
+        if answers := self._answers.get((method, url)):
+            return answers.pop(0) if len(answers) > 1 else answers[0]
+        path = url.removeprefix(FPL_API)
+        if method == "GET" and path != url and path in RECORDED_FPL_PATHS:
+            return httpx2.Response(200, json=self._fpl(RECORDED_FPL_PATHS[path]))
+        raise AssertionError(f"the offline FPL does not serve {method} {url}")
+
+
+@pytest.fixture
+def offline_fpl(fpl) -> OfflineFpl:
+    """The FPL that `app` calls: add answers and read `requests` here."""
+    return OfflineFpl(fpl)
