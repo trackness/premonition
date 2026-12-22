@@ -11,8 +11,14 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.auth.keep_alive import NotSignedIn, SignInExpired, get_access_token
-from app.auth.vault import Vault, VaultUnavailable
+from app.auth.keep_alive import (
+    NotSignedIn,
+    SignInExpired,
+    get_access_token,
+    sign_in_status,
+    stored_credential,
+)
+from app.auth.vault import Vault, VaultStatus, VaultUnavailable
 from app.db import Base
 from app.domain.rules.season_2026_27 import Chip, chip_half
 from app.fpl.client import FplClient
@@ -130,7 +136,7 @@ def stored_current_and_next(
     return dict(current_and_next(gameweeks, now))
 
 
-def my_team_gameweek(
+def _my_team_gameweek(
     session: Session, now: datetime, signed_in: bool
 ) -> Gameweek | None:
     """The gameweek that the team is read by at `now`, if there is one.
@@ -138,6 +144,19 @@ def my_team_gameweek(
     Signed in, it is the next one, and otherwise the current one.
     """
     return stored_current_and_next(session, now).get("next" if signed_in else "current")
+
+
+def has_my_team_gameweek(session: Session, now: datetime, vault: Vault) -> bool:
+    """Whether the gameweek that `MyTeamCollector` would read the team by is stored.
+
+    The sign-in is judged as it is stored, without a refresh, so that nothing is
+    requested.
+    """
+    signed_in = (
+        vault.status is VaultStatus.READY
+        and sign_in_status(stored_credential(session)) == "SIGNED_IN"
+    )
+    return _my_team_gameweek(session, now, signed_in) is not None
 
 
 def _optional_time(text: str | None) -> datetime | None:
@@ -415,7 +434,7 @@ class MyTeamCollector(_FplCollector):
         """The connected entry, and the gameweek that its team is read by at `now`."""
         with self._session_factory() as session:
             entry_id = connected_entry_id(session)
-            return entry_id, my_team_gameweek(session, now, signed_in)
+            return entry_id, _my_team_gameweek(session, now, signed_in)
 
     def _store(self, squad: SquadSnapshot, expires_at: datetime | None) -> None:
         with self._session_factory.begin() as session:

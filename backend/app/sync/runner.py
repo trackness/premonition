@@ -9,8 +9,7 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.auth.keep_alive import sign_in_status, stored_credential
-from app.auth.vault import Vault, VaultStatus
+from app.auth.vault import Vault
 from app.domain.rules.season_2026_27 import (
     GameweekStatus,
     finalization_time,
@@ -26,7 +25,7 @@ from app.fpl.collector import (
     RivalChipsCollector,
     SetPieceNotesCollector,
     SignalCollector,
-    my_team_gameweek,
+    has_my_team_gameweek,
     stored_current_and_next,
 )
 from app.fpl.freshness import (
@@ -65,6 +64,17 @@ def _without_sign_in(
     return lambda fpl, session_factory, vault, lock: collector(fpl, session_factory)
 
 
+type _HasGameweek = Callable[[Session, datetime, Vault], bool]
+
+
+def _needs_no_gameweek(session: Session, now: datetime, vault: Vault) -> bool:
+    return True
+
+
+def _has_current_gameweek(session: Session, now: datetime, vault: Vault) -> bool:
+    return "current" in stored_current_and_next(session, now)
+
+
 class _Source(NamedTuple):
     """How a collection is collected, and when it applies."""
 
@@ -75,11 +85,21 @@ class _Source(NamedTuple):
     # Whether it applies only while an entry is connected. One of the selected league
     # applies only while a league is selected too.
     of_the_entry: bool = False
+    # Whether the gameweek it is read by is stored: it applies only then.
+    has_gameweek: _HasGameweek = _needs_no_gameweek
 
 
-def _of_the_entry(build: _Build) -> _Source:
+def _of_the_entry(
+    build: _Build, has_gameweek: _HasGameweek = _needs_no_gameweek
+) -> _Source:
     """A collection of the connected entry: all of them have the same age limits."""
-    return _Source(build, LEAGUES_TTL, LEAGUES_DEADLINE_TTL, of_the_entry=True)
+    return _Source(
+        build,
+        LEAGUES_TTL,
+        LEAGUES_DEADLINE_TTL,
+        of_the_entry=True,
+        has_gameweek=has_gameweek,
+    )
 
 
 # In this order: fixtures refer to the gameweeks and clubs, set-piece notes to the
@@ -99,10 +119,12 @@ _SOURCES = {
         _without_sign_in(SetPieceNotesCollector), SET_PIECE_NOTES_TTL
     ),
     Collection.LIVE_POINTS: _Source(
-        _without_sign_in(LivePointsCollector), LIVE_POINTS_IDLE_TTL
+        _without_sign_in(LivePointsCollector),
+        LIVE_POINTS_IDLE_TTL,
+        has_gameweek=_has_current_gameweek,
     ),
     Collection.ENTRY_LEAGUES: _of_the_entry(_without_sign_in(EntryLeaguesCollector)),
-    Collection.MY_TEAM: _of_the_entry(MyTeamCollector),
+    Collection.MY_TEAM: _of_the_entry(MyTeamCollector, has_my_team_gameweek),
     Collection.LEAGUE_STANDINGS: _of_the_entry(
         _without_sign_in(LeagueStandingsCollector)
     ),
@@ -155,15 +177,13 @@ def _plan_live_points(
     snapshot: CollectorSnapshot | None,
     now: datetime,
     idle_ttl: timedelta,
-) -> tuple[bool, datetime | None] | None:
-    """As `_plan`, for the points of the current gameweek at `now`.
+) -> tuple[bool, datetime | None]:
+    """As `_plan`, for the points of the current gameweek at `now`, which is stored.
 
     The points of a finalized gameweek never expire: they are due until a collection
     has succeeded, and then no more.
     """
-    current = stored_current_and_next(session, now).get("current")
-    if current is None:
-        return None
+    current = stored_current_and_next(session, now)["current"]
     if snapshot and snapshot.fetched_at and snapshot.fetched_at < current.deadline_time:
         snapshot = None  # The row holds an earlier gameweek's points.
     if gameweek_status(current.data_checked) is GameweekStatus.FINALIZED:
@@ -207,20 +227,11 @@ def _plan(
     ttl = source.ttl
     with session_factory.begin() as session:
         owner = _owner(session, collection)
-        if owner is None:
+        if owner is None or not source.has_gameweek(session, now, vault):
             return None
         snapshot = session.get(CollectorSnapshot, collection)
         if collection is Collection.LIVE_POINTS:
-            plan = _plan_live_points(session, snapshot, now, ttl)
-            return None if plan is None else (owner, *plan)
-        if collection is Collection.MY_TEAM:
-            # Without a refresh: nothing may be requested during a pause.
-            signed_in = (
-                vault.status is VaultStatus.READY
-                and sign_in_status(stored_credential(session)) == "SIGNED_IN"
-            )
-            if my_team_gameweek(session, now, signed_in) is None:
-                return None
+            return owner, *_plan_live_points(session, snapshot, now, ttl)
         deadlines = session.scalars(select(Gameweek.deadline_time))
         ttl = ttl_at(now, deadlines, ttl, source.deadline_ttl or ttl)
     return owner, _is_due(snapshot, now, ttl), now + ttl
