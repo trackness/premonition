@@ -133,3 +133,39 @@ def test_a_manual_refresh_rotates_the_tokens_once_the_access_token_is_due(
     assert vault.decrypt(credential.access_token) == f"{kept}-access-token"
     assert vault.decrypt(credential.refresh_token) == f"{kept}-refresh-token"
     assert credential.expires_at == new_expiry
+
+
+@pytest.mark.parametrize(
+    "master_key", [None, "b" * 32], ids=["missing-key", "key-mismatch"], indirect=True
+)
+def test_a_manual_refresh_without_a_ready_vault_answers_a_declared_problem(
+    master_key, app, session_factory
+):
+    expiry = datetime(2027, 3, 13, 15, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: expiry
+    vault = Vault.from_secrets([KEY])
+    with session_factory.begin() as session:
+        session.add(
+            VaultKey(id=1, key_fingerprint=key_fingerprint(KEY), created_at=expiry)
+        )
+        session.add(
+            FplCredential(
+                id=1,
+                oidc_authority=AUTHORITY,
+                oidc_client_id="made-up-client",
+                access_token=vault.encrypt("made-up-access-token"),
+                refresh_token=vault.encrypt("made-up-refresh-token"),
+                expires_at=expiry,
+                updated_at=expiry - timedelta(hours=8),
+            )
+        )
+
+    # An unhandled exception is then answered, as a server does it.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/api/auth/refresh")
+
+    assert response.headers["content-type"] == "application/problem+json"
+    declared = app.openapi()["paths"]["/api/auth/refresh"]["post"]["responses"]
+    assert str(response.status_code) in declared
+    # Every route declares 500: it says that the server failed, not that the vault is locked.
+    assert response.status_code != 500
