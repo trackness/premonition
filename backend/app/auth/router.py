@@ -73,7 +73,7 @@ def _require_user_jwt(token: str) -> str:
             "jwt", "The access token is not a JSON Web Token (JWT)."
         ) from None
     # One string or a list of them (RFC 7519 §4.1.3).
-    audience = claims.get("aud")
+    audience = claims.get("aud", [])
     # A token issued to its own audience is a client's, with no user signed in.
     if claims.get("sub") in (audience if isinstance(audience, list) else [audience]):
         raise PydanticCustomError(
