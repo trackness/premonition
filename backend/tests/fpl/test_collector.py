@@ -1603,3 +1603,41 @@ def test_the_chips_played_by_the_rivals_of_the_selected_league_are_stored(
         assert requested(sent) == [order[0]]
         assert row() == []
         assert chips_of() == kept
+
+
+def test_chip_histories_are_not_marked_collected_for_a_league_without_rivals(
+    app, offline_fpl, session_factory
+):
+    with session_factory.begin() as session:
+        session.add_all(
+            League(
+                id=league,
+                name=f"Made-up League {league}",
+                league_type=LeagueType.CLASSIC,
+                # The standings of the selected league are not collected yet.
+                selected=league == 80_000_001,
+            )
+            for league in (80_000_001, 80_000_002)
+        )
+        session.add(stored_rival(80_000_002, 90_000_002))
+    now = datetime(2027, 1, 5, 9, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: now
+    app.include_router(router)
+
+    def row() -> list[Any]:
+        query = select(CollectorSnapshot.__table__).where(
+            CollectorSnapshot.name == "rival-chips"
+        )
+        with session_factory() as session:
+            return session.execute(query).all()
+
+    with TestClient(app) as client:
+        client.post("/test/collect/rival-chips").raise_for_status()
+        assert offline_fpl.requests == []
+        assert row() == []
+
+        # One rival is enough to collect.
+        with session_factory.begin() as session:
+            session.add(stored_rival(80_000_001, 90_000_001))
+        client.post("/test/collect/rival-chips").raise_for_status()
+        assert collected(session_factory, "rival-chips") == (now, CollectorStatus.OK)
