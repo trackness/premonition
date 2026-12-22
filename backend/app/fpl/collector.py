@@ -8,7 +8,7 @@ from operator import itemgetter
 from typing import Any, ClassVar, Protocol
 
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.auth.keep_alive import NotSignedIn, SignInExpired, get_access_token
@@ -39,6 +39,7 @@ PUBLIC_PICKS_URL = (
 STANDINGS_URL = (
     "https://fantasy.premierleague.com/api/leagues-classic/{league_id}/standings/"
 )
+HISTORY_URL = "https://fantasy.premierleague.com/api/entry/{entry_id}/history/"
 BOOTSTRAP_STATIC_URL = "https://fantasy.premierleague.com/api/bootstrap-static/"
 FIXTURES_URL = "https://fantasy.premierleague.com/api/fixtures/"
 LIVE_URL = "https://fantasy.premierleague.com/api/event/{gameweek_id}/live/"
@@ -410,6 +411,63 @@ class LeagueStandingsCollector:
                 rival.fetched_at = now
                 session.add(rival)
             _mark_collected(session, Collection.LEAGUE_STANDINGS, now)
+
+
+class RivalChipsCollector:
+    """Collects the chips that the rivals of the selected league have played."""
+
+    def __init__(self, fpl: FplClient, session_factory: sessionmaker[Session]) -> None:
+        self._fpl = fpl
+        self._session_factory = session_factory
+
+    async def collect(self, now: datetime) -> None:
+        league_id, entry_ids = await run_in_threadpool(self._read_rivals)
+        # No league selected, or one without rivals: there is nothing to collect.
+        if not entry_ids:
+            return
+        # Each history is stored as it arrives, so that a later failure keeps it.
+        for entry_id in entry_ids:
+            data = await _read_json(self._fpl, HISTORY_URL.format(entry_id=entry_id))
+            chips = [
+                {"name": chip["name"], "event": chip["event"]} for chip in data["chips"]
+            ]
+            if not await run_in_threadpool(
+                self._store_chips, league_id, entry_id, chips
+            ):
+                return
+        await run_in_threadpool(self._store_row, league_id, now)
+
+    def _read_rivals(self) -> tuple[int | None, list[int]]:
+        """The selected league, and the entries of its rivals."""
+        with self._session_factory() as session:
+            league_id = selected_league_id(session)
+            query = select(Rival.entry_id).where(Rival.league_id == league_id)
+            return league_id, list(session.scalars(query))
+
+    def _store_chips(
+        self, league_id: int | None, entry_id: int, chips: list[dict[str, Any]]
+    ) -> bool:
+        """Store a rival's chips, unless league `league_id` is no longer selected.
+
+        Return whether it still is.
+        """
+        with self._session_factory.begin() as session:
+            # Another league can be selected while FPL answers.
+            if selected_league_id(session) != league_id:
+                return False
+            # A rival removed meanwhile matches no row.
+            session.execute(
+                update(Rival)
+                .where(Rival.league_id == league_id, Rival.entry_id == entry_id)
+                .values(chips_used=chips)
+            )
+        return True
+
+    def _store_row(self, league_id: int | None, now: datetime) -> None:
+        with self._session_factory.begin() as session:
+            if selected_league_id(session) != league_id:
+                return
+            _mark_collected(session, Collection.RIVAL_CHIPS, now)
 
 
 class SetPieceNotesCollector(_FplCollector):
