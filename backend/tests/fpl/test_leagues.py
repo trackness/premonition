@@ -11,7 +11,7 @@ from app.auth.models import FplCredential
 from app.db import SessionFactoryDep
 from app.fpl.client import FplClientDep
 from app.fpl.collector import SignalCollector
-from app.fpl.freshness import current_time
+from app.fpl.freshness import Collection, current_time
 from app.fpl.leagues import EntryLeaguesCollector
 from app.fpl.models import Gameweek, League, Rival
 from app.sync.models import CollectorSnapshot, CollectorStatus
@@ -283,3 +283,73 @@ def test_a_league_the_entry_has_left_is_gone_after_the_next_collection(
             assert session.scalars(select(Rival.league_id)).all() == [80_000_002]
 
         assert collect_and_list() == []
+
+
+def test_the_only_private_league_of_the_entry_is_selected(
+    app, offline_fpl, fpl, session_factory
+):
+    def entry_with_private(*ids):
+        entry = fpl("entry-90000001")
+        entry["leagues"]["classic"] = [
+            league
+            for league in entry["leagues"]["classic"]
+            if league["id"] not in range(80_000_001, 80_000_017) or league["id"] in ids
+        ]
+        return httpx2.Response(200, json=entry)
+
+    offline_fpl.answer(
+        ENTRY_URL,
+        entry_with_private(80_000_003, 80_000_011),
+        entry_with_private(80_000_003),
+        entry_with_private(80_000_003),
+        entry_with_private(80_000_011),
+        entry_with_private(),
+        entry_with_private(80_000_003),
+    )
+    with session_factory.begin() as session:
+        session.add(
+            FplCredential(
+                id=1,
+                entry_id=90_000_001,
+                updated_at=datetime(2026, 12, 20, 9, 0, tzinfo=UTC),
+            )
+        )
+    app.include_router(router)
+
+    every_row = set(Collection)
+    # The standings and rival chips are those of the selected league: there are none
+    # while no league is selected.
+    other_rows = every_row - {Collection.LEAGUE_STANDINGS, Collection.RIVAL_CHIPS}
+
+    def collect_and_look():
+        """Collect over the rows there can be, and say what is selected and left."""
+        with session_factory.begin() as session:
+            selected = session.scalar(select(League.id).where(League.selected))
+            for name in every_row if selected else other_rows:
+                session.merge(
+                    CollectorSnapshot(
+                        name=name,
+                        fetched_at=datetime(2026, 12, 23, 9, 0, tzinfo=UTC),
+                        expires_at=None,
+                        status=CollectorStatus.OK,
+                        detail=None,
+                    )
+                )
+        client.post("/test/collect/entry-leagues").raise_for_status()
+        items = client.get("/api/fpl/leagues").json()["items"]
+        with session_factory() as session:
+            rows = set(session.scalars(select(CollectorSnapshot.name)))
+        return sorted((item["id"], item["selected"]) for item in items), rows
+
+    with TestClient(app) as client:
+        assert collect_and_look() == (
+            [(80_000_003, False), (80_000_011, False)],
+            other_rows,
+        )
+        assert collect_and_look() == ([(80_000_003, True)], other_rows)
+        # The same league again, then another in its place, then none.
+        assert collect_and_look() == ([(80_000_003, True)], every_row)
+        assert collect_and_look() == ([(80_000_011, True)], other_rows)
+        assert collect_and_look() == ([], other_rows)
+        # A league stored for the first time.
+        assert collect_and_look() == ([(80_000_003, True)], other_rows)
