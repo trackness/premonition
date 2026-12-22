@@ -568,10 +568,15 @@ class RivalChipsCollector(_FplCollector):
         # Each history is stored as it arrives, so that a later failure keeps it. The
         # last one completes the collection: without rivals, nothing is marked.
         for entry_id in entry_ids:
-            data = await self._read_json(HISTORY_URL.format(entry_id=entry_id))
-            chips = [
-                {"name": chip["name"], "event": chip["event"]} for chip in data["chips"]
-            ]
+            data = await self._read_json_if_any(HISTORY_URL.format(entry_id=entry_id))
+            chips = (
+                None
+                if data is None
+                else [
+                    {"name": chip["name"], "event": chip["event"]}
+                    for chip in data["chips"]
+                ]
+            )
             completed_at = now if entry_id == entry_ids[-1] else None
             if not await run_in_threadpool(
                 self._store_chips, selection, entry_id, chips, completed_at, expires_at
@@ -589,12 +594,13 @@ class RivalChipsCollector(_FplCollector):
         self,
         selection: Selection,
         entry_id: int,
-        chips: list[dict[str, Any]],
+        chips: list[dict[str, Any]] | None,
         completed_at: datetime | None,
         expires_at: datetime | None,
     ) -> bool:
         """Store a rival's chips, unless `selection` no longer holds.
 
+        `chips` is `None` for a rival FPL has no history of: those stored are kept.
         If they complete the collection, also mark it as collected at `completed_at`,
         to expire at `expires_at`. Return whether `selection` still holds.
         """
@@ -603,14 +609,16 @@ class RivalChipsCollector(_FplCollector):
             # answers.
             if current_selection(session) != selection:
                 return False
-            # A rival removed meanwhile matches no row.
-            session.execute(
-                update(Rival)
-                .where(
-                    Rival.league_id == selection.league_id, Rival.entry_id == entry_id
+            if chips is not None:
+                # A rival removed meanwhile matches no row.
+                session.execute(
+                    update(Rival)
+                    .where(
+                        Rival.league_id == selection.league_id,
+                        Rival.entry_id == entry_id,
+                    )
+                    .values(chips_used=chips)
                 )
-                .values(chips_used=chips)
-            )
             if completed_at is not None:
                 self._mark_collected(session, completed_at, expires_at)
         return True
