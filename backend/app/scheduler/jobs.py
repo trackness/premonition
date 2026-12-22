@@ -7,10 +7,11 @@ from fastapi import Depends
 from app.auth.keep_alive import RefreshLockDep, keep_signed_in
 from app.auth.vault import VaultDep
 from app.db import SessionFactoryDep
+from app.domain.rules.season_2026_27 import FINALIZATION_TIME, FINALIZATION_ZONE
 from app.fpl.client import FplClientDep
 from app.fpl.freshness import current_time
 from app.scheduler.lifespan import SchedulerDep
-from app.sync.runner import collect_due
+from app.sync.runner import collect_after_lockdown, collect_due
 
 
 def get_clock() -> Callable[[], datetime]:
@@ -37,6 +38,14 @@ def register_jobs(
         collect_due,
         "interval",
         minutes=1,
+        kwargs={"fpl": fpl, "session_factory": session_factory, "clock": clock},
+    )
+    scheduler.add_job(
+        collect_after_lockdown,
+        "cron",
+        hour=FINALIZATION_TIME.hour,
+        minute=1,
+        timezone=FINALIZATION_ZONE,
         kwargs={"fpl": fpl, "session_factory": session_factory, "clock": clock},
     )
     scheduler.add_job(

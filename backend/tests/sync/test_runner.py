@@ -21,7 +21,10 @@ FPL_API = "https://fantasy.premierleague.com/api/"
 
 @contextmanager
 def running(app: FastAPI) -> Generator[Callable[..., None]]:
-    """The started application, as a function that runs the jobs due every minute."""
+    """The started application, as a function that runs the jobs due every minute.
+
+    Given a time `at`, it runs instead the jobs whose schedules fire exactly then.
+    """
     schedulers: list[AsyncIOScheduler] = []
     finished = Queue()
 
@@ -33,16 +36,33 @@ def running(app: FastAPI) -> Generator[Callable[..., None]]:
 
     app.dependency_overrides[get_scheduler] = kept_scheduler
     with TestClient(app):
-        soon = datetime.now(UTC) + timedelta(minutes=1)
         (scheduler,) = schedulers
-        due = [job for job in scheduler.get_jobs() if job.next_run_time <= soon]
+        jobs = scheduler.get_jobs()
+        # Chosen by how often they run, so that the time of day changes nothing.
+        due = []
+        for job in jobs:
+            first = job.next_run_time
+            following = job.trigger.get_next_fire_time(first, first)
+            if following - first <= timedelta(minutes=1):
+                due.append(job)
+            else:
+                job.pause()
         assert due
 
-        def run(*, may_raise: bool = False) -> None:
-            for job in due:
+        def run(*, at: datetime | None = None, may_raise: bool = False) -> None:
+            chosen = due
+            if at is not None:
+                chosen = [
+                    job
+                    for job in jobs
+                    if job.trigger.get_next_fire_time(None, at) == at
+                ]
+            for job in chosen:
                 job.modify(next_run_time=datetime.now(UTC))
                 event = finished.get(timeout=10)
                 assert may_raise or event.exception is None
+                if job not in due:
+                    job.pause()
 
         yield run
 
@@ -388,6 +408,120 @@ def test_from_2_hours_before_a_deadline_until_it_data_is_collected_once_5_minute
         later = deadline + usual_ttl + moment
         assert requested_at(later, run) == both
         assert rows() == [(later, later + usual_ttl)] * 2
+
+
+@pytest.mark.parametrize(
+    ("gameweek_id", "moved_by", "lockdown", "checked"),
+    [
+        # 09:01 UK on the morning after the gameweek's last match.
+        pytest.param(
+            16,
+            timedelta(),
+            datetime(2026, 12, 22, 9, 1, tzinfo=UTC),
+            False,
+            id="winter",
+        ),
+        # The recorded matches of gameweek 16, played as those of gameweek 3.
+        pytest.param(
+            3,
+            timedelta(days=-105),
+            datetime(2026, 9, 8, 8, 1, tzinfo=UTC),
+            False,
+            id="summer",
+        ),
+        # FPL has checked the gameweek's data by then: its points are final.
+        pytest.param(
+            16,
+            timedelta(),
+            datetime(2026, 12, 22, 9, 1, tzinfo=UTC),
+            True,
+            id="final-points",
+        ),
+    ],
+)
+def test_on_the_morning_after_a_gameweeks_last_match_everything_is_collected(
+    app, session_factory, offline_fpl, fpl, gameweek_id, moved_by, lockdown, checked
+):
+    day = timedelta(days=1)
+    now = lockdown
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+
+    bootstrap = fpl("bootstrap-static")
+
+    def fpl_has_checked_the_gameweek(done: bool) -> None:
+        for event in bootstrap["events"]:
+            if event["id"] == gameweek_id:
+                event.update(finished=done, data_checked=done)
+        offline_fpl.answer(
+            FPL_API + "bootstrap-static/", httpx2.Response(200, json=bootstrap)
+        )
+
+    fpl_has_checked_the_gameweek(False)
+    live_path = f"event/{gameweek_id}/live/"
+    offline_fpl.answer(
+        FPL_API + live_path, httpx2.Response(200, json=fpl("event-16-live"))
+    )
+
+    fixtures = fpl("fixtures")
+    matches = [fixture for fixture in fixtures if fixture["event"] == 16]
+    for match in matches:
+        kickoff = datetime.fromisoformat(match["kickoff_time"]) + moved_by
+        match.update(event=gameweek_id, kickoff_time=kickoff.isoformat())
+    last_match = max(matches, key=lambda match: match["kickoff_time"])
+    # One match of the gameweek is postponed, with no new date yet.
+    postponed = next(match for match in matches if match is not last_match)
+    postponed.update(
+        kickoff_time=None, started=None, finished=False, finished_provisional=False
+    )
+
+    def fpl_has_the_last_match(*, over: bool) -> None:
+        last_match.update(started=over, finished_provisional=over)
+        offline_fpl.answer(FPL_API + "fixtures/", httpx2.Response(200, json=fixtures))
+
+    paths = ("bootstrap-static/", "fixtures/", "team/set-piece-notes/", live_path)
+
+    def requested_at(
+        time: datetime, run: Callable[..., None], *, at: datetime | None = None
+    ) -> list[str]:
+        nonlocal now
+        now = time
+        offline_fpl.requests.clear()
+        run(at=at)
+        requested = [
+            str(request.url).removeprefix(FPL_API) for request in offline_fpl.requests
+        ]
+        return sorted(path for path in requested if path in paths)
+
+    fpl_has_the_last_match(over=False)
+    with running(app) as run:
+        # Nothing is stored yet, so there is no match to follow.
+        assert requested_at(lockdown, run, at=lockdown) == []
+
+        # Between two match days. The check of every minute collects what is due,
+        # which leaves nothing old.
+        between = lockdown - day
+        requested_at(between, run)
+        assert requested_at(between, run, at=between) == []
+
+        fpl_has_the_last_match(over=True)
+        fpl_has_checked_the_gameweek(checked)
+        requested_at(lockdown, run)
+        # On that day it happens at 09:01 UK, and at no other time.
+        midnight = lockdown - timedelta(hours=9, minutes=1)
+        collected = {}
+        for minute in range(24 * 60):
+            time = midnight + timedelta(minutes=minute)
+            if requested := requested_at(time, run, at=time):
+                collected[time] = requested
+        assert collected == {lockdown: sorted(paths)}
+        with session_factory() as session:
+            points = session.get_one(CollectorSnapshot, "live-points")
+        expires_at = None if checked else lockdown + timedelta(minutes=30)
+        assert (points.fetched_at, points.expires_at) == (lockdown, expires_at)
+
+        following = lockdown + day
+        requested_at(following, run)
+        assert requested_at(following, run, at=following) == []
 
 
 def test_live_points_are_collected_every_2_minutes_from_kickoff_until_full_time(

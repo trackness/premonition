@@ -3,10 +3,14 @@ from datetime import datetime, timedelta
 
 import structlog
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy import event, select
+from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.domain.rules.season_2026_27 import GameweekStatus, gameweek_status
+from app.domain.rules.season_2026_27 import (
+    GameweekStatus,
+    finalization_time,
+    gameweek_status,
+)
 from app.fpl.client import FplClient
 from app.fpl.collector import (
     BootstrapStaticCollector,
@@ -47,6 +51,12 @@ _DEADLINE_TTLS = {
 }
 
 
+def _current_gameweek(session: Session, now: datetime) -> Gameweek | None:
+    """The current one of the stored gameweeks at `now`."""
+    gameweeks = session.scalars(select(Gameweek)).all()
+    return dict(current_and_next(gameweeks, now)).get("current")
+
+
 def _match_in_play(session: Session, gameweek_id: int, now: datetime) -> bool:
     in_play = select(Fixture.id).where(
         Fixture.gameweek_id == gameweek_id,
@@ -78,8 +88,7 @@ def _plan_live_points(
     The points of a finalized gameweek never expire: they are due until a collection
     has succeeded, and then no more.
     """
-    gameweeks = session.scalars(select(Gameweek)).all()
-    current = dict(current_and_next(gameweeks, now)).get("current")
+    current = _current_gameweek(session, now)
     if current is None:
         return False, None
     if snapshot and snapshot.fetched_at and snapshot.fetched_at < current.deadline_time:
@@ -148,14 +157,16 @@ async def collect_due(
     fpl: FplClient,
     session_factory: sessionmaker[Session],
     clock: Callable[[], datetime],
+    *,
+    everything: bool = False,
 ) -> None:
-    """Collect whichever of FPL's public data is due."""
+    """Collect whichever of FPL's public data is due, or `everything` whatever its age."""
     now = clock()
     for collection, collector, ttl in _COLLECTORS:
         due, expires_at = await run_in_threadpool(
             _plan, session_factory, collection, now, ttl
         )
-        if due:
+        if due or everything:
             try:
                 factory = _completing(session_factory, expires_at)
                 await collector(fpl, factory).collect(now)
@@ -169,3 +180,32 @@ async def collect_due(
                     detail="The data could not be collected from FPL.",
                 )
                 await run_in_threadpool(_record, session_factory, failure)
+
+
+def _locked_down_today(session_factory: sessionmaker[Session], now: datetime) -> bool:
+    """Whether the current gameweek at `now` was locked down on the day of `now`."""
+    with session_factory.begin() as session:
+        current = _current_gameweek(session, now)
+        if current is None:
+            return False
+        # A match without a kickoff time says nothing about when the last one is.
+        last_kickoff = session.scalar(
+            select(func.max(Fixture.kickoff_time)).where(
+                Fixture.gameweek_id == current.id
+            )
+        )
+    # A match ends on the day of its kickoff, so either gives the same lockdown.
+    return (
+        last_kickoff is not None
+        and finalization_time(last_kickoff).date() == now.date()
+    )
+
+
+async def collect_after_lockdown(
+    fpl: FplClient,
+    session_factory: sessionmaker[Session],
+    clock: Callable[[], datetime],
+) -> None:
+    """Collect everything on the morning the current gameweek is locked down."""
+    if await run_in_threadpool(_locked_down_today, session_factory, clock()):
+        await collect_due(fpl, session_factory, clock, everything=True)
