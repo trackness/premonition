@@ -307,6 +307,35 @@ def test_a_refused_import_is_a_validation_error_that_leaks_no_token(
 
 
 @pytest.mark.parametrize("master_key", [KEY], indirect=True)
+@pytest.mark.parametrize(
+    "authority",
+    [
+        "https://login.example.test/as",
+        "https://account.premierleague.com.example.test/as",
+        "http://account.premierleague.com/as",
+        "https://account.premierleague.com/other-as",
+        "https://account.premierleague.com/as/",
+        # A host that the application knows, but not to sign in at.
+        "https://fantasy.premierleague.com/as",
+    ],
+)
+def test_an_import_from_another_login_server_than_fpls_is_refused(
+    master_key, client, session_factory, offline_fpl, fpl, authority
+):
+    offline_fpl.answer(f"{FPL_API}me/", httpx2.Response(200, json=fpl("me")))
+    payload = sign_in_payload(made_up_jwt())
+    with_key(f"oidc.user:{authority}:made-up-client")(payload)
+
+    response = client.post("/api/auth/import", json=payload)
+
+    # Its refresh token would be sent to that server, which could never renew it.
+    assert response.status_code == 422
+    assert [error["pointer"] for error in response.json()["errors"]] == ["#/key"]
+    assert offline_fpl.requests == []
+    assert stored_row(session_factory) is None
+
+
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
 def test_the_refusal_of_an_access_token_that_is_no_jwt_says_why(master_key, client):
     response = client.post("/api/auth/import", json=sign_in_payload("leaked-not-a-jwt"))
 
