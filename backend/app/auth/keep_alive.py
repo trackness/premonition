@@ -22,6 +22,20 @@ class SignInExpired(Exception):
     """The stored sign-in has lapsed: the refresh token is no longer accepted."""
 
 
+class NotSignedIn(Exception):
+    """No sign-in is stored."""
+
+
+async def get_access_token(
+    fpl: FplClient,
+    session_factory: sessionmaker[Session],
+    vault: Vault,
+    lock: asyncio.Lock,
+    now: datetime,
+) -> str:
+    return ""
+
+
 class TokenEndpointBody(BaseModel):
     # A validation error would otherwise show the tokens.
     model_config = ConfigDict(hide_input_in_errors=True)

@@ -6,12 +6,24 @@ from datetime import UTC, datetime, timedelta
 
 import httpx2
 import pytest
+from fastapi import APIRouter
+from fastapi.testclient import TestClient
 from sqlalchemy import Engine, event, select, text
 
+from app.auth.keep_alive import (
+    NotSignedIn,
+    RefreshLockDep,
+    SignInExpired,
+    get_access_token,
+)
 from app.auth.models import FplCredential
-from app.auth.vault import Vault
+from app.auth.vault import Vault, VaultDep, VaultUnavailable
+from app.db import SessionFactoryDep
+from app.fpl.client import FplClientDep
 from app.fpl.freshness import current_time
 from app.fpl.models import League, LeagueType
+from app.fpl.router import NowDep
+from app.settings import get_settings
 
 KEY = "k" * 32
 AUTHORITY = "https://account.premierleague.com/as"
@@ -237,3 +249,102 @@ def test_refreshes_that_fall_together_redeem_the_refresh_token_once(
             credential = session.get_one(FplCredential, 1)
         assert vault.decrypt(credential.access_token) == "made-up-next-access-token"
         assert vault.decrypt(credential.refresh_token) == "made-up-next-refresh-token"
+
+
+token_callers = APIRouter()
+
+
+@token_callers.get("/test/access-token")
+async def read_access_token(
+    fpl: FplClientDep,
+    session_factory: SessionFactoryDep,
+    vault: VaultDep,
+    lock: RefreshLockDep,
+    now: NowDep,
+) -> list[str]:
+    """Stands in for code that needs a token, and reports what it was given."""
+    try:
+        token = await get_access_token(fpl, session_factory, vault, lock, now)
+    except (NotSignedIn, SignInExpired, VaultUnavailable) as error:
+        return ["error", type(error).__name__]
+    return ["token", token]
+
+
+DUE = timedelta(minutes=10)
+NOT_YET_DUE = timedelta(minutes=10, seconds=1)
+STORED_TOKEN = ["token", "made-up-access-token"]
+NEW_TOKEN = ["token", "made-up-next-access-token"]
+
+
+@pytest.mark.parametrize(
+    ("stored", "expires_in", "lapsed", "ready", "given", "sends"),
+    [
+        ("tokens", NOT_YET_DUE, False, True, STORED_TOKEN, 0),
+        ("tokens", DUE, False, True, NEW_TOKEN, 1),
+        (None, DUE, False, True, ["error", "NotSignedIn"], 0),
+        ("entry", DUE, False, True, ["error", "NotSignedIn"], 0),
+        ("entry", DUE, False, False, ["error", "NotSignedIn"], 0),
+        ("tokens", timedelta(hours=1), True, True, ["error", "SignInExpired"], 0),
+        ("tokens", DUE, False, False, ["error", "VaultUnavailable"], 0),
+    ],
+    ids=[
+        "not-yet-due",
+        "due",
+        "no-row",
+        "entry-without-tokens",
+        "entry-without-tokens-or-key",
+        "lapsed",
+        "no-key",
+    ],
+)
+def test_a_caller_is_given_a_valid_access_token_or_told_why_there_is_none(
+    request,
+    session_factory,
+    offline_fpl,
+    stored,
+    expires_in,
+    lapsed,
+    ready,
+    given,
+    sends,
+):
+    # Before `app`, whose settings are read once.
+    if ready:
+        request.getfixturevalue("master_key")
+        get_settings.cache_clear()
+    app = request.getfixturevalue("app")
+    app.include_router(token_callers)
+    now = datetime(2027, 3, 13, 15, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: now
+    vault = Vault.from_secrets([KEY])
+    if stored:
+        tokens = stored == "tokens"
+        with session_factory.begin() as session:
+            session.add(
+                FplCredential(
+                    id=1,
+                    entry_id=1234,
+                    oidc_authority=AUTHORITY if tokens else None,
+                    oidc_client_id="made-up-client" if tokens else None,
+                    access_token=vault.encrypt("made-up-access-token")
+                    if tokens
+                    else None,
+                    refresh_token=vault.encrypt("made-up-refresh-token")
+                    if tokens
+                    else None,
+                    expires_at=now + expires_in if tokens else None,
+                    lapsed_at=now - timedelta(hours=1) if lapsed else None,
+                    updated_at=now - timedelta(hours=8),
+                )
+            )
+    offline_fpl.answer(f"{AUTHORITY}/token", TOKENS, method="POST")
+
+    with TestClient(app) as client:
+        assert client.get("/test/access-token").json() == given
+        assert len(offline_fpl.requests) == sends
+        if lapsed:
+            # The manual refresh is told the same, and sends nothing either.
+            response = client.post("/api/auth/refresh")
+            assert response.status_code == 409
+            assert response.json()["detail"] == "SIGN_IN_EXPIRED"
+            assert not offline_fpl.requests
