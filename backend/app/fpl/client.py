@@ -4,7 +4,12 @@ from typing import Annotated
 
 import httpx2
 from fastapi import Depends
-from tenacity import AsyncRetrying, stop_after_attempt, wait_exponential_jitter
+from tenacity import (
+    AsyncRetrying,
+    retry_if_exception_type,
+    stop_after_attempt,
+    wait_exponential_jitter,
+)
 
 from app.http_client import HttpClientDep, RateLimiters, RateLimitersDep
 
@@ -58,6 +63,9 @@ class FplClient:
 
         retrying = AsyncRetrying(
             sleep=self._sleep,
+            retry=retry_if_exception_type(
+                (httpx2.TransportError, httpx2.HTTPStatusError)
+            ),
             stop=stop_after_attempt(3),
             wait=wait_exponential_jitter(),
             reraise=True,
