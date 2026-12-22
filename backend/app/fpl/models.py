@@ -95,6 +95,19 @@ class SquadSnapshot(Base):
     # Chip inventory per half of the season.
     chips: Mapped[dict[str, Any]] = mapped_column(JSON)
     state_hash: Mapped[str] = mapped_column(String(64))
+    source: Mapped[str | None]
+
+
+class PlayerPoints(Base):
+    __tablename__ = "player_points"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+
+
+class SetPieceNote(Base):
+    __tablename__ = "set_piece_note"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
 
 
 class League(Base):

@@ -56,6 +56,8 @@ TABLES = {
     "notification_delivery",
     "calibration_entry",
     "collector_snapshot",
+    "player_points",
+    "set_piece_note",
 }
 
 
@@ -110,6 +112,7 @@ ROWS: dict[str, dict[str, Any]] = {
         "picks": "[]",
         "chips": "{}",
         "state_hash": "h",
+        "source": "my_team",
     },
     "league": {"id": 1, "name": "Overall", "league_type": "classic", "selected": 0},
     "rival": {
@@ -641,6 +644,78 @@ def test_a_none_json_value_is_stored_as_sql_null(model_engine, parents, column, 
         unset = session.scalar(select(func.count()).where(column.is_(None)))
 
     assert unset == 1
+
+
+@pytest.mark.parametrize(
+    ("table", "rows"),
+    [
+        ("fpl_credential", [{"lapsed_at": T}]),
+        ("fpl_credential", [{"cleared_league_name": "Work League"}]),
+        ("league", [{"member_count": 1362189, "entry_rank": 94035}]),
+        (
+            "player_points",
+            [
+                {"player_id": 1, "gameweek_id": 1, "total_points": -4},
+                {"player_id": 1, "gameweek_id": 2, "total_points": 13},
+            ],
+        ),
+        (
+            "set_piece_note",
+            [
+                {
+                    "team_id": 1,
+                    "info_message": "Check back for additional notes soon",
+                    "source_link": "",
+                    "external_link": 1,
+                },
+                {
+                    "team_id": 1,
+                    "info_message": "Saka takes corners",
+                    "source_link": "https://example.test/notes/1",
+                    "external_link": 0,
+                },
+            ],
+        ),
+        (
+            "squad_snapshot",
+            [{"source": "public", "bank": None, "free_transfers": None, "chips": None}],
+        ),
+        ("squad_snapshot", [{"source": "my_team", "free_transfers": None}]),
+    ],
+    ids=[
+        "when the sign-in lapsed",
+        "the cleared league's name",
+        "league size and rank",
+        "gameweek points",
+        "set-piece notes",
+        "public squad",
+        "unknown free transfers",
+    ],
+)
+def test_head_can_hold(engine, table, rows):
+    schema = inspect(engine)
+    assert schema.has_table(table)
+    found = schema.get_columns(table)
+    columns = {column["name"] for column in found}
+    assert set(rows[0]) <= columns
+    unknown = {name for row in rows for name, value in row.items() if value is None}
+    assert unknown <= {column["name"] for column in found if column["nullable"]}
+    # Of FPL's live stats, only the points are kept.
+    if table == "player_points":
+        assert columns == set(rows[0])
+
+    with engine.begin() as connection:
+        insert(connection, "team")
+        insert(connection, "gameweek")
+        insert(connection, "gameweek", id=2)
+        insert(connection, "player")
+        for row in rows:
+            insert(connection, table, **row)
+        stored = connection.execute(
+            text(f"SELECT {', '.join(rows[0])} FROM {table} ORDER BY rowid")
+        )
+
+        assert [found._asdict() for found in stored] == rows
 
 
 def test_player_positions_load_as_the_position_enum(session_factory):
