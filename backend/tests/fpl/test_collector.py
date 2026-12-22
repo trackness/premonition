@@ -1667,8 +1667,15 @@ def test_the_users_own_entry_is_stored_among_the_rivals_also_outside_the_top_50(
         ]
         return league
 
+    def overall(entry: Any) -> Any:
+        """Of those of the league's `active_phases`, the one of the whole season."""
+        [phase] = [p for p in of_league(entry)["active_phases"] if p["phase"] == 1]
+        return phase
+
     of_league(own)["start_event"] = 6
-    of_league(own)["active_phases"][0]["total"] = 653
+    overall(own)["total"] = 653
+    # December, with its own total, is listed before the whole season.
+    of_league(own)["active_phases"].sort(key=lambda phase: phase["phase"] != 6)
 
     # Another entry of the same manager, without a rank in the league yet.
     other = copy.deepcopy(own) | {"id": 90_000_002, "name": "Made-up Second Team"}
@@ -1783,7 +1790,7 @@ def test_the_users_own_entry_is_stored_among_the_rivals_also_outside_the_top_50(
 
         # FPL leaves the points empty.
         empty = copy.deepcopy(own) | {"summary_event_points": None}
-        of_league(empty)["active_phases"][0]["total"] = None
+        overall(empty)["total"] = None
         answer(entry_url(90_000_001), empty)
         time = datetime(2026, 12, 17, 9, 0, tzinfo=UTC)
         rivals = collect_at(time)
@@ -1845,7 +1852,7 @@ def test_the_users_own_entry_is_stored_among_the_rivals_also_outside_the_top_50(
 
         # One place below it.
         of_league(own).update(entry_rank=51, entry_last_rank=50)
-        of_league(own)["active_phases"][0]["total"] = 734
+        overall(own)["total"] = 734
         answer(entry_url(90_000_001), own)
         answer(standings_url(80_000_001), with_own_at(51))
         time = datetime(2026, 12, 20, 9, 0, tzinfo=UTC)
