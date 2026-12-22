@@ -416,7 +416,8 @@ def test_only_a_match_of_the_current_gameweek_with_a_kickoff_time_is_in_play(
     before_the_season = datetime(2026, 8, 20, 12, tzinfo=UTC)
     now = before_the_season
     app.dependency_overrides[get_clock] = lambda: lambda: now
-    last_match, earlier_match = 9155, 9145  # of gameweeks 16 and 15
+    # Of gameweeks 16, 15 and 17.
+    last_match, earlier_match, next_match = 9155, 9145, 9161
 
     def fpl_has_fixtures(changes: dict[int, dict[str, object]]) -> None:
         fixtures = fpl("fixtures")
@@ -446,12 +447,14 @@ def test_only_a_match_of_the_current_gameweek_with_a_kickoff_time_is_in_play(
         fpl_has_fixtures({})
         assert live_requests_at(kickoff, run) == 1
 
-        # The current gameweek's match loses its kickoff time, and FPL has not yet
-        # called an earlier gameweek's match over.
+        # The current gameweek's match loses its kickoff time, FPL has not yet called
+        # an earlier gameweek's match over, and the kickoff time of an unfinished
+        # match of the next gameweek has passed.
         fpl_has_fixtures(
             {
                 last_match: {"kickoff_time": None, "started": None},
                 earlier_match: {"finished_provisional": False, "finished": False},
+                next_match: {"kickoff_time": "2026-12-21T19:00:00Z"},
             }
         )
         later = kickoff + timedelta(hours=1)
@@ -463,3 +466,4 @@ def test_only_a_match_of_the_current_gameweek_with_a_kickoff_time_is_in_play(
         with session_factory() as session:
             assert session.get_one(Fixture, last_match).kickoff_time is None
             assert not session.get_one(Fixture, earlier_match).finished_provisional
+            assert session.get_one(Fixture, next_match).kickoff_time < later
