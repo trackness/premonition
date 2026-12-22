@@ -1,5 +1,6 @@
 import logging
 import sys
+from collections.abc import Mapping
 from typing import TextIO
 from urllib.parse import unquote, unquote_plus
 
@@ -26,6 +27,37 @@ SENSITIVE_QUERY_PARAMETERS = frozenset(
         "sig",
     }
 )
+
+
+SENSITIVE_FIELDS = frozenset(
+    {
+        "authorization",
+        "x_api_authorization",
+        "cookie",
+        "set_cookie",
+        "access_token",
+        "refresh_token",
+        "id_token",
+    }
+)
+
+
+def _redact_fields(fields: Mapping[object, object]) -> dict[object, object]:
+    return {
+        name: "REDACTED"
+        if str(name).lower().replace("-", "_") in SENSITIVE_FIELDS
+        else _redact_value(value)
+        for name, value in fields.items()
+    }
+
+
+def _redact_value(value: object) -> object:
+    if isinstance(value, Mapping):
+        return _redact_fields(value)
+    if isinstance(value, (list, tuple)):
+        # A tuple, because the renderers expect `exc_info` to stay one.
+        return tuple(map(_redact_value, value))
+    return value
 
 
 def redact_query(query: str) -> str:
@@ -86,6 +118,7 @@ def configure_logging(level: str, stream: TextIO | None = None) -> None:
                 structlog.stdlib.ExtraAdder(allow=["otelTraceID", "otelSpanID"]),
                 structlog.stdlib.add_logger_name,
                 structlog.stdlib.ProcessorFormatter.remove_processors_meta,
+                lambda _logger, _name, fields: _redact_fields(fields),
                 *renderers,
             ],
         )
