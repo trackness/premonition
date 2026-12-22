@@ -352,6 +352,23 @@ def stored_rows(session_factory) -> list[tuple]:
             "HTTPStatusError",
             False,
         ),
+        # Neither body is a refusal that could say `invalid_grant`.
+        (
+            "tokens",
+            KEY,
+            httpx2.Response(400, text=ECHO),
+            [1, 2],
+            "HTTPStatusError",
+            False,
+        ),
+        (
+            "tokens",
+            KEY,
+            httpx2.Response(400, json={"error_description": ECHO}),
+            [1, 2],
+            "HTTPStatusError",
+            False,
+        ),
         ("tokens", KEY, refused("invalid_grant"), [1, 1], None, True),
     ],
     ids=[
@@ -364,6 +381,8 @@ def stored_rows(session_factory) -> list[tuple]:
         "html-page",
         "another-error",
         "server-error",
+        "400-not-json",
+        "400-without-error",
         "lapse",
     ],
 )
