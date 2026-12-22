@@ -11,7 +11,7 @@ from app.domain.rules.season_2026_27 import FINALIZATION_TIME, FINALIZATION_ZONE
 from app.fpl.client import FplClientDep
 from app.fpl.freshness import current_time
 from app.scheduler.lifespan import SchedulerDep
-from app.sync.runner import collect_after_lockdown, collect_due
+from app.sync.runner import SyncPauseDep, collect_after_lockdown, collect_due
 
 
 def get_clock() -> Callable[[], datetime]:
@@ -29,24 +29,26 @@ def register_jobs(
     clock: ClockDep,
     vault: VaultDep,
     lock: RefreshLockDep,
+    pause: SyncPauseDep,
 ) -> None:
     """Add the application's jobs here with `scheduler.add_job`; this runs at every startup.
 
     Declare what the jobs use as further parameters, such as `SessionFactoryDep` and `HttpClientDep`.
     """
-    scheduler.add_job(
-        collect_due,
-        "interval",
-        minutes=1,
-        kwargs={"fpl": fpl, "session_factory": session_factory, "clock": clock},
-    )
+    sync = {
+        "fpl": fpl,
+        "session_factory": session_factory,
+        "clock": clock,
+        "pause": pause,
+    }
+    scheduler.add_job(collect_due, "interval", minutes=1, kwargs=sync)
     scheduler.add_job(
         collect_after_lockdown,
         "cron",
         hour=FINALIZATION_TIME.hour,
         minute=1,
         timezone=FINALIZATION_ZONE,
-        kwargs={"fpl": fpl, "session_factory": session_factory, "clock": clock},
+        kwargs=sync,
     )
     scheduler.add_job(
         keep_signed_in,

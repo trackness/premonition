@@ -16,6 +16,8 @@ SET_PIECE_NOTES_TTL = timedelta(hours=24)
 # While a match is in play, and otherwise until the gameweek is finalized.
 LIVE_POINTS_TTL = timedelta(minutes=2)
 LIVE_POINTS_IDLE_TTL = timedelta(minutes=30)
+# How long no sync asks FPL for anything after it says it is updating the game.
+UPDATING_PAUSE = timedelta(minutes=5)
 
 
 class Collection(StrEnum):
