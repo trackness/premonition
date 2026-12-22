@@ -607,3 +607,80 @@ def test_the_final_live_points_are_tried_at_each_check_until_a_collection_succee
 
     with running(app) as run:
         assert not live_requested_at(succeeded_at + timedelta(days=1), run)
+
+
+@pytest.mark.parametrize("previous_is_final", [True, False], ids=["final", "young"])
+@pytest.mark.parametrize(
+    "new_is_final", [False, True], ids=["at-its-deadline", "final-after-an-outage"]
+)
+def test_the_live_points_of_a_new_current_gameweek_are_due_at_once(
+    app, session_factory, offline_fpl, fpl, previous_is_final, new_is_final
+):
+    deadline = datetime(2026, 12, 26, 11, tzinfo=UTC)  # of gameweek 17
+    ttl = timedelta(minutes=30)
+    moment = timedelta(microseconds=1)
+    before = deadline - moment
+    now = before
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+    bootstrap = fpl("bootstrap-static")
+    live = fpl("event-16-live")
+    live["elements"][0]["stats"]["total_points"] += 1
+    offline_fpl.answer(FPL_API + "event/17/live/", httpx2.Response(200, json=live))
+
+    def fpl_has_checked(gameweek_id: int) -> None:
+        for event in bootstrap["events"]:
+            if event["id"] == gameweek_id:
+                event.update(finished=True, data_checked=True)
+        offline_fpl.answer(
+            FPL_API + "bootstrap-static/", httpx2.Response(200, json=bootstrap)
+        )
+
+    def live_requests_at(time: datetime, run: Callable[..., None]) -> list[str]:
+        nonlocal now
+        now = time
+        offline_fpl.requests.clear()
+        run()
+        return [
+            str(request.url).removeprefix(FPL_API)
+            for request in offline_fpl.requests
+            if str(request.url).endswith("/live/")
+        ]
+
+    def live_row() -> tuple[str, datetime | None, datetime | None]:
+        with session_factory() as session:
+            row = session.get_one(CollectorSnapshot, "live-points")
+            return row.status, row.fetched_at, row.expires_at
+
+    if previous_is_final:
+        fpl_has_checked(16)
+    # The points of gameweek 16 are a microsecond old at the deadline of 17.
+    with running(app) as run:
+        assert live_requests_at(before, run) == ["event/16/live/"]
+
+    first_seen = deadline
+    if new_is_final:
+        first_seen = deadline + timedelta(days=2)
+        fpl_has_checked(17)
+    expires_at = None if new_is_final else first_seen + ttl
+
+    with running(app) as run:
+        assert live_requests_at(first_seen, run) == ["event/17/live/"]
+        assert live_row() == ("ok", first_seen, expires_at)
+        with session_factory() as session:
+            assert set(
+                session.execute(
+                    select(PlayerPoints.player_id, PlayerPoints.total_points).where(
+                        PlayerPoints.gameweek_id == 17
+                    )
+                )
+            ) == {
+                (element["id"], element["stats"]["total_points"])
+                for element in live["elements"]
+            }
+
+        if new_is_final:
+            assert live_requests_at(first_seen + timedelta(days=1), run) == []
+        else:
+            assert live_requests_at(first_seen + ttl, run) == []
+            later = first_seen + ttl + moment
+            assert live_requests_at(later, run) == ["event/17/live/"]
