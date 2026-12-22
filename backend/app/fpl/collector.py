@@ -382,9 +382,7 @@ class LeagueStandingsCollector:
                 return
             of_league = Rival.league_id == league_id
             listed = [result["entry"] for result in results]
-            session.execute(
-                delete(Rival).where(of_league, Rival.entry_id.not_in(listed))
-            )
+            session.execute(delete(Rival).where(Rival.entry_id.not_in(listed)))
             stored = {
                 rival.entry_id: rival
                 for rival in session.scalars(select(Rival).where(of_league))
