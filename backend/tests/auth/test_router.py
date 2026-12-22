@@ -7,10 +7,12 @@ import httpx2
 import jwt
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from sqlalchemy import select, text
 
 from app.auth.keep_alive import get_refresh_lock
 from app.auth.models import FplCredential, VaultKey
+from app.auth.router import StoredUser
 from app.auth.vault import Vault, key_fingerprint
 from app.fpl.freshness import current_time
 from app.leagues.models import League
@@ -313,6 +315,22 @@ def test_an_import_of_a_token_issued_to_its_own_audience_is_refused(
         shown = response.text + str(logs())
         for part in ["leaked-", *access_token.split(".")]:
             assert part not in shown
+
+
+@pytest.mark.parametrize(
+    ("claims", "rule"),
+    [(None, "jwt"), ({"sub": "made-up", "aud": "made-up"}, "client_token")],
+    ids=["no-jwt", "issued-to-its-own-audience"],
+)
+def test_a_refused_access_token_names_the_rule_it_breaks(claims, rule):
+    key = "made-up-signing-key-" * 2
+    token = jwt.encode(claims, key, algorithm="HS256") if claims else "not-a-jwt"
+
+    with pytest.raises(ValidationError) as refused:
+        StoredUser.model_validate(sign_in_payload(token)["value"])
+
+    [error] = refused.value.errors()
+    assert error["type"] == rule
 
 
 @pytest.mark.parametrize(
