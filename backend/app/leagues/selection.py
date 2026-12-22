@@ -7,7 +7,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from app.auth.models import FplCredential
-from app.fpl.client import ENTRY_URL, FplClient
+from app.fpl.client import FplClient
 from app.fpl.freshness import ENTRY_TTL, Collection, mark_collected
 from app.leagues.models import League, LeagueType
 from app.sync.models import CollectorSnapshot
@@ -16,11 +16,9 @@ from app.sync.models import CollectorSnapshot
 SELECTED_LEAGUE_COLLECTIONS = (Collection.LEAGUE_STANDINGS, Collection.RIVAL_CHIPS)
 
 
-async def fetch_entry_leagues(
-    fpl: FplClient, entry_id: int | None
-) -> list[dict[str, Any]]:
+async def fetch_entry_leagues(fpl: FplClient, entry_id: int) -> list[dict[str, Any]]:
     """The private Classic leagues of an entry, as FPL sends them."""
-    entry = await fpl.read_json(ENTRY_URL.format(entry_id=entry_id))
+    entry = await fpl.read_entry(entry_id)
     return [
         league for league in entry["leagues"]["classic"] if league["league_type"] == "x"
     ]

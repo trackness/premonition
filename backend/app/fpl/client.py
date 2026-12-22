@@ -102,6 +102,23 @@ class FplClient:
                 raise
             return None
 
+    async def read_entry(self, entry_id: int) -> Any:
+        """The page of an entry, `entry/{id}/`: it also gives its place in its leagues."""
+        return await self.read_json(ENTRY_URL.format(entry_id=entry_id))
+
+
+class OneSyncFplClient(FplClient):
+    """An `FplClient` for the length of one sync: it asks for the page of an entry once."""
+
+    def __init__(self, fpl: FplClient) -> None:
+        super().__init__(fpl._client, fpl._limiters, fpl._sleep)
+        self._entries: dict[int, Any] = {}
+
+    async def read_entry(self, entry_id: int) -> Any:
+        if entry_id not in self._entries:
+            self._entries[entry_id] = await super().read_entry(entry_id)
+        return self._entries[entry_id]
+
 
 def get_fpl_client(
     client: HttpClientDep, limiters: RateLimitersDep, sleep: RetrySleepDep

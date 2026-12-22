@@ -1,6 +1,6 @@
 import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, NamedTuple
 
@@ -18,7 +18,7 @@ from app.domain.rules.season_2026_27 import (
     finalization_time,
     gameweek_status,
 )
-from app.fpl.client import FplClient, FplClientDep
+from app.fpl.client import FplClient, FplClientDep, OneSyncFplClient
 from app.fpl.collector import (
     BootstrapStaticCollector,
     EntryLeaguesCollector,
@@ -314,6 +314,7 @@ async def _sync(context: SyncContext, everything: bool) -> None:
 
 
 async def _collect(context: SyncContext, everything: bool) -> None:
+    context = replace(context, fpl=OneSyncFplClient(context.fpl))
     now = context.clock()
     for collection in _SOURCES:
         plan = await run_in_threadpool(_plan, context, collection, now)

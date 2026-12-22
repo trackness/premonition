@@ -21,7 +21,7 @@ from app.auth.keep_alive import (
 from app.auth.vault import Vault, VaultUnavailable
 from app.db import Base
 from app.domain.rules.season_2026_27 import Chip, chip_half
-from app.fpl.client import ENTRY_URL, FplClient
+from app.fpl.client import FplClient
 from app.fpl.freshness import Collection, mark_collected, stored_current_and_next
 from app.fpl.models import (
     Fixture,
@@ -523,7 +523,7 @@ class LeagueStandingsCollector(_FplCollector):
         # The first page of the standings. A league that was deleted has none.
         results = [] if data is None else data["standings"]["results"][:50]
         if entry_id is not None and entry_id not in [r["entry"] for r in results]:
-            entry = await self._fpl.read_json(ENTRY_URL.format(entry_id=entry_id))
+            entry = await self._fpl.read_entry(entry_id)
             results += _results_from_entry(entry, league_id)
         await run_in_threadpool(self._store, selection, results, now, expires_at)
 
