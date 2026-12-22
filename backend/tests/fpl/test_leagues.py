@@ -587,7 +587,7 @@ def test_an_answer_of_fpl_that_refuses_the_entry_fails_the_collection_with_its_s
         ENTRY_URL,
         httpx2.Response(200, json=fpl("entry-90000001")),
         httpx2.Response(404, json={"detail": "No Entry matches the given query."}),
-        httpx2.Response(503),
+        httpx2.Response(403),
     )
     with session_factory.begin() as session:
         session.add(
@@ -607,7 +607,7 @@ def test_an_answer_of_fpl_that_refuses_the_entry_fails_the_collection_with_its_s
         stored = client.get("/api/fpl/leagues").json()
 
         now = datetime(2026, 12, 24, 9, 1, tzinfo=UTC)
-        for status in (404, 503):
+        for status in (404, 403):
             response = client.post("/test/collect/entry-leagues/refused")
             assert response.json() == status
             assert client.get("/api/fpl/leagues").json() == stored
