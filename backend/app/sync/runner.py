@@ -6,7 +6,7 @@ from typing import Annotated
 import structlog
 from fastapi import Depends
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy import event, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.domain.rules.season_2026_27 import (
@@ -146,33 +146,6 @@ def _record(session_factory: sessionmaker[Session], changes: CollectorSnapshot) 
         session.merge(changes)
 
 
-class _CompletingSession(Session):
-    """Completes a collector's row as it is written, with `info["expires_at"]`."""
-
-
-@event.listens_for(_CompletingSession, "before_flush")
-def _complete(session: Session, *_: object) -> None:
-    for row in [*session.new, *session.dirty]:
-        if isinstance(row, CollectorSnapshot):
-            row.expires_at = session.info["expires_at"]
-            row.detail = None
-
-
-def _completing(
-    session_factory: sessionmaker[Session], expires_at: datetime | None
-) -> sessionmaker[Session]:
-    """A copy of `session_factory` that completes a collector's row as it is written.
-
-    In the collector's own transaction, so a run cut short leaves no half-written row:
-    one without its expiry would stand for final points.
-    """
-    return sessionmaker(
-        **session_factory.kw,
-        class_=_CompletingSession,
-        info={"expires_at": expires_at},
-    )
-
-
 def _record_paused(
     session_factory: sessionmaker[Session], collection: Collection
 ) -> None:
@@ -222,8 +195,7 @@ async def _collect(
                 await run_in_threadpool(_record_paused, session_factory, collection)
                 continue
             try:
-                factory = _completing(session_factory, expires_at)
-                await collector(fpl, factory).collect(now)
+                await collector(fpl, session_factory).collect(now, expires_at)
             except FplGameUpdating:
                 guard.paused_until = clock() + UPDATING_PAUSE
                 logger.warning("sync paused: FPL is updating the game")

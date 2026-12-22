@@ -15,10 +15,15 @@ from app.auth.keep_alive import NotSignedIn, SignInExpired, get_access_token
 from app.auth.models import FplCredential
 from app.auth.vault import Vault, VaultUnavailable
 from app.db import Base
-from app.domain.rules.season_2026_27 import Chip, chip_half
+from app.domain.rules.season_2026_27 import (
+    Chip,
+    GameweekStatus,
+    chip_half,
+    gameweek_status,
+)
 from app.fpl.client import FplClient
 from app.fpl.freshness import Collection, CurrentOrNext, current_and_next
-from app.fpl.leagues import ENTRY_URL, selected_league_id
+from app.fpl.leagues import ENTRY_URL, mark_collected, selected_league_id
 from app.fpl.models import (
     Fixture,
     Gameweek,
@@ -30,7 +35,6 @@ from app.fpl.models import (
     SquadSource,
     Team,
 )
-from app.sync.models import CollectorSnapshot, CollectorStatus
 
 MY_TEAM_URL = "https://fantasy.premierleague.com/api/my-team/{entry_id}/"
 PUBLIC_PICKS_URL = (
@@ -47,8 +51,11 @@ SET_PIECE_NOTES_URL = "https://fantasy.premierleague.com/api/team/set-piece-note
 
 
 class SignalCollector(Protocol):
-    async def collect(self, now: datetime) -> None:
-        """Fetch a signal and store it as collected at `now`."""
+    async def collect(self, now: datetime, expires_at: datetime | None = None) -> None:
+        """Fetch a signal and store it as collected at `now`.
+
+        It is recorded as expiring at `expires_at`, or never if that is `None`.
+        """
 
 
 def _connected_entry_id(session: Session) -> int | None:
@@ -75,13 +82,11 @@ class _FplCollector:
         response.raise_for_status()
         return response.json()
 
-    def _mark_collected(self, session: Session, now: datetime) -> None:
-        """Mark the collection as collected at `now`, in the transaction of `session`."""
-        session.merge(
-            CollectorSnapshot(
-                name=self._collection, fetched_at=now, status=CollectorStatus.OK
-            )
-        )
+    def _mark_collected(
+        self, session: Session, now: datetime, expires_at: datetime | None
+    ) -> None:
+        """Mark the collection as `mark_collected` does."""
+        mark_collected(session, self._collection, now, expires_at)
 
 
 class _RowsCollector(_FplCollector):
@@ -95,24 +100,30 @@ class _RowsCollector(_FplCollector):
     """
 
     async def _collect_from(
-        self, url: str, rows: Callable[[Any], Iterator[Base]], now: datetime
+        self,
+        url: str,
+        rows: Callable[[Any], Iterator[Base]],
+        now: datetime,
+        expires_at: datetime | None,
     ) -> None:
         """Read `url` and store the `rows` of its answer as collected at `now`.
 
         Any failure is raised, and leaves what is stored as it was.
         """
         data = await self._read_json(url)
-        await run_in_threadpool(self._store, rows(data), now)
+        await run_in_threadpool(self._store, rows(data), now, expires_at)
 
     def _delete_replaced(self, session: Session) -> None:
         """Delete the stored rows that the new ones replace rather than update."""
 
-    def _store(self, rows: Iterator[Base], now: datetime) -> None:
+    def _store(
+        self, rows: Iterator[Base], now: datetime, expires_at: datetime | None
+    ) -> None:
         with self._session_factory.begin() as session:
             self._delete_replaced(session)
             for row in rows:
                 session.merge(row)
-            self._mark_collected(session, now)
+            self._mark_collected(session, now, expires_at)
 
 
 def stored_current_and_next(
@@ -132,8 +143,8 @@ class BootstrapStaticCollector(_RowsCollector):
 
     _collection = Collection.BOOTSTRAP_STATIC
 
-    async def collect(self, now: datetime) -> None:
-        await self._collect_from(BOOTSTRAP_STATIC_URL, self._rows, now)
+    async def collect(self, now: datetime, expires_at: datetime | None = None) -> None:
+        await self._collect_from(BOOTSTRAP_STATIC_URL, self._rows, now, expires_at)
 
     def _rows(self, data: dict[str, Any]) -> Iterator[Base]:
         for event in data["events"]:
@@ -167,8 +178,8 @@ class FixturesCollector(_RowsCollector):
 
     _collection = Collection.FIXTURES
 
-    async def collect(self, now: datetime) -> None:
-        await self._collect_from(FIXTURES_URL, self._rows, now)
+    async def collect(self, now: datetime, expires_at: datetime | None = None) -> None:
+        await self._collect_from(FIXTURES_URL, self._rows, now, expires_at)
 
     def _rows(self, data: list[dict[str, Any]]) -> Iterator[Base]:
         for fixture in data:
@@ -190,14 +201,19 @@ class LivePointsCollector(_RowsCollector):
 
     _collection = Collection.LIVE_POINTS
 
-    async def collect(self, now: datetime) -> None:
+    async def collect(self, now: datetime, expires_at: datetime | None = None) -> None:
         gameweek, player_ids = await run_in_threadpool(self._read_stored, now)
         if gameweek is None:
             return
+        # A row without an expiry says that the points are final, which only those of
+        # a finalized gameweek can be. Others given no expiry expire at once.
+        if gameweek_status(gameweek.data_checked) is not GameweekStatus.FINALIZED:
+            expires_at = expires_at or now
         await self._collect_from(
             LIVE_URL.format(gameweek_id=gameweek.id),
             partial(self._rows, gameweek.id, player_ids),
             now,
+            expires_at,
         )
 
     def _rows(
@@ -349,7 +365,7 @@ class MyTeamCollector(_FplCollector):
         self._vault = vault
         self._lock = lock
 
-    async def collect(self, now: datetime) -> None:
+    async def collect(self, now: datetime, expires_at: datetime | None = None) -> None:
         try:
             token = await get_access_token(
                 self._fpl, self._session_factory, self._vault, self._lock, now
@@ -381,7 +397,7 @@ class MyTeamCollector(_FplCollector):
             squad.pre_fh_picks = await self._read_public_picks(
                 entry_id, gameweek.id - 1
             )
-        await run_in_threadpool(self._store, squad)
+        await run_in_threadpool(self._store, squad, expires_at)
 
     async def _read_public_picks(
         self, entry_id: int, gameweek_id: int
@@ -399,7 +415,7 @@ class MyTeamCollector(_FplCollector):
             entry_id = _connected_entry_id(session)
             return entry_id, stored_current_and_next(session, now)
 
-    def _store(self, squad: SquadSnapshot) -> None:
+    def _store(self, squad: SquadSnapshot, expires_at: datetime | None) -> None:
         with self._session_factory.begin() as session:
             # The entry can be disconnected or replaced while FPL answers.
             if _connected_entry_id(session) != squad.entry_id:
@@ -408,7 +424,7 @@ class MyTeamCollector(_FplCollector):
                 squad.pre_fh_picks = _with_prices_paid(
                     session, squad.entry_id, squad.pre_fh_picks
                 )
-            self._mark_collected(session, squad.fetched_at)
+            self._mark_collected(session, squad.fetched_at, expires_at)
             session.add(squad)
 
 
@@ -444,7 +460,7 @@ class LeagueStandingsCollector(_FplCollector):
 
     _collection = Collection.LEAGUE_STANDINGS
 
-    async def collect(self, now: datetime) -> None:
+    async def collect(self, now: datetime, expires_at: datetime | None = None) -> None:
         league_id, entry_id = await run_in_threadpool(self._read_selection)
         if league_id is None:
             return
@@ -454,7 +470,9 @@ class LeagueStandingsCollector(_FplCollector):
         if entry_id is not None and entry_id not in [r["entry"] for r in results]:
             entry = await self._read_json(ENTRY_URL.format(entry_id=entry_id))
             results += _results_from_entry(entry, league_id)
-        await run_in_threadpool(self._store, league_id, entry_id, results, now)
+        await run_in_threadpool(
+            self._store, league_id, entry_id, results, now, expires_at
+        )
 
     def _read_selection(self) -> tuple[int | None, int | None]:
         """The selected league and the connected entry."""
@@ -467,6 +485,7 @@ class LeagueStandingsCollector(_FplCollector):
         entry_id: int | None,
         results: list[dict[str, Any]],
         now: datetime,
+        expires_at: datetime | None,
     ) -> None:
         with self._session_factory.begin() as session:
             # Another league can be selected, or another entry connected, while FPL
@@ -499,7 +518,7 @@ class LeagueStandingsCollector(_FplCollector):
                 rival.event_total = result["event_total"]
                 rival.fetched_at = now
                 session.add(rival)
-            self._mark_collected(session, now)
+            self._mark_collected(session, now, expires_at)
 
 
 class RivalChipsCollector(_FplCollector):
@@ -507,7 +526,7 @@ class RivalChipsCollector(_FplCollector):
 
     _collection = Collection.RIVAL_CHIPS
 
-    async def collect(self, now: datetime) -> None:
+    async def collect(self, now: datetime, expires_at: datetime | None = None) -> None:
         league_id, entry_ids = await run_in_threadpool(self._read_rivals)
         # Each history is stored as it arrives, so that a later failure keeps it. The
         # last one completes the collection: without rivals, nothing is marked.
@@ -518,7 +537,7 @@ class RivalChipsCollector(_FplCollector):
             ]
             completed_at = now if entry_id == entry_ids[-1] else None
             if not await run_in_threadpool(
-                self._store_chips, league_id, entry_id, chips, completed_at
+                self._store_chips, league_id, entry_id, chips, completed_at, expires_at
             ):
                 return
 
@@ -535,11 +554,12 @@ class RivalChipsCollector(_FplCollector):
         entry_id: int,
         chips: list[dict[str, Any]],
         completed_at: datetime | None,
+        expires_at: datetime | None,
     ) -> bool:
         """Store a rival's chips, unless league `league_id` is no longer selected.
 
-        If they complete the collection, also mark it as collected at `completed_at`.
-        Return whether the league is still selected.
+        If they complete the collection, also mark it as collected at `completed_at`,
+        to expire at `expires_at`. Return whether the league is still selected.
         """
         with self._session_factory.begin() as session:
             # Another league can be selected while FPL answers.
@@ -552,7 +572,7 @@ class RivalChipsCollector(_FplCollector):
                 .values(chips_used=chips)
             )
             if completed_at is not None:
-                self._mark_collected(session, completed_at)
+                self._mark_collected(session, completed_at, expires_at)
         return True
 
 
@@ -561,8 +581,8 @@ class SetPieceNotesCollector(_RowsCollector):
 
     _collection = Collection.SET_PIECE_NOTES
 
-    async def collect(self, now: datetime) -> None:
-        await self._collect_from(SET_PIECE_NOTES_URL, self._rows, now)
+    async def collect(self, now: datetime, expires_at: datetime | None = None) -> None:
+        await self._collect_from(SET_PIECE_NOTES_URL, self._rows, now, expires_at)
 
     def _rows(self, data: dict[str, Any]) -> Iterator[Base]:
         for team in data["teams"]:

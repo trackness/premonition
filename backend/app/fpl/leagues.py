@@ -66,8 +66,34 @@ def choose_league(session: Session, league_id: int) -> bool:
     return True
 
 
+def mark_collected(
+    session: Session,
+    collection: Collection,
+    now: datetime,
+    expires_at: datetime | None,
+) -> None:
+    """Mark `collection` as collected at `now`, in the transaction of `session`.
+
+    The data expires at `expires_at`, or never if that is `None`. It belongs in the
+    transaction that stores the data: a row written apart could be left without its
+    expiry.
+    """
+    session.merge(
+        CollectorSnapshot(
+            name=collection,
+            fetched_at=now,
+            expires_at=expires_at,
+            status=CollectorStatus.OK,
+            detail=None,
+        )
+    )
+
+
 def store_entry_leagues(
-    session: Session, leagues: list[dict[str, Any]], now: datetime
+    session: Session,
+    leagues: list[dict[str, Any]],
+    now: datetime,
+    expires_at: datetime | None = None,
 ) -> None:
     """Store `leagues`, collected at `now`, in the transaction of `session`."""
     with selection_change(session):
@@ -90,13 +116,7 @@ def store_entry_leagues(
                     entry_rank=league["entry_rank"],
                 )
             )
-    session.merge(
-        CollectorSnapshot(
-            name=Collection.ENTRY_LEAGUES,
-            fetched_at=now,
-            status=CollectorStatus.OK,
-        )
-    )
+    mark_collected(session, Collection.ENTRY_LEAGUES, now, expires_at)
 
 
 class EntryLeaguesCollector:
@@ -106,15 +126,20 @@ class EntryLeaguesCollector:
         self._fpl = fpl
         self._session_factory = session_factory
 
-    async def collect(self, now: datetime) -> None:
+    async def collect(self, now: datetime, expires_at: datetime | None = None) -> None:
         entry_id = await run_in_threadpool(self._entry_id)
         leagues = await fetch_entry_leagues(self._fpl, entry_id)
-        await run_in_threadpool(self._store, leagues, now)
+        await run_in_threadpool(self._store, leagues, now, expires_at)
 
     def _entry_id(self) -> int | None:
         with self._session_factory() as session:
             return session.scalar(select(FplCredential.entry_id))
 
-    def _store(self, leagues: list[dict[str, Any]], now: datetime) -> None:
+    def _store(
+        self,
+        leagues: list[dict[str, Any]],
+        now: datetime,
+        expires_at: datetime | None,
+    ) -> None:
         with self._session_factory.begin() as session:
-            store_entry_leagues(session, leagues, now)
+            store_entry_leagues(session, leagues, now, expires_at)
