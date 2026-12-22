@@ -83,14 +83,14 @@ def _require_user_jwt(token: str) -> str:
         # PyJWT's message can quote the token.
         # A `ValueError`'s message would be prefixed with "Value error, ".
         raise PydanticCustomError(
-            "value_error", "The access token is not a JSON Web Token (JWT)."
+            "jwt", "The access token is not a JSON Web Token (JWT)."
         ) from None
     # One string or a list of them (RFC 7519 §4.1.3).
     audience = claims.get("aud", [])
     # A token issued to its own audience is a client's, with no user signed in.
     if claims.get("sub") in (audience if isinstance(audience, list) else [audience]):
         raise PydanticCustomError(
-            "value_error", "The access token does not belong to a signed-in user."
+            "client_token", "The access token does not belong to a signed-in user."
         )
     return token
 
