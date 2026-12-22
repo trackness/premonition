@@ -44,11 +44,16 @@ SENSITIVE_FIELDS = frozenset(
 )
 
 
+def _is_sensitive(name: object) -> bool:
+    # ASGI's header names are bytes.
+    if isinstance(name, bytes):
+        name = name.decode("latin-1")
+    return str(name).lower().replace("-", "_") in SENSITIVE_FIELDS
+
+
 def _redact_fields[Name](fields: Mapping[Name, object]) -> dict[Name, object]:
     return {
-        name: _REDACTED
-        if str(name).lower().replace("-", "_") in SENSITIVE_FIELDS
-        else _redact_value(value)
+        name: _REDACTED if _is_sensitive(name) else _redact_value(value)
         for name, value in fields.items()
     }
 
@@ -57,6 +62,9 @@ def _redact_value(value: object) -> object:
     if isinstance(value, Mapping):
         return _redact_fields(value)
     if isinstance(value, (list, tuple)):
+        # A header in a list of headers is a pair of its name and value.
+        if len(value) == 2 and _is_sensitive(value[0]):
+            return [value[0], _REDACTED]
         return [_redact_value(item) for item in value]
     return value
 
