@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 from collections import Counter
 from typing import Any
+from unittest import mock
 from urllib.parse import parse_qs
 
 import httpx2
@@ -23,16 +24,29 @@ router = APIRouter()
 
 @router.get("/test/send")
 async def send_all(client: FplClientDep) -> list[float]:
-    """Send every request at once and report how long each took."""
+    """Send every request at once and report how long each took.
+
+    The loop's clock stands still until the route steps it, so the machine's speed
+    is not in the times.
+    """
     loop = asyncio.get_running_loop()
-    start = loop.time()
+    start = now = loop.time()
 
     async def send(method: str, url: str) -> float:
         await client.request(method, url)
         return loop.time() - start
 
     requests = FPL_REQUESTS + TOKEN_REQUESTS
-    return await asyncio.gather(*(send(*request) for request in requests))
+    with mock.patch.object(loop, "time", lambda: now):
+        sends = asyncio.gather(*(send(*request) for request in requests))
+        while not sends.done():
+            assert now - start < 1, "a request never finished"
+            # No request here waits for a thread or a socket, so a fixed number
+            # of turns of the loop runs all that can run before the next step.
+            for _ in range(100):
+                await asyncio.sleep(0)
+            now += 0.01
+        return await sends
 
 
 def test_requests_beyond_a_hosts_rate_wait_and_another_host_does_not(app, offline_fpl):
