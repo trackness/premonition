@@ -1,11 +1,12 @@
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import ANY
 
 from fastapi.testclient import TestClient
 from sqlalchemy import event
 
 from app.db import get_read_engine
+from app.fpl.freshness import current_time
 from app.fpl.models import Gameweek
 from app.settings import SettingsDep
 from app.sync.models import CollectorSnapshot, CollectorStatus
@@ -210,3 +211,91 @@ def test_gameweeks_are_not_collected_when_only_another_collection_has_been_fetch
         "fetched_at": None,
         "stale": False,
     }
+
+
+def test_gameweeks_past_their_ttl_are_still_listed_marked_stale(
+    app, client, session_factory
+):
+    with session_factory.begin() as session:
+        session.add_all(
+            Gameweek(
+                id=id,
+                name=f"Gameweek {id}",
+                deadline_time=datetime(2026, month, day, hour, minute, tzinfo=UTC),
+                # Flags of a sync made before gameweek 2's deadline: by the times
+                # asked about below, the next deadline is gameweek 3's.
+                is_current=id == 1,
+                is_next=id == 2,
+                finished=finished,
+                data_checked=data_checked,
+            )
+            for id, month, day, hour, minute, finished, data_checked in [
+                (4, 9, 5, 10, 45, False, False),
+                (2, 8, 22, 10, 0, False, False),
+                (1, 8, 15, 17, 30, True, True),
+                (3, 8, 29, 12, 15, False, False),
+            ]
+        )
+
+    def fetched(at):
+        with session_factory.begin() as session:
+            for name, fetched_at in [
+                ("bootstrap-static", at),
+                ("fixtures", at + timedelta(minutes=1)),
+            ]:
+                session.merge(
+                    CollectorSnapshot(
+                        name=name,
+                        fetched_at=fetched_at,
+                        expires_at=fetched_at + timedelta(minutes=30),
+                        status=CollectorStatus.OK,
+                        detail=None,
+                    )
+                )
+
+    def answer_at(now):
+        app.dependency_overrides[current_time] = lambda: now
+        return client.get("/api/fpl/gameweeks").json()
+
+    items = [
+        {
+            "id": id,
+            "name": f"Gameweek {id}",
+            "deadline_time": deadline_time,
+            "finished": finished,
+            "data_checked": data_checked,
+            "status": status,
+        }
+        for id, deadline_time, finished, data_checked, status in [
+            (1, "2026-08-15T17:30:00Z", True, True, "FINALIZED"),
+            (2, "2026-08-22T10:00:00Z", False, False, "PROVISIONAL"),
+            (3, "2026-08-29T12:15:00Z", False, False, "PROVISIONAL"),
+            (4, "2026-09-05T10:45:00Z", False, False, "PROVISIONAL"),
+        ]
+    ]
+    second = timedelta(seconds=1)
+
+    # A day before the next deadline the TTL is 30 minutes.
+    day_before = datetime(2026, 8, 28, 9, 40, tzinfo=UTC)
+    fetched(day_before)
+    answers = [
+        answer_at(day_before + timedelta(minutes=30)),
+        answer_at(day_before + timedelta(minutes=30) + second),
+    ]
+    # Fetched a minute before the two hours to the deadline: the TTL is then 5 minutes.
+    before_window = datetime(2026, 8, 29, 10, 14, tzinfo=UTC)
+    fetched(before_window)
+    answers += [
+        answer_at(before_window + timedelta(minutes=5)),
+        answer_at(before_window + timedelta(minutes=5) + second),
+    ]
+
+    assert answers == [
+        {"state": "ok", "items": items, "fetched_at": fetched_at, "stale": stale}
+        for fetched_at, stale in [
+            ("2026-08-28T09:40:00Z", False),
+            ("2026-08-28T09:40:00Z", True),
+            ("2026-08-29T10:14:00Z", False),
+            ("2026-08-29T10:14:00Z", True),
+        ]
+    ]

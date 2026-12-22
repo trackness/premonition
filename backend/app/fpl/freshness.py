@@ -1,3 +1,4 @@
+from datetime import datetime
 from enum import StrEnum
 
 
@@ -12,3 +13,6 @@ class Collection(StrEnum):
     MY_TEAM = "my-team"
     LEAGUE_STANDINGS = "league-standings"
     RIVAL_CHIPS = "rival-chips"
+
+
+def current_time() -> datetime: ...
