@@ -431,7 +431,9 @@ def test_enum_columns_accept_exactly_their_values(
 
 
 def test_natural_keys_are_unique(model_engine, parents):
-    keyed = ("execution_audit", "rival", "player_projection")
+    keyed = ("execution_audit", "rival", "player_projection", "player_points")
+    for table in keyed:
+        assert inspect(model_engine).has_table(table)
     with model_engine.begin() as connection:
         for table in keyed:
             insert(connection, table)
