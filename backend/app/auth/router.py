@@ -91,6 +91,8 @@ async def import_sign_in(
     vault: VaultDep,
     now: NowDep,
 ) -> Connection:
+    if vault.status is not VaultStatus.READY:
+        raise HTTPException(503)
     # The authority is a URL, with colons of its own.
     authority, client_id = sign_in.key.removeprefix("oidc.user:").rsplit(":", 1)
     credential = await connect(
