@@ -274,7 +274,7 @@ The application runs one APScheduler `AsyncIOScheduler` inside its single Uvicor
 
 Schedules are declared in code, in `register_jobs` in `backend/app/scheduler/jobs.py`, and recreated in memory at every start, so a schedule added while the application runs is gone after a restart.
 
-One job checks every minute, first a minute after the start, and collects FPL's gameweeks, clubs and players, and then its fixtures, each when it was never collected or is more than 30 minutes old. A collection that succeeds clears its earlier failure and records when its data expires. One that fails keeps what is stored, is recorded as failed on its collection (`GET /api/sync/collectors`), is logged at `error` with its traceback by the `app.sync.runner` logger, and is tried again at the next check. It does not stop the collection after it, although the fixtures cannot be stored until the clubs are.
+One job checks every minute, first a minute after the start, and collects FPL's gameweeks, clubs and players, then its fixtures, and then the clubs' set-piece notes, each when it was never collected or has outlived its age limit: 24 hours for the notes, 30 minutes for the others. A collection that succeeds clears its earlier failure and records when its data expires. One that fails keeps what is stored, is recorded as failed on its collection (`GET /api/sync/collectors`), is logged at `error` with its traceback by the `app.sync.runner` logger, and is tried again at the next check. It does not stop the collections after it, although neither the fixtures nor the notes can be stored until the clubs are.
 
 ### Adding a job
 

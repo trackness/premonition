@@ -8,6 +8,12 @@ from fastapi import Depends
 # How long before a deadline, and until it, the shorter TTL applies.
 DEADLINE_WINDOW = timedelta(hours=2)
 
+GAMEWEEKS_TTL = timedelta(minutes=30)
+GAMEWEEKS_DEADLINE_TTL = timedelta(minutes=5)
+LEAGUES_TTL = timedelta(hours=1)
+LEAGUES_DEADLINE_TTL = timedelta(minutes=5)
+SET_PIECE_NOTES_TTL = timedelta(hours=24)
+
 
 class Collection(StrEnum):
     """The `collector_snapshot` row of each collection."""

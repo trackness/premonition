@@ -163,20 +163,33 @@ def test_without_an_override_each_run_judges_the_age_of_the_data_by_the_present_
                 )
             )
 
-    # A minute either side of the TTL, so that a slow machine changes nothing.
+    paths = {
+        "bootstrap-static": "bootstrap-static/",
+        "fixtures": "fixtures/",
+        "set-piece-notes": "team/set-piece-notes/",
+    }
+
+    # Each well clear of its TTL, so that a slow machine changes nothing.
     fetched_ago("fixtures", timedelta(minutes=29))
     with running(app) as run:
         # Twice, so that a time kept from the start or from an earlier run shows.
         for _ in range(2):
             fetched_ago("bootstrap-static", timedelta(minutes=31))
+            fetched_ago("set-piece-notes", timedelta(hours=25))
             offline_fpl.requests.clear()
             before = datetime.now(UTC)
             run()
             after = datetime.now(UTC)
 
-            assert [str(request.url) for request in offline_fpl.requests] == [
-                FPL_API + "bootstrap-static/"
+            requested = [
+                str(request.url).removeprefix(FPL_API)
+                for request in offline_fpl.requests
+            ]
+            assert sorted(path for path in requested if path in paths.values()) == [
+                paths["bootstrap-static"],
+                paths["set-piece-notes"],
             ]
             with session_factory() as session:
-                snapshot = session.get_one(CollectorSnapshot, "bootstrap-static")
-                assert before <= snapshot.fetched_at <= after
+                for name in ("bootstrap-static", "set-piece-notes"):
+                    snapshot = session.get_one(CollectorSnapshot, name)
+                    assert before <= snapshot.fetched_at <= after
