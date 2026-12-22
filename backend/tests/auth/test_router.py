@@ -368,6 +368,30 @@ def test_an_import_with_a_refresh_token_that_no_server_issues_is_refused(
 
 
 @pytest.mark.parametrize("master_key", [KEY], indirect=True)
+@pytest.mark.parametrize(
+    "expires_at",
+    # Valid dates, but not ten minutes earlier or not in UTC.
+    ["0001-01-01T00:05:00Z", "0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-12:00"],
+)
+def test_an_import_with_an_expiry_that_cannot_be_reckoned_with_is_refused(
+    master_key, app, session_factory, offline_fpl, fpl, expires_at
+):
+    offline_fpl.answer(f"{FPL_API}me/", httpx2.Response(200, json=fpl("me")))
+    payload = sign_in_payload(made_up_jwt())
+    with_value(expires_at=expires_at)(payload)
+
+    # An unhandled exception is then answered, as a server does it.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/api/auth/import", json=payload)
+
+    assert response.status_code == 422
+    pointers = [error["pointer"] for error in response.json()["errors"]]
+    assert pointers == ["#/value/expires_at"]
+    assert offline_fpl.requests == []
+    assert stored_row(session_factory) is None
+
+
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
 def test_the_refusal_of_an_access_token_that_is_no_jwt_says_why(master_key, client):
     response = client.post("/api/auth/import", json=sign_in_payload("leaked-not-a-jwt"))
 
