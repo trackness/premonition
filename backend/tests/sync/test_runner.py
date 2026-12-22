@@ -1518,3 +1518,153 @@ def test_the_entrys_data_that_applies_is_collected_once_it_is_an_hour_old(
             assert rows() == {}
 
     assert [record for record in logs() if record["level"] == "error"] == []
+
+
+@pytest.mark.parametrize(
+    ("connected", "selected", "applying"),
+    [
+        pytest.param(
+            True,
+            True,
+            ("entry-leagues", "my-team", "league-standings", "rival-chips"),
+            id="entry-and-league",
+        ),
+        pytest.param(
+            True, False, ("entry-leagues", "my-team"), id="entry-without-a-league"
+        ),
+        pytest.param(False, True, (), id="no-entry"),
+    ],
+)
+def test_the_entrys_data_that_applies_takes_part_in_every_sync_like_all_other(
+    app, session_factory, offline_fpl, fpl, logs, connected, selected, applying
+):
+    # 09:01 UK on the morning after the last match of gameweek 16.
+    lockdown = datetime(2026, 12, 22, 9, 1, tzinfo=UTC)
+    minute = timedelta(minutes=1)
+    now = lockdown - 2 * minute
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+
+    standings = fpl("leagues-classic-80000001-standings")["standings"]["results"]
+    histories = [
+        f"entry/{rival}/history/"
+        for rival in [*(result["entry"] for result in standings), 90_000_001]
+    ]
+    picks = "entry/90000001/event/16/picks/"
+    offline_fpl.answer(
+        FPL_API + picks,
+        httpx2.Response(200, json=fpl("entry-90000001-event-16-picks")),
+    )
+    for history in histories:
+        offline_fpl.answer(
+            FPL_API + history,
+            httpx2.Response(200, json=fpl("entry-90000001-history")),
+        )
+    fixtures_url = FPL_API + "fixtures/"
+    notes_url = FPL_API + "team/set-piece-notes/"
+
+    urls_of = {
+        "entry-leagues": ["entry/90000001/"],
+        "my-team": [picks],
+        "league-standings": [
+            "leagues-classic/80000001/standings/",
+            "entry/90000001/",
+        ],
+        "rival-chips": histories,
+    }
+    all_that_apply = {url for name in applying for url in urls_of[name]}
+
+    with session_factory.begin() as session:
+        if connected:
+            session.add(FplCredential(id=1, entry_id=90_000_001, updated_at=now))
+        if selected:
+            session.add(
+                League(
+                    id=80_000_001,
+                    name="Made-up League",
+                    league_type=LeagueType.CLASSIC,
+                    selected=True,
+                    member_count=10,
+                    entry_rank=1,
+                )
+            )
+
+    def rows() -> dict[str, tuple[str, datetime | None, str | None]]:
+        with session_factory() as session:
+            return {
+                row.name: (row.status, row.fetched_at, row.detail)
+                for row in session.scalars(select(CollectorSnapshot))
+                if row.name in urls_of
+            }
+
+    def collected(time: datetime) -> dict[str, tuple[str, datetime, None]]:
+        return dict.fromkeys(applying, ("ok", time, None))
+
+    def requested() -> set[str]:
+        """What was asked about entries and leagues since the last call."""
+        paths = {str(r.url).removeprefix(FPL_API) for r in offline_fpl.requests}
+        offline_fpl.requests.clear()
+        return {p for p in paths if p.startswith(("entry/", "leagues-classic/"))}
+
+    finished = Queue()
+    with running(app, finished) as run:
+        run()
+        assert requested() == all_that_apply
+        assert rows() == collected(now)
+
+        # The 09:01 sync, though all of it was collected two minutes before.
+        now = lockdown
+        run(at=lockdown)
+        assert requested() == all_that_apply
+        assert rows() == collected(lockdown)
+
+        # FPL starts updating the game while the 09:01 sync runs.
+        offline_fpl.answer(
+            fixtures_url, httpx2.Response(503, json="The game is being updated.")
+        )
+        updating_at = now = lockdown + minute
+        run(at=lockdown)
+        assert requested() == set()
+        paused = dict.fromkeys(
+            applying,
+            ("paused", lockdown, "Syncing is paused while FPL updates the game."),
+        )
+        assert rows() == paused
+        offline_fpl.answer(fixtures_url, httpx2.Response(200, json=fpl("fixtures")))
+
+        # A check that starts during the pause.
+        now = updating_at + minute
+        run()
+        assert requested() == set()
+        assert rows() == paused
+
+        pause_ends = now = updating_at + timedelta(minutes=5)
+        run()
+        assert requested() == all_that_apply
+        assert rows() == collected(pause_ends)
+
+        # The 09:01 sync falls due while a check waits for the set-piece notes.
+        now = pause_ends + minute
+        with session_factory.begin() as session:
+            session.get_one(CollectorSnapshot, "set-piece-notes").fetched_at = (
+                now - timedelta(hours=25)
+            )
+        held = offline_fpl.hold(notes_url)
+        try:
+            run(until=held.arrived)
+            # FPL answers any later request at once.
+            offline_fpl.hold(notes_url).release()
+            run(at=lockdown)
+            assert requested() == set()
+            assert rows() == collected(pause_ends)
+        finally:
+            held.release()
+        assert finished.get(timeout=10).exception is None
+        # The check that was held up found none of it due.
+        assert requested() == set()
+
+        now = pause_ends + 2 * minute
+        run()
+        assert requested() == all_that_apply
+        assert rows() == collected(now)
+
+    assert [record for record in logs() if record["level"] == "error"] == []
