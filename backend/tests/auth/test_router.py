@@ -15,7 +15,10 @@ from app.auth.vault import Vault, key_fingerprint
 from app.fpl.freshness import current_time
 
 KEY = "k" * 32
-# Not FPL's own, so that only the stored authority leads to it.
+# FPL's login server, as https://account.premierleague.com/as/.well-known/openid-configuration
+# names it: the authority of every sign-in that can be imported.
+ISSUER = "https://account.premierleague.com/as"
+# Of a stored sign-in. Not FPL's own, so that only the stored authority leads to it.
 AUTHORITY = "https://account.premierleague.com/made-up-as"
 
 
@@ -156,7 +159,7 @@ def test_importing_a_confirmed_sign_in_connects_its_entry_unless_another_is_stor
             )
     expires_at = datetime(2027, 3, 13, 23, 0, tzinfo=UTC)
     claims = {
-        "iss": AUTHORITY,
+        "iss": ISSUER,
         "sub": "made-up-user",
         "aud": "made-up-audience",
         "client_id": "made-up-client",
@@ -170,7 +173,7 @@ def test_importing_a_confirmed_sign_in_connects_its_entry_unless_another_is_stor
     response = client.post(
         "/api/auth/import",
         json={
-            "key": f"oidc.user:{AUTHORITY}:made-up-client",
+            "key": f"oidc.user:{ISSUER}:made-up-client",
             "value": {
                 "id_token": "made-up-id-token",
                 "session_state": None,
@@ -211,7 +214,7 @@ def test_importing_a_confirmed_sign_in_connects_its_entry_unless_another_is_stor
     )
     with session_factory() as session:
         credential = session.get_one(FplCredential, 1)
-    assert credential.oidc_authority == AUTHORITY
+    assert credential.oidc_authority == ISSUER
     assert credential.oidc_client_id == "made-up-client"
     assert vault.decrypt(credential.access_token) == access_token
     assert vault.decrypt(credential.refresh_token) == "made-up-refresh-token"
@@ -225,7 +228,7 @@ def made_up_jwt() -> str:
 
 def sign_in_payload(access_token: str) -> dict:
     return {
-        "key": f"oidc.user:{AUTHORITY}:made-up-client",
+        "key": f"oidc.user:{ISSUER}:made-up-client",
         "value": {
             "id_token": "leaked-id-token",
             "access_token": access_token,
@@ -252,9 +255,9 @@ def without(field):
 @pytest.mark.parametrize(
     ("spoil", "pointer", "fpl_stays_unasked"),
     [
-        (with_key(f"oidc.other:{AUTHORITY}:made-up-client"), "#/key", False),
-        (with_key(f"oidc.user:{AUTHORITY}"), "#/key", False),
-        (with_key(f"oidc.user:{AUTHORITY}:"), "#/key", False),
+        (with_key(f"oidc.other:{ISSUER}:made-up-client"), "#/key", False),
+        (with_key(f"oidc.user:{ISSUER}"), "#/key", False),
+        (with_key(f"oidc.user:{ISSUER}:"), "#/key", False),
         (with_key("oidc.user:made-up-client"), "#/key", False),
         (without("access_token"), None, False),
         (without("refresh_token"), None, False),
