@@ -280,8 +280,8 @@ def test_the_refusal_of_an_access_token_that_is_no_jwt_says_why(master_key, clie
 
     [error] = response.json()["errors"]
     assert error["pointer"] == "#/value/access_token"
-    assert "JWT" in error["detail"]
-    assert "leaked" not in error["detail"]
+    # What the user reads, so whole: it names the value and repeats nothing of it.
+    assert error["detail"] == "The access token is not a JSON Web Token (JWT)."
 
 
 @pytest.mark.parametrize(
