@@ -281,7 +281,7 @@ export const zSolveRunOut = z.object({
  */
 export const zStoredUser = z.object({
     access_token: z.string(),
-    refresh_token: z.string().regex(/^[\x20-\x7E]+$/),
+    refresh_token: z.string(),
     expires_at: z.iso.datetime()
 });
 

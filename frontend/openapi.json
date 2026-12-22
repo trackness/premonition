@@ -1821,7 +1821,6 @@
           },
           "refresh_token": {
             "type": "string",
-            "pattern": "^[\\x20-\\x7E]+$",
             "title": "Refresh Token"
           },
           "expires_at": {
