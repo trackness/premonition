@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.db import ReadSessionDep
 from app.domain.rules.season_2026_27 import GameweekStatus, gameweek_status
-from app.fpl.freshness import Collection, current_time, is_stale
+from app.fpl.freshness import Collection, current_and_next, current_time, is_stale
 from app.fpl.models import Gameweek
 from app.sync.models import CollectorSnapshot, CollectorStatus
 
@@ -93,7 +93,17 @@ def list_gameweeks(
 
 
 @router.get("/gameweeks/current-and-next")
-def list_current_and_next_gameweeks() -> CollectedOut[CurrentOrNextGameweekOut]:
+def list_current_and_next_gameweeks(
+    session: ReadSessionDep, now: Annotated[datetime, Depends(current_time)]
+) -> CollectedOut[CurrentOrNextGameweekOut]:
+    listed = list_gameweeks(session, now)
     return CollectedOut(
-        state="not_synced", items=[], fetched_at=None, stale=False, note=None
+        state=listed.state,
+        items=[
+            CurrentOrNextGameweekOut(which=which, **gameweek.model_dump())
+            for which, gameweek in current_and_next(listed.items, now)
+        ],
+        fetched_at=listed.fetched_at,
+        stale=listed.stale,
+        note=listed.note,
     )

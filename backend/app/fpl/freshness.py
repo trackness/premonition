@@ -1,6 +1,7 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from typing import Literal, Protocol
 
 # How long before a deadline, and until it, the shorter TTL applies.
 DEADLINE_WINDOW = timedelta(hours=2)
@@ -21,6 +22,23 @@ class Collection(StrEnum):
 
 def current_time() -> datetime:
     return datetime.now(UTC)
+
+
+class HasDeadline(Protocol):
+    deadline_time: datetime
+
+
+def current_and_next[Gameweek: HasDeadline](
+    gameweeks: Sequence[Gameweek], now: datetime
+) -> list[tuple[Literal["current", "next"], Gameweek]]:
+    """The current and the next of `gameweeks` at `now`, given in deadline order.
+
+    The current one is the last whose deadline has come, and the next one the first
+    whose deadline has not. Either is left out if there is none.
+    """
+    passed = [g for g in gameweeks if g.deadline_time <= now]
+    upcoming = [g for g in gameweeks if g.deadline_time > now]
+    return [("current", g) for g in passed[-1:]] + [("next", g) for g in upcoming[:1]]
 
 
 def is_stale(
