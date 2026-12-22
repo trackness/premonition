@@ -4,6 +4,7 @@ from typing import Annotated
 
 import httpx2
 import structlog
+from aiolimiter import AsyncLimiter
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
@@ -26,7 +27,9 @@ RateLimiters = Mapping[str, AbstractAsyncContextManager[None]]
 
 
 async def get_rate_limiters() -> AsyncIterator[RateLimiters]:
-    yield {}
+    # 5 requests a second for each host; FPL publishes no limit.
+    hosts = ("fantasy.premierleague.com", "account.premierleague.com")
+    yield {host: AsyncLimiter(5, 1) for host in hosts}
 
 
 RateLimitersDep = Annotated[RateLimiters, Depends(get_rate_limiters, scope="lifespan")]

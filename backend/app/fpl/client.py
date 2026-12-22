@@ -3,16 +3,21 @@ from typing import Annotated
 import httpx2
 from fastapi import Depends
 
-from app.http_client import HttpClientDep, RateLimitersDep
+from app.http_client import HttpClientDep, RateLimiters, RateLimitersDep
 
 
 class FplClient:
+    def __init__(self, client: httpx2.AsyncClient, limiters: RateLimiters) -> None:
+        self._client = client
+        self._limiters = limiters
+
     async def request(self, method: str, url: str) -> httpx2.Response:
-        return httpx2.Response(200)
+        async with self._limiters[httpx2.URL(url).host]:
+            return await self._client.request(method, url)
 
 
 def get_fpl_client(client: HttpClientDep, limiters: RateLimitersDep) -> FplClient:
-    return FplClient()
+    return FplClient(client, limiters)
 
 
 FplClientDep = Annotated[FplClient, Depends(get_fpl_client, scope="lifespan")]
