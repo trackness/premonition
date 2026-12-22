@@ -35,14 +35,15 @@ def register_jobs(
 
     Declare what the jobs use as further parameters, such as `SessionFactoryDep` and `HttpClientDep`.
     """
-    sync = {
+    # What a job needs to ask FPL for data, signed in, and store it.
+    fpl_access = {
         "fpl": fpl,
         "session_factory": session_factory,
         "clock": clock,
-        "guard": guard,
         "vault": vault,
         "lock": lock,
     }
+    sync = fpl_access | {"guard": guard}
     scheduler.add_job(collect_due, "interval", minutes=1, kwargs=sync)
     scheduler.add_job(
         collect_after_lockdown,
@@ -52,15 +53,4 @@ def register_jobs(
         timezone=FINALIZATION_ZONE,
         kwargs=sync,
     )
-    scheduler.add_job(
-        keep_signed_in,
-        "interval",
-        minutes=5,
-        kwargs={
-            "fpl": fpl,
-            "session_factory": session_factory,
-            "vault": vault,
-            "lock": lock,
-            "clock": clock,
-        },
-    )
+    scheduler.add_job(keep_signed_in, "interval", minutes=5, kwargs=fpl_access)
