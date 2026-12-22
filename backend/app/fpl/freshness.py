@@ -59,6 +59,22 @@ def current_and_next[Gameweek: HasDeadline](
     return [("current", g) for g in passed[-1:]] + [("next", g) for g in upcoming[:1]]
 
 
+def ttl_at(
+    now: datetime,
+    deadlines: Iterable[datetime],
+    ttl: timedelta,
+    deadline_ttl: timedelta,
+) -> timedelta:
+    """The TTL that holds at `now`.
+
+    It is `deadline_ttl` from `DEADLINE_WINDOW` before one of `deadlines` until it,
+    and `ttl` otherwise.
+    """
+    if any(now <= deadline <= now + DEADLINE_WINDOW for deadline in deadlines):
+        return deadline_ttl
+    return ttl
+
+
 def is_stale(
     fetched_at: datetime,
     now: datetime,
@@ -66,11 +82,5 @@ def is_stale(
     ttl: timedelta,
     deadline_ttl: timedelta,
 ) -> bool:
-    """Whether data fetched at `fetched_at` has outlived its TTL at `now`.
-
-    The TTL is `deadline_ttl` from `DEADLINE_WINDOW` before one of `deadlines` until
-    it, and `ttl` otherwise.
-    """
-    if any(now <= deadline <= now + DEADLINE_WINDOW for deadline in deadlines):
-        ttl = deadline_ttl
-    return now - fetched_at > ttl
+    """Whether data fetched at `fetched_at` has outlived its TTL at `now`, as `ttl_at`."""
+    return now - fetched_at > ttl_at(now, deadlines, ttl, deadline_ttl)
