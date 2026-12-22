@@ -16,6 +16,7 @@ from app.sync.models import CollectorSnapshot, CollectorStatus
 ENTRY_URL = "https://fantasy.premierleague.com/api/entry/{entry_id}/"
 # The collections that are of the selected league.
 SELECTED_LEAGUE_COLLECTIONS = (Collection.LEAGUE_STANDINGS, Collection.RIVAL_CHIPS)
+SELECTED_LEAGUE_ID = select(League.id).where(League.selected)
 
 
 async def fetch_entry_leagues(
@@ -37,10 +38,9 @@ def selection_change(session: Session) -> Generator[None]:
     If it does, what was collected for the league selected before no longer
     applies, and its collections are deleted in the same transaction.
     """
-    selected_league = select(League.id).where(League.selected)
-    selected_before = session.scalar(selected_league)
+    selected_before = session.scalar(SELECTED_LEAGUE_ID)
     yield
-    if session.scalar(selected_league) != selected_before:
+    if session.scalar(SELECTED_LEAGUE_ID) != selected_before:
         session.execute(
             delete(CollectorSnapshot).where(
                 CollectorSnapshot.name.in_(SELECTED_LEAGUE_COLLECTIONS)
@@ -55,13 +55,14 @@ def store_entry_leagues(
     with selection_change(session):
         kept = [league["id"] for league in leagues]
         session.execute(delete(League).where(League.id.not_in(kept)))
+        selected_id = session.scalar(SELECTED_LEAGUE_ID)
         for league in leagues:
             session.merge(
                 League(
                     id=league["id"],
                     name=league["name"],
                     league_type=LeagueType.CLASSIC,
-                    selected=len(leagues) == 1,
+                    selected=len(leagues) == 1 or league["id"] == selected_id,
                     member_count=league["rank_count"],
                     entry_rank=league["entry_rank"],
                 )

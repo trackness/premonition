@@ -353,3 +353,100 @@ def test_the_only_private_league_of_the_entry_is_selected(
         assert collect_and_look() == ([], other_rows)
         # A league stored for the first time.
         assert collect_and_look() == ([(80_000_003, True)], other_rows)
+
+
+def test_collecting_the_same_entry_again_keeps_the_selection_and_updates_the_leagues(
+    app, offline_fpl, fpl, session_factory
+):
+    def league_in(round, id):
+        """The name, member count and rank of league `id` at the `round`th sync."""
+        return f"League {id} at sync {round}", 100 * round + id % 100, round + id % 100
+
+    def entry_at(round, *ids):
+        entry = fpl("entry-90000001")
+        classic = entry["leagues"]["classic"]
+        private = [league for league in classic if league["id"] in ids]
+        for league in private:
+            name, rank_count, entry_rank = league_in(round, league["id"])
+            league.update(name=name, rank_count=rank_count, entry_rank=entry_rank)
+        entry["leagues"]["classic"] = private + [
+            league for league in classic if league["league_type"] == "s"
+        ]
+        return httpx2.Response(200, json=entry)
+
+    joined = (80_000_003, 80_000_005, 80_000_011)
+    offline_fpl.answer(
+        ENTRY_URL,
+        entry_at(1, 80_000_003),
+        entry_at(2, *joined),
+        entry_at(3, *joined),
+    )
+    with session_factory.begin() as session:
+        session.add(
+            FplCredential(
+                id=1,
+                entry_id=90_000_001,
+                updated_at=datetime(2026, 12, 20, 9, 0, tzinfo=UTC),
+            )
+        )
+    app.include_router(router)
+
+    def every_collection_is_fetched():
+        with session_factory.begin() as session:
+            for name in Collection:
+                session.merge(
+                    CollectorSnapshot(
+                        name=name,
+                        fetched_at=datetime(2026, 12, 23, 9, 0, tzinfo=UTC),
+                        expires_at=None,
+                        status=CollectorStatus.OK,
+                        detail=None,
+                    )
+                )
+
+    def collect_and_look():
+        client.post("/test/collect/entry-leagues").raise_for_status()
+        items = client.get("/api/fpl/leagues").json()["items"]
+        with session_factory() as session:
+            rows = set(session.scalars(select(CollectorSnapshot.name)))
+        return sorted(
+            (
+                item["id"],
+                item["name"],
+                item["member_count"],
+                item["entry_rank"],
+                item["selected"],
+            )
+            for item in items
+        ), rows
+
+    def leagues_at(round, selected):
+        return [(id, *league_in(round, id), id == selected) for id in joined]
+
+    with TestClient(app) as client:
+        client.post("/test/collect/entry-leagues").raise_for_status()
+        every_collection_is_fetched()
+        # The only league was selected without a choice, and stays so among more.
+        assert collect_and_look() == (leagues_at(2, 80_000_003), set(Collection))
+
+        client.put("/api/fpl/leagues/80000011/selected").raise_for_status()
+        every_collection_is_fetched()
+        # Deleting a league's row deletes its rivals.
+        with session_factory.begin() as session:
+            session.add(
+                Rival(
+                    league_id=80_000_011,
+                    entry_id=90_000_002,
+                    player_name="Made-up Manager",
+                    entry_name="Made-up Team",
+                    rank=1,
+                    total=900,
+                    event_total=60,
+                    pinned=True,
+                    chips_used=[],
+                    fetched_at=datetime(2026, 12, 23, 9, 0, tzinfo=UTC),
+                )
+            )
+        assert collect_and_look() == (leagues_at(3, 80_000_011), set(Collection))
+        with session_factory() as session:
+            assert session.scalars(select(Rival.league_id)).all() == [80_000_011]
