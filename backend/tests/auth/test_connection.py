@@ -73,3 +73,28 @@ def test_an_import_that_fpl_does_not_confirm_is_refused_and_stores_nothing(
     shown = response.text + str(logs())
     for part in ["leaked-", *access_token.split(".")]:
         assert part not in shown
+
+
+# 402 is right between the statuses that refuse the user.
+@pytest.mark.usefixtures("master_key")
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+@pytest.mark.parametrize("status", [400, 402, 404])
+def test_an_import_that_fpl_answers_with_another_client_error_fails_as_fpls(
+    app, session_factory, offline_fpl, logs, status
+):
+    access_token = made_up_jwt()
+    offline_fpl.answer(
+        f"{FPL_API}me/", httpx2.Response(status, json={"detail": "Made-up failure"})
+    )
+
+    # An unhandled exception is then answered and logged, as a server does it.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/api/auth/import", json=sign_in_payload(access_token))
+
+    assert response.status_code == 502
+    assert response.headers["content-type"] == "application/problem+json"
+    with session_factory() as session:
+        assert session.get(FplCredential, 1) is None
+    shown = response.text + str(logs())
+    for part in ["leaked-", *access_token.split(".")]:
+        assert part not in shown
