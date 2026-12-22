@@ -28,7 +28,7 @@ paths:
 - `backend/app/solver/worker.py` runs in a `spawn` process pool and never imports FastAPI or SQLAlchemy.
 - Money is an integer number of tenths (`£10.5m` is `105`). Datetimes are timezone-aware UTC.
 - Tests mirror the code they test: `backend/app/<path>/<module>.py` is tested in `backend/tests/<path>/test_<module>.py`. Checks of the whole project stay in `backend/tests/`. A test file is split only when its module is.
-- FPL test data starts from the recorded responses in `backend/tests/data/fpl/`, which keep every field FPL sends, cut to three players a team, with made-up managers. A test changes only the fields it is about.
+- FPL test data starts from the recorded responses in `backend/tests/data/fpl/`, which keep every field FPL sends, cut to three players a team, with made-up managers. Tests get them only through the `fpl` fixture in `backend/tests/conftest.py`, which also makes up the clubs, players, leagues and entries: `fpl("entry-90000001")`. A test changes only the fields it is about.
 - Tests use a `tmp_path` SQLite database. They never touch `backend/data/app.db` or open a TCP port.
 
 ## Telemetry

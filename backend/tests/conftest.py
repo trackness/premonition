@@ -3,6 +3,7 @@ import io
 import json
 import logging
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -11,6 +12,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -295,3 +297,196 @@ def otlp_receiver():
     receiver = OtlpReceiver()
     yield receiver
     receiver.shutdown()
+
+
+# Offsets that move each kind of recorded number out of the range FPL uses.
+ENTRY_OFFSET = 90_000_000
+TEAM_OFFSET = 900
+ELEMENT_OFFSET = 90_000
+FIXTURE_OFFSET = 9_000
+CODE_OFFSET = 9_000_000
+
+
+def _read_fpl(file: str) -> Any:
+    return json.loads((BACKEND / "tests" / "data" / "fpl" / f"{file}.json").read_text())
+
+
+def _moved(number: int | None, offset: int) -> int | None:
+    return None if number is None else number + offset
+
+
+def _made_up_badge(url: str | None, entry: int) -> str | None:
+    return url and f"https://example.test/badges/{entry}.png"
+
+
+def _made_up_leagues() -> dict[int | None, int | None]:
+    """Private leagues first, then public ones, then those only a contest or cup names."""
+    leagues = _read_fpl("entry-1")["leagues"]
+    recorded = dict.fromkeys(
+        [
+            *(
+                league["id"]
+                for league in sorted(
+                    leagues["classic"], key=lambda league: league["league_type"] == "s"
+                )
+            ),
+            *(
+                contest["league"]
+                for contest in _read_fpl("bootstrap-static")["contests"]
+            ),
+            *(match["league"] for match in leagues["cup_matches"]),
+        ]
+    )
+    return {None: None} | {
+        league: number for number, league in enumerate(recorded, start=80_000_001)
+    }
+
+
+def _make_up_bootstrap(data: Any) -> None:
+    leagues = _made_up_leagues()
+    for contest in data["contests"]:
+        contest["name"] = f"Made-up Contest {contest['id']}"
+        contest["slug"] = f"made-up-contest-{contest['id']}"
+        contest["league"] = leagues[contest["league"]]
+    for event in data["events"]:
+        for key in (
+            "top_element",
+            "most_selected",
+            "most_captained",
+            "most_vice_captained",
+            "most_transferred_in",
+        ):
+            event[key] = _moved(event[key], ELEMENT_OFFSET)
+        if event["top_element_info"]:
+            event["top_element_info"]["id"] += ELEMENT_OFFSET
+        event["highest_scoring_entry"] = _moved(
+            event["highest_scoring_entry"], ENTRY_OFFSET
+        )
+    for team in data["teams"]:
+        team["short_name"] = f"C{team['id']:02}"
+        team["id"] += TEAM_OFFSET
+        team["name"] = f"Club {team['id']}"
+        team["code"] += CODE_OFFSET
+        team["pulse_id"] += CODE_OFFSET
+    for element in data["elements"]:
+        order = element["id"]
+        number = order + ELEMENT_OFFSET
+        code = element["code"] + CODE_OFFSET
+        element.update(
+            id=number,
+            code=code,
+            opta_code=f"p{code}",
+            photo=f"{code}.jpg",
+            first_name=f"First{number}",
+            second_name=f"Second{number}",
+            web_name=f"Player{number}",
+            team=element["team"] + TEAM_OFFSET,
+            team_code=element["team_code"] + CODE_OFFSET,
+        )
+        if element["known_name"]:
+            element["known_name"] = f"Known{number}"
+        for key, start in (("birth_date", 1990), ("team_join_date", 2020)):
+            if element[key]:
+                element[key] = (date(start, 1, 1) + timedelta(order)).isoformat()
+        element["news"] = re.sub(
+            r"(?<=^Has joined ).+?(?= permanently$| on loan )",
+            "Made-up Town",
+            element["news"],
+        )
+        if element["scout_news_link"]:
+            element["scout_news_link"] = f"https://example.test/news/{number}"
+
+
+def _make_up_fixtures(data: Any) -> None:
+    for fixture in data:
+        fixture["id"] += FIXTURE_OFFSET
+        fixture["code"] += CODE_OFFSET
+        fixture["pulse_id"] += CODE_OFFSET
+        fixture["team_h"] += TEAM_OFFSET
+        fixture["team_a"] += TEAM_OFFSET
+        for stat in fixture["stats"]:
+            for player in stat["a"] + stat["h"]:
+                player["element"] += ELEMENT_OFFSET
+
+
+def _make_up_live(data: Any) -> None:
+    for element in data["elements"]:
+        element["id"] += ELEMENT_OFFSET
+        for explain in element["explain"]:
+            explain["fixture"] += FIXTURE_OFFSET
+
+
+def _make_up_set_piece_notes(data: Any) -> None:
+    for team in data["teams"]:
+        team["id"] += TEAM_OFFSET
+
+
+def _make_up_entry(data: Any) -> None:
+    leagues = _made_up_leagues()
+    data["id"] += ENTRY_OFFSET
+    data["favourite_team"] = _moved(data["favourite_team"], TEAM_OFFSET)
+    data["club_badge_src"] = _made_up_badge(data["club_badge_src"], data["id"])
+    for league in data["leagues"]["classic"]:
+        league["id"] = leagues[league["id"]]
+        league["cup_league"] = leagues[league["cup_league"]]
+        league["admin_entry"] = _moved(league["admin_entry"], ENTRY_OFFSET)
+        for phase in league["active_phases"]:
+            phase["league_id"] = leagues[phase["league_id"]]
+        kind, _, club = (league["short_name"] or "").partition("-")
+        if kind == "team":
+            number = int(club) + TEAM_OFFSET
+            league.update(name=f"Club {number}", short_name=f"team-{number}")
+        elif kind == "brd":
+            league.update(name="Made-up Broadcaster League", short_name="brd-made-up")
+    for match in data["leagues"]["cup_matches"]:
+        match["id"] += ENTRY_OFFSET
+        match["league"] = leagues[match["league"]]
+        for key in ("entry_1_entry", "entry_2_entry"):
+            match[key] = _moved(match[key], ENTRY_OFFSET)
+
+
+def _make_up_standings(data: Any) -> None:
+    league = data["league"]
+    league["id"] = _made_up_leagues()[league["id"]]
+    league["admin_entry"] = _moved(league["admin_entry"], ENTRY_OFFSET)
+    for result in data["standings"]["results"]:
+        result["entry"] += ENTRY_OFFSET
+        result["club_badge_src"] = _made_up_badge(
+            result["club_badge_src"], result["entry"]
+        )
+
+
+# The recorded answers, by the name a test asks for.
+RECORDED_FPL: dict[str, tuple[str, Callable[[Any], None]]] = {
+    "bootstrap-static": ("bootstrap-static", _make_up_bootstrap),
+    "fixtures": ("fixtures", _make_up_fixtures),
+    "event-16-live": ("event-16-live", _make_up_live),
+    "set-piece-notes": ("set-piece-notes", _make_up_set_piece_notes),
+    "entry-90000001": ("entry-1", _make_up_entry),
+    # A history names no club, player, league or entry.
+    "entry-90000001-history": ("entry-1-history", lambda data: None),
+    "leagues-classic-80000001-standings": (
+        "leagues-classic-1524-standings",
+        _make_up_standings,
+    ),
+}
+
+
+@pytest.fixture
+def fpl() -> Callable[[str], Any]:
+    """FPL's answers with made-up IDs: `fpl("entry-90000001")`.
+
+    A file in `data/fpl/` that is not a recorded answer already holds made-up IDs
+    and comes back as it is.
+    """
+
+    def answer(name: str) -> Any:
+        if name in RECORDED_FPL:
+            file, make_up = RECORDED_FPL[name]
+            data = _read_fpl(file)
+            make_up(data)
+            return data
+        assert name not in {file for file, _ in RECORDED_FPL.values()}, name
+        return _read_fpl(name)
+
+    return answer
