@@ -102,13 +102,14 @@ def test_an_import_that_fpl_answers_with_another_client_error_fails_as_fpls(
 
 @pytest.mark.usefixtures("master_key")
 @pytest.mark.parametrize("master_key", [KEY], indirect=True)
+# Each answer holds something about the user, marked "private".
 @pytest.mark.parametrize(
     "me_answer",
     [
         # Not HTML, which would say that the game is being updated.
-        httpx2.Response(200, text="Made-up text"),
-        httpx2.Response(200, json={"watched": []}),
-        httpx2.Response(200, json={"player": {"entry": "made-up"}, "watched": []}),
+        httpx2.Response(200, text="private-text"),
+        httpx2.Response(200, json={"first_name": "private", "watched": []}),
+        httpx2.Response(200, json={"player": {"entry": "private-entry"}}),
     ],
     ids=["not-json", "no-player-field", "entry-not-a-number"],
 )
@@ -127,5 +128,12 @@ def test_an_import_that_fpl_answers_in_an_unexpected_shape_fails_as_fpls(
     with session_factory() as session:
         assert session.get(FplCredential, 1) is None
     shown = response.text + str(logs())
-    for part in ["leaked-", *access_token.split(".")]:
+    for part in ["leaked-", "private", *access_token.split(".")]:
         assert part not in shown
+    # The logged error's own message, at the end of its traceback: not that of a cause.
+    messages = [
+        record["exception"].splitlines()[-1].partition(": ")[2]
+        for record in logs()
+        if "exception" in record
+    ]
+    assert "the me answer failed validation" in messages
