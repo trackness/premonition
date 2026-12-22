@@ -1,5 +1,4 @@
 from collections.abc import Callable
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
@@ -59,7 +58,6 @@ _DEADLINE_TTLS = {
 _NO_PAUSE = datetime.min.replace(tzinfo=UTC)
 
 
-@dataclass
 class SyncPause:
     """Until when no sync asks FPL for anything."""
 
@@ -185,7 +183,7 @@ def _record_paused(
     paused = CollectorSnapshot(
         name=collection,
         status=CollectorStatus.PAUSED,
-        detail="Syncing is paused while FPL updates the game.",
+        detail="-",
     )
     _record(session_factory, paused)
 
@@ -213,7 +211,7 @@ async def collect_due(
                 await collector(fpl, factory).collect(now)
             except FplGameUpdating:
                 pause.until = clock() + UPDATING_PAUSE
-                logger.warning("sync paused: FPL is updating the game")
+                logger.warning()
                 await run_in_threadpool(_record_paused, session_factory, collection)
             except Exception:
                 # Not raised, so that the run goes on to the next collection.
