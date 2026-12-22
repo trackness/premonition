@@ -1085,6 +1085,220 @@ def test_my_team_without_a_working_sign_in_is_the_public_picks(
     assert not [url for url in requested() if "/my-team/" in url]
 
 
+def test_a_squad_with_a_free_hit_also_holds_the_squad_that_returns(
+    master_key, app, offline_fpl, fpl, session_factory
+):
+    def picks_url(gameweek: int) -> str:
+        return (
+            "https://fantasy.premierleague.com/api/"
+            f"entry/90000001/event/{gameweek}/picks/"
+        )
+
+    def answer(url: str, *answers: Any) -> None:
+        offline_fpl.answer(
+            url,
+            *(
+                httpx2.Response(404, json={"detail": "Not found."})
+                if data is None
+                else httpx2.Response(200, json=data)
+                for data in answers
+            ),
+        )
+
+    # The players a Free Hit brings in, by those they replace.
+    temporary = {90043: 90131, 90040: 90162, 90084: 90147}
+
+    def brought_in(data: Any) -> Any:
+        data = copy.deepcopy(data)
+        for pick in data["picks"]:
+            if pick["element"] in temporary:
+                pick["element"] = temporary[pick["element"]]
+                if "purchase_price" in pick:
+                    pick.update(purchase_price=44, selling_price=44)
+        return data
+
+    base = fpl("my-team-90000001")
+    # No chip is active.
+    base["chips"][2]["is_pending"] = False
+    # A player is sold and bought again at another price, with a Bench Boost.
+    rebought = copy.deepcopy(base)
+    by_element = {pick["element"]: pick for pick in rebought["picks"]}
+    by_element[90084].update(purchase_price=53, selling_price=53)
+    rebought["chips"][2]["is_pending"] = True
+    # A Free Hit, recognised by either sign of an active chip.
+    pending = brought_in(rebought)
+    pending["chips"][2]["is_pending"] = False
+    by_status = copy.deepcopy(pending)
+    pending["chips"][1]["is_pending"] = True
+    by_status["chips"][1]["status_for_entry"] = "active"
+
+    public = fpl("entry-90000001-event-16-picks")
+    public_free_hit = brought_in(public) | {"active_chip": "freehit"}
+    before_gameweek_5 = fpl("entry-90000001-event-4-picks")
+    before_gameweek_16 = fpl("entry-90000001-event-15-picks")
+
+    def returning(picks: Any, bought: Any) -> list[tuple[Any, ...]]:
+        """The picks of `picks`, with what the squad `bought` says was paid."""
+        prices = {p["element"]: p["purchase_price"] for p in bought["picks"]}
+        return [
+            (
+                p["element"],
+                p["position"],
+                p["is_captain"],
+                p["is_vice_captain"],
+                prices.get(p["element"]),
+                None,
+            )
+            for p in picks["picks"]
+        ]
+
+    def held(squad: SquadSnapshot) -> list[tuple[Any, ...]]:
+        assert squad.pre_fh_picks is not None
+        return [
+            (
+                p["element"],
+                p["slot"],
+                p["is_captain"],
+                p["is_vice_captain"],
+                p.get("purchase_price"),
+                p.get("selling_price"),
+            )
+            for p in sorted(squad.pre_fh_picks, key=lambda pick: pick["slot"])
+        ]
+
+    def stored() -> tuple[Any, ...]:
+        with session_factory() as session:
+            squads = session.execute(
+                select(SquadSnapshot.__table__).order_by(SquadSnapshot.id)
+            ).all()
+            snapshot = session.execute(
+                select(CollectorSnapshot.__table__).where(
+                    CollectorSnapshot.name == "my-team"
+                )
+            ).all()
+        return squads, snapshot
+
+    def lapsed(at: datetime | None) -> None:
+        with session_factory.begin() as session:
+            session.get_one(FplCredential, 1).lapsed_at = at
+
+    def store_another_entrys_squad(gameweek: int, at: datetime, data: Any) -> None:
+        """Store the signed-in squad of `data` as another's, who paid more."""
+        picks = in_picks(data)
+        for pick in picks:
+            pick["purchase_price"] += 3
+            pick["selling_price"] += 3
+        with session_factory.begin() as session:
+            session.add(
+                SquadSnapshot(
+                    entry_id=90_000_002,
+                    gameweek_id=gameweek,
+                    fetched_at=at,
+                    bank=5,
+                    free_transfers=1,
+                    picks=picks,
+                    chips={"1": ["freehit", "wildcard"], "2": []},
+                    state_hash="made-up",
+                    source=SquadSource.MY_TEAM,
+                )
+            )
+
+    now = datetime(2026, 9, 11, 9, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: now
+    app.include_router(router)
+    connect(session_factory, datetime(2028, 1, 1, tzinfo=UTC))
+
+    # A failure of the collector is to show as the answer's status.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        client.post("/test/collect/bootstrap-static").raise_for_status()
+
+        def collect_at(time: datetime, *urls: str) -> SquadSnapshot:
+            nonlocal now
+            now = time
+            sent = len(offline_fpl.requests)
+            assert client.post("/test/collect/my-team").status_code == 200
+            assert sorted(str(r.url) for r in offline_fpl.requests[sent:]) == sorted(
+                urls
+            )
+            with session_factory() as session:
+                return session.scalars(
+                    select(SquadSnapshot).where(SquadSnapshot.fetched_at == time)
+                ).one()
+
+        def nothing_is_stored_without_the_second_answer(url: str, data: Any) -> None:
+            before = stored()
+            answer(url, None, data)
+            assert client.post("/test/collect/my-team").status_code == 502
+            assert stored() == before
+
+            # Another entry is connected while FPL answers.
+            hold = offline_fpl.hold(url)
+            with ThreadPoolExecutor() as threads:
+                try:
+                    collecting = threads.submit(client.post, "/test/collect/my-team")
+                    assert hold.arrived.wait(5)
+                    # No transaction is held meanwhile: this one can write.
+                    with session_factory.begin() as session:
+                        session.get_one(FplCredential, 1).entry_id = 90_000_002
+                finally:
+                    hold.release()
+                collecting.result()
+            assert stored() == before
+            with session_factory.begin() as session:
+                session.get_one(FplCredential, 1).entry_id = 90_000_001
+
+        # Gameweek 4 is next: no Free Hit.
+        answer(MY_TEAM_URL, base)
+        squad = collect_at(now, MY_TEAM_URL)
+        assert squad.pre_fh_picks is None
+
+        # The sign-in lapses. The public squad of gameweek 4, which has no prices, is
+        # stored, and gameweek 5 is played with a Free Hit.
+        lapsed(now)
+        answer(picks_url(4), before_gameweek_5)
+        squad = collect_at(datetime(2026, 9, 12, 13, 0, tzinfo=UTC), picks_url(4))
+        assert squad.pre_fh_picks is None
+        # Stored later than this entry's last signed-in squad.
+        store_another_entrys_squad(4, datetime(2026, 9, 12, 10, 0, tzinfo=UTC), base)
+        now = datetime(2026, 9, 19, 9, 0, tzinfo=UTC)
+        answer(picks_url(5), public_free_hit)
+        nothing_is_stored_without_the_second_answer(picks_url(4), before_gameweek_5)
+        # A second collection still finds the prices of the last sign-in.
+        for hour in (10, 11):
+            squad = collect_at(
+                datetime(2026, 9, 19, hour, 0, tzinfo=UTC), picks_url(5), picks_url(4)
+            )
+            assert {p["element"] for p in squad.picks} >= set(temporary.values())
+            assert held(squad) == returning(before_gameweek_5, base)
+
+        answer(picks_url(6), public | {"active_chip": None})
+        squad = collect_at(datetime(2026, 10, 11, 9, 0, tzinfo=UTC), picks_url(6))
+        assert squad.pre_fh_picks is None
+
+        # Signed in again. Gameweek 15 is next, then 16 with a Free Hit.
+        lapsed(None)
+        answer(MY_TEAM_URL, rebought)
+        squad = collect_at(datetime(2026, 12, 12, 9, 0, tzinfo=UTC), MY_TEAM_URL)
+        assert squad.pre_fh_picks is None
+        store_another_entrys_squad(
+            15, datetime(2026, 12, 12, 10, 0, tzinfo=UTC), rebought
+        )
+
+        now = datetime(2026, 12, 18, 9, 0, tzinfo=UTC)
+        answer(MY_TEAM_URL, pending)
+        nothing_is_stored_without_the_second_answer(picks_url(15), before_gameweek_16)
+        # The squad stored during the Free Hit no longer has the replaced players.
+        for hour, data in ((10, pending), (11, by_status)):
+            answer(MY_TEAM_URL, data)
+            squad = collect_at(
+                datetime(2026, 12, 18, hour, 0, tzinfo=UTC),
+                MY_TEAM_URL,
+                picks_url(15),
+            )
+            assert {p["element"] for p in squad.picks} >= set(temporary.values())
+            assert held(squad) == returning(before_gameweek_16, rebought)
+
+
 @router.post("/test/collect/set-piece-notes")
 async def collect_set_piece_notes(
     fpl: FplClientDep,
