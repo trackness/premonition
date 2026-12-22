@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from datetime import datetime
 
+import structlog
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
@@ -10,6 +11,8 @@ from app.fpl.collector import BootstrapStaticCollector, FixturesCollector
 from app.fpl.freshness import Collection, is_stale
 from app.fpl.router import GAMEWEEKS_TTL
 from app.sync.models import CollectorSnapshot, CollectorStatus
+
+logger = structlog.get_logger(__name__)
 
 # In this order: fixtures refer to the gameweeks and clubs.
 _COLLECTORS = (
@@ -50,6 +53,8 @@ async def collect_due(
             try:
                 await collector(fpl, session_factory).collect(now)
             except Exception:
+                # Not raised, so that the run goes on to the next collection.
+                logger.exception("collection failed", collection=collection.value)
                 failure = CollectorSnapshot(
                     name=collection,
                     status=CollectorStatus.FAILED,
@@ -57,8 +62,8 @@ async def collect_due(
                     detail="The data could not be collected from FPL.",
                 )
                 await run_in_threadpool(_record, session_factory, failure)
-                raise  # The scheduler logs it, with its traceback.
-            success = CollectorSnapshot(
-                name=collection, expires_at=now + GAMEWEEKS_TTL, detail=None
-            )
-            await run_in_threadpool(_record, session_factory, success)
+            else:
+                success = CollectorSnapshot(
+                    name=collection, expires_at=now + GAMEWEEKS_TTL, detail=None
+                )
+                await run_in_threadpool(_record, session_factory, success)
