@@ -16,10 +16,10 @@ from app.auth.keep_alive import (
     NotSignedIn,
     SignInExpired,
     get_access_token,
-    sign_in_status,
     stored_credential,
+    working_sign_in_status,
 )
-from app.auth.vault import Vault, VaultStatus, VaultUnavailable
+from app.auth.vault import Vault, VaultUnavailable
 from app.db import Base
 from app.domain.rules.season_2026_27 import Chip, chip_half
 from app.fpl.client import FplClient
@@ -155,11 +155,8 @@ def has_my_team_gameweek(session: Session, now: datetime, vault: Vault) -> bool:
     The sign-in is judged as it is stored, without a refresh, so that nothing is
     requested.
     """
-    signed_in = (
-        vault.status is VaultStatus.READY
-        and sign_in_status(stored_credential(session)) == "SIGNED_IN"
-    )
-    return _my_team_gameweek(session, now, signed_in) is not None
+    status = working_sign_in_status(stored_credential(session), vault)
+    return _my_team_gameweek(session, now, status == "SIGNED_IN") is not None
 
 
 def _optional_time(text: str | None) -> datetime | None:
