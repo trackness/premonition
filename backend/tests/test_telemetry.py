@@ -334,8 +334,6 @@ def as_text(value):
             return value.decode()
         case str() if value.startswith("b'") and value.endswith("'"):
             return value[2:-1]
-        case "[REDACTED]":
-            return "REDACTED"
         case _:
             return value
 
