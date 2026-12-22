@@ -331,7 +331,7 @@ def test_unique_constraints_are_named_after_all_their_columns(model_engine):
     }
 
 
-def test_head_creates_the_core_tables(engine):
+def test_head_creates_exactly_the_listed_tables(engine):
     with engine.connect() as connection:
         names = set(
             connection.scalars(
