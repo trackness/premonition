@@ -438,6 +438,22 @@ def test_credentials_in_a_mappings_items_view_are_redacted_in_every_log(
     assert not [line for line in stdout if "SENTINEL" in str(line)]
 
 
+def test_redacting_fields_leaves_the_message_of_a_record_as_written(
+    telemetry_app, otlp_receiver
+):
+    server = telemetry_app(OTEL_EXPORTER_OTLP_ENDPOINT=otlp_receiver.url)
+    httpx2.get(f"{server.url}/api/test/log-messages")
+    stdout = server.stop()
+
+    written = ["cookie=ginger", "oatmeal", "{'cookie': 'shortbread'}"]
+    assert [line["event"] for line in stdout if line["logger"] == "library"] == written
+    assert [
+        record.body.string_value
+        for record in otlp_receiver.log_records()
+        if otlp_receiver.attributes(record.attributes).get("probe") == "message"
+    ] == written
+
+
 def test_the_server_stops_when_nothing_listens_at_the_endpoint(telemetry_app):
     with socket.socket() as closed:
         closed.bind(("127.0.0.1", 0))

@@ -164,6 +164,15 @@ async def log_mapping_event() -> None:
     )
 
 
+@router.get("/log-messages")
+async def log_messages() -> None:
+    library = logging.getLogger("library")
+    extra = {"probe": "message"}
+    library.info("%s=%s", "cookie", "ginger", extra=extra)
+    library.info("%(cookie)s", {"cookie": "oatmeal"}, extra=extra)
+    library.info({"cookie": "shortbread"}, extra=extra)
+
+
 @router.get("/log")
 async def write_log() -> None:
     structlog.contextvars.bind_contextvars(tenant="t1")
