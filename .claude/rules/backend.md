@@ -21,13 +21,13 @@ paths:
 
 ## Structure
 
-- Code is organised by feature in `backend/app/<feature>/`, with `models.py`, `router.py` and service modules, as in `backend/app/auth/`. There is no flat `models.py` and no `routers/` folder.
-- An endpoint's request and response models live in the `router.py` that uses them.
-- Every package under `backend/app/` has an `__init__.py`, so that `uv_build` ships it.
+- Code is organised by feature: a package `backend/app/<feature>/` holds one feature, whatever its URLs begin with, with those of `router.py`, `models.py` and service modules that it needs, as `backend/app/auth/` does. There is no flat `models.py` and no `routers/` folder.
+- An endpoint's request and response models live in the `router.py` that uses them. One that several routers use lives in the module that builds it, as `Problem` does in `backend/app/problems.py`.
+- Every package under `backend/app/` has an `__init__.py`: none is a namespace package.
 - `backend/app/domain/rules/` imports only the standard library.
-- `backend/app/solver/worker.py` runs in a `spawn` process pool and never imports FastAPI or SQLAlchemy.
+- What the solver runs in its `spawn` process pool, `backend/app/solver/worker.py`, never imports FastAPI or SQLAlchemy, directly or through another module.
 - Money is an integer number of tenths (`£10.5m` is `105`). Datetimes are timezone-aware UTC.
-- Tests mirror the code they test: `backend/app/<path>/<module>.py` is tested in `backend/tests/<path>/test_<module>.py`. Checks of the whole project stay in `backend/tests/`. A test file is split only when its module is.
+- Tests mirror the code they test: `backend/app/<path>/<module>.py` is tested in `backend/tests/<path>/test_<module>.py`. Checks of the whole project stay in `backend/tests/`. A test file is split only when its module is, except that a season's rules, `backend/app/domain/rules/season_2026_27.py`, have a test file for each kind of rule.
 - `backend/tests/data/fpl/` holds FPL's recorded answers, with every field FPL sends, cut to three players a team, and answers made up from the fields that are known: `me`, `my-team` and the picks. A test reads them only with the `fpl` fixture in `backend/tests/conftest.py`, which replaces the clubs, players, leagues and entries of the recorded ones with made-up ones (`fpl("entry-90000001")`), and changes only the fields it is about. In `app`, `offline_fpl` stands in for FPL: it serves the recorded answers and what a test adds with `offline_fpl.answer(...)`.
 - Tests use a `tmp_path` SQLite database and never touch `backend/data/app.db`. They call no host but this one, and a server they start listens on a free port (port 0), as `start_server` does, never on a fixed one.
 
