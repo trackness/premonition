@@ -1,13 +1,26 @@
 from typing import Annotated
 
+import httpx2
 import jwt
 from fastapi import APIRouter, HTTPException
 from fastapi.concurrency import run_in_threadpool
-from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    PositiveInt,
+)
 from pydantic_core import PydanticCustomError
 from sqlalchemy import select
 
-from app.auth.connection import AnotherEntryConnected, SignInRefused, connect
+from app.auth.connection import (
+    AnotherEntryConnected,
+    SignInRefused,
+    connect,
+    connect_public_entry,
+)
 from app.auth.keep_alive import (
     NotSignedIn,
     RefreshLockDep,
@@ -101,6 +114,12 @@ class Connection(BaseModel):
     sign_in_status: SignInStatus
 
 
+def _connection(credential: FplCredential) -> Connection:
+    return Connection(
+        entry_id=credential.entry_id, sign_in_status=sign_in_status(credential)
+    )
+
+
 @router.post("/import", responses=error_responses(409, 422, 502, 503, 504))
 async def import_sign_in(
     sign_in: BrowserSignIn,
@@ -130,9 +149,30 @@ async def import_sign_in(
         raise HTTPException(409, "SIGN_IN_REFUSED") from None
     except AnotherEntryConnected:
         raise HTTPException(409, "ANOTHER_ENTRY_CONNECTED") from None
-    return Connection(
-        entry_id=credential.entry_id, sign_in_status=sign_in_status(credential)
-    )
+    return _connection(credential)
+
+
+class PublicEntry(BaseModel):
+    entry_id: PositiveInt
+
+
+@router.post("/connect", responses=error_responses(404, 422, 502, 503, 504))
+async def connect_entry(
+    entry: PublicEntry,
+    fpl: FplClientDep,
+    session_factory: SessionFactoryDep,
+    lock: RefreshLockDep,
+    now: NowDep,
+) -> Connection:
+    try:
+        credential = await connect_public_entry(
+            fpl, session_factory, lock, now, entry.entry_id
+        )
+    except httpx2.HTTPStatusError as error:
+        if error.response.status_code != 404:
+            raise
+        raise HTTPException(404, "ENTRY_NOT_FOUND") from None
+    return _connection(credential)
 
 
 @router.post("/refresh", responses=error_responses(409, 502, 503, 504))

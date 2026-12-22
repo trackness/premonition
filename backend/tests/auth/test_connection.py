@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from app.auth.models import FplCredential
 from app.auth.vault import Vault
@@ -227,3 +228,99 @@ def test_an_import_stores_the_private_classic_leagues_of_the_entry(
     assert {item["id"]: item["name"] for item in leagues["items"]} == private
     selected = [item["id"] for item in leagues["items"] if item["selected"]]
     assert selected == ([80000003] if read_only else [])
+
+
+def test_connecting_the_same_public_entry_again_keeps_the_chosen_league(
+    app, session_factory
+):
+    entry = {"entry_id": 90000001}
+    # An unhandled exception is then answered, as a server does it.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        client.post("/api/auth/connect", json=entry).raise_for_status()
+        client.put("/api/fpl/leagues/80000003/selected").raise_for_status()
+
+        response = client.post("/api/auth/connect", json=entry)
+
+        assert response.status_code == 200
+        leagues = client.get("/api/fpl/leagues").json()["items"]
+    with session_factory() as session:
+        assert session.scalars(select(FplCredential.entry_id)).all() == [90000001]
+    assert {item["id"] for item in leagues} == set(range(80000001, 80000017))
+    assert [item["id"] for item in leagues if item["selected"]] == [80000003]
+
+
+@pytest.mark.parametrize(
+    ("entry_id", "status"),
+    # 1 is the lowest ID FPL can be asked for; it answers here that it has no such entry.
+    [(1, 404), (0, 422), (-1, 422), (1.5, 422), ("made-up", 422)],
+    ids=["unknown-to-fpl", "zero", "negative", "fraction", "text"],
+)
+def test_an_entry_id_that_names_no_entry_is_refused_and_stores_nothing(
+    app, session_factory, offline_fpl, entry_id, status
+):
+    offline_fpl.answer(
+        f"{FPL_API}entry/1/",
+        httpx2.Response(404, json={"detail": "No Entry matches the given query."}),
+    )
+
+    # An unhandled exception is then answered, as a server does it.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/api/auth/connect", json={"entry_id": entry_id})
+
+    assert response.status_code == status
+    assert response.headers["content-type"] == "application/problem+json"
+    if status == 404:
+        assert response.json()["detail"] == "ENTRY_NOT_FOUND"
+        assert "404" in app.openapi()["paths"]["/api/auth/connect"]["post"]["responses"]
+    else:
+        pointers = [error["pointer"] for error in response.json()["errors"]]
+        assert pointers == ["#/entry_id"]
+        assert offline_fpl.requests == []
+    with session_factory() as session:
+        assert session.get(FplCredential, 1) is None
+        assert session.scalars(select(League)).all() == []
+
+
+@pytest.mark.parametrize("status", [400, 403, 405])
+def test_another_error_status_while_connecting_a_public_entry_is_fpls_failure(
+    app, session_factory, offline_fpl, status
+):
+    offline_fpl.answer(
+        f"{FPL_API}entry/90000001/",
+        httpx2.Response(status, json={"detail": "Made-up failure"}),
+    )
+
+    # An unhandled exception is then answered, as a server does it.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/api/auth/connect", json={"entry_id": 90000001})
+
+    assert response.status_code == 502
+    assert response.headers["content-type"] == "application/problem+json"
+    with session_factory() as session:
+        assert session.get(FplCredential, 1) is None
+        assert session.scalars(select(League)).all() == []
+
+
+def test_connecting_a_public_entry_id_needs_no_master_key(app, client, fpl):
+    now = datetime(2026, 12, 24, 8, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: now
+
+    response = client.post("/api/auth/connect", json={"entry_id": 90000001})
+
+    assert response.status_code == 200
+    assert response.json()["entry_id"] == 90000001
+    assert response.json()["sign_in_status"] == "NOT_SIGNED_IN"
+    status = client.get("/api/auth/status").json()
+    assert status["vault_status"] == "MISSING_KEY"
+    assert status["entry_id"] == 90000001
+    assert status["sign_in_status"] == "NOT_SIGNED_IN"
+    leagues = client.get("/api/fpl/leagues").json()
+    assert leagues["state"] == "ok"
+    assert datetime.fromisoformat(leagues["fetched_at"]) == now
+    # The recorded entry is in public leagues too: these are its private Classic ones.
+    private = {
+        league["id"]: league["name"]
+        for league in fpl("entry-90000001")["leagues"]["classic"]
+        if league["id"] in range(80000001, 80000017)
+    }
+    assert {item["id"]: item["name"] for item in leagues["items"]} == private

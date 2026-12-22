@@ -1,5 +1,7 @@
 import asyncio
+from collections.abc import Callable
 from datetime import datetime
+from typing import Any
 
 import httpx2
 from fastapi.concurrency import run_in_threadpool
@@ -56,6 +58,30 @@ async def _confirmed_entry(fpl: FplClient, access_token: str) -> int:
     return player.entry
 
 
+async def _store_connection(
+    session_factory: sessionmaker[Session],
+    lock: asyncio.Lock,
+    now: datetime,
+    leagues: list[dict[str, Any]],
+    credential_to_store: Callable[[Session], FplCredential],
+) -> FplCredential:
+    """Store a connected entry's credential and leagues in one transaction.
+
+    `credential_to_store` runs in that transaction: it may read what is stored,
+    and raise to store nothing.
+    """
+
+    def store() -> FplCredential:
+        with session_factory.begin() as session:
+            credential = session.merge(credential_to_store(session))
+            store_entry_leagues(session, leagues, now)
+            return credential
+
+    # A refresh in flight would otherwise store its outcome over this connection.
+    async with lock:
+        return await run_in_threadpool(store)
+
+
 async def connect(
     fpl: FplClient,
     session_factory: sessionmaker[Session],
@@ -76,31 +102,40 @@ async def connect(
     entry_id = await _confirmed_entry(fpl, access_token)
     leagues = await fetch_entry_leagues(fpl, entry_id)
 
-    def store() -> FplCredential:
-        with session_factory.begin() as session:
-            stored = stored_credential(session)
-            # An entry connected by its public ID only has no sign-in to protect.
-            if sign_in_status(stored) != "NOT_SIGNED_IN" and stored.entry_id not in (
-                None,
-                entry_id,
-            ):
-                raise AnotherEntryConnected
-            credential = session.merge(
-                FplCredential(
-                    id=1,
-                    entry_id=entry_id,
-                    oidc_authority=authority,
-                    oidc_client_id=client_id,
-                    access_token=vault.encrypt(access_token),
-                    refresh_token=vault.encrypt(refresh_token),
-                    expires_at=expires_at,
-                    updated_at=now,
-                    lapsed_at=None,
-                )
-            )
-            store_entry_leagues(session, leagues, now)
-            return credential
+    def signed_in(session: Session) -> FplCredential:
+        stored = stored_credential(session)
+        # An entry connected by its public ID only has no sign-in to protect.
+        if sign_in_status(stored) != "NOT_SIGNED_IN" and stored.entry_id not in (
+            None,
+            entry_id,
+        ):
+            raise AnotherEntryConnected
+        return FplCredential(
+            id=1,
+            entry_id=entry_id,
+            oidc_authority=authority,
+            oidc_client_id=client_id,
+            access_token=vault.encrypt(access_token),
+            refresh_token=vault.encrypt(refresh_token),
+            expires_at=expires_at,
+            updated_at=now,
+            lapsed_at=None,
+        )
 
-    # A refresh in flight would otherwise store its outcome over this sign-in.
-    async with lock:
-        return await run_in_threadpool(store)
+    return await _store_connection(session_factory, lock, now, leagues, signed_in)
+
+
+async def connect_public_entry(
+    fpl: FplClient,
+    session_factory: sessionmaker[Session],
+    lock: asyncio.Lock,
+    now: datetime,
+    entry_id: int,
+) -> FplCredential:
+    """Connect an entry by its public ID, which needs no sign-in."""
+    leagues = await fetch_entry_leagues(fpl, entry_id)
+
+    def public(session: Session) -> FplCredential:
+        return FplCredential(id=1, entry_id=entry_id, updated_at=now)
+
+    return await _store_connection(session_factory, lock, now, leagues, public)
