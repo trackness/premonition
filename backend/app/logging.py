@@ -1,7 +1,8 @@
 import logging
 import sys
 from collections.abc import Mapping
-from typing import TextIO
+from contextlib import suppress
+from typing import Any, TextIO
 from urllib.parse import unquote, unquote_plus
 
 import httpx2
@@ -42,31 +43,45 @@ SENSITIVE_FIELDS = frozenset(
         "id_token",
     }
 )
+# The same names for a library that searches a header's name, without regard to case, for regular expressions.
+SENSITIVE_HEADER_EXPRESSIONS = tuple(
+    f"^{name.replace('_', '[-_]')}$" for name in SENSITIVE_FIELDS
+)
+
+
+# The OpenTelemetry SDK replaces a nested name of bytes with its `str()`, such as `b'cookie'`.
+_SENSITIVE_NAMES = SENSITIVE_FIELDS | {f"b'{name}'" for name in SENSITIVE_FIELDS}
 
 
 def _is_sensitive(name: object) -> bool:
-    # ASGI's header names are bytes.
+    # ASGI's header names are bytes, whose `str()` is `b'...'` too.
+    return str(name).lower().replace("-", "_") in _SENSITIVE_NAMES
+
+
+def _decode[Name](name: Name) -> Name | str:
+    # JSON takes no names of bytes. Those that are not text stay as they are, for a terminal to show.
     if isinstance(name, bytes):
-        name = name.decode("latin-1")
-    return str(name).lower().replace("-", "_") in SENSITIVE_FIELDS
+        with suppress(UnicodeDecodeError):
+            return name.decode()
+    return name
 
 
-def _redact_fields[Name](fields: Mapping[Name, object]) -> dict[Name, object]:
+def redact_fields[Name](fields: Mapping[Name, object]) -> dict[Name | str, Any]:
     return {
-        name: _REDACTED if _is_sensitive(name) else _redact_value(value)
+        _decode(name): _REDACTED if _is_sensitive(name) else redact_value(value)
         for name, value in fields.items()
     }
 
 
-def _redact_value(value: object) -> object:
+def redact_value(value: object) -> Any:
     if isinstance(value, Mapping):
-        return _redact_fields(value)
+        return redact_fields(value)
     if isinstance(value, (list, tuple)):
         # A header in a list of headers is a pair of its name and value.
         if len(value) == 2 and _is_sensitive(value[0]):
             items = [value[0], _REDACTED]
         else:
-            items = [_redact_value(item) for item in value]
+            items = [redact_value(item) for item in value]
         # structlog takes `exc_info` as a tuple, not as a list.
         return tuple(items) if isinstance(value, tuple) else items
     return value
@@ -134,7 +149,7 @@ def configure_logging(level: str, stream: TextIO | None = None) -> None:
                 structlog.stdlib.ExtraAdder(allow=["otelTraceID", "otelSpanID"]),
                 structlog.stdlib.add_logger_name,
                 structlog.stdlib.ProcessorFormatter.remove_processors_meta,
-                lambda _logger, _name, fields: _redact_fields(fields),
+                lambda _logger, _name, fields: redact_fields(fields),
                 *renderers,
             ],
         )

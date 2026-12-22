@@ -1,3 +1,5 @@
+import contextlib
+import json
 import socket
 from urllib.parse import urlsplit
 
@@ -152,6 +154,251 @@ def test_sign_in_parameters_never_leave_the_application(
         if b"SENTINEL" in request.message.SerializeToString()
     ]
     assert [line for line in stdout if '"WebSocket /ws?' in line["event"]]
+    assert not [line for line in stdout if "SENTINEL" in str(line)]
+
+
+def test_captured_headers_of_outbound_requests_carry_no_credentials(
+    telemetry_app, otlp_receiver, monkeypatch
+):
+    monkeypatch.delenv(
+        "OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SANITIZE_FIELDS", raising=False
+    )
+    server = telemetry_app(
+        OTEL_EXPORTER_OTLP_ENDPOINT=otlp_receiver.url,
+        OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_CLIENT_REQUEST=".*",
+        OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_CLIENT_RESPONSE=".*",
+    )
+    httpx2.get(
+        f"{server.url}/api/test/send-credentials",
+        headers={"url": f"{server.url}/api/test/issue-credentials"},
+    )
+    stdout = server.stop()
+
+    (outbound,) = [
+        attributes
+        for span in otlp_receiver.spans()
+        if str(
+            (attributes := otlp_receiver.attributes(span.attributes)).get("url.full")
+        ).endswith("/api/test/issue-credentials")
+    ]
+    headers = {
+        name.removeprefix("http."): [item.string_value for item in value.values]
+        for name, value in outbound.items()
+        if name.startswith(("http.request.header.", "http.response.header."))
+    }
+    names = (
+        "authorization",
+        "x_api_authorization",
+        "cookie",
+        "set_cookie",
+        "access_token",
+        "refresh_token",
+        "id_token",
+    )
+    for header in [
+        f"{direction}.header.{name}"
+        for direction in ("request", "response")
+        for name in names
+    ]:
+        assert set(headers[header]) in ({"REDACTED"}, {"[REDACTED]"}), header
+    # Names that only contain one of those keep their values.
+    assert headers["request.header.cookie_policy"] == ["strict"]
+    assert headers["request.header.x_has_cookie"] == ["yes"]
+    assert headers["response.header.set_cookie_count"] == ["2"]
+    assert headers["response.header.x_has_cookie"] == ["yes"]
+    assert not [
+        request.path
+        for request in otlp_receiver.requests
+        if b"SENTINEL" in request.message.SerializeToString()
+    ]
+    assert not [line for line in stdout if "SENTINEL" in str(line)]
+
+
+@pytest.mark.parametrize(
+    "operators", ["X-Session-Key,x-debug-.*", ""], ids=["expressions", "empty"]
+)
+def test_the_operators_header_expressions_stay_in_force_beside_the_credentials(
+    telemetry_app, otlp_receiver, operators
+):
+    server = telemetry_app(
+        OTEL_EXPORTER_OTLP_ENDPOINT=otlp_receiver.url,
+        OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_CLIENT_REQUEST=".*",
+        OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_CLIENT_RESPONSE=".*",
+        OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SANITIZE_FIELDS=operators,
+    )
+    httpx2.get(
+        f"{server.url}/api/test/send-credentials",
+        headers={"url": f"{server.url}/api/test/issue-credentials"},
+    )
+    server.stop()
+
+    (outbound,) = [
+        attributes
+        for span in otlp_receiver.spans()
+        if str(
+            (attributes := otlp_receiver.attributes(span.attributes)).get("url.full")
+        ).endswith("/api/test/issue-credentials")
+    ]
+    headers = {
+        name.removeprefix("http."): [item.string_value for item in value.values]
+        for name, value in outbound.items()
+        if name.startswith(("http.request.header.", "http.response.header."))
+    }
+    redacted = ({"REDACTED"}, {"[REDACTED]"})
+    for direction in ("request", "response"):
+        for name in (
+            "authorization",
+            "x_api_authorization",
+            "cookie",
+            "set_cookie",
+            "access_token",
+            "refresh_token",
+            "id_token",
+        ):
+            header = f"{direction}.header.{name}"
+            assert set(headers[header]) in redacted, header
+        for name in ("x_session_key", "x_debug_dump"):
+            header = f"{direction}.header.{name}"
+            if operators:
+                assert set(headers[header]) in redacted, header
+            else:
+                assert headers[header] == ["operator-secret"], header
+        assert headers[f"{direction}.header.x_has_cookie"] == ["yes"]
+
+
+def plain(value):
+    """An OTLP value as Python data, with either redaction marker read as `REDACTED`."""
+    match value.WhichOneof("value"):
+        case "kvlist_value":
+            return {item.key: plain(item.value) for item in value.kvlist_value.values}
+        case "array_value":
+            return [plain(item) for item in value.array_value.values]
+        case "string_value" if value.string_value == "[REDACTED]":
+            return "REDACTED"
+        case kind:
+            return getattr(value, kind)
+
+
+def test_exported_log_records_carry_no_credentials(telemetry_app, otlp_receiver):
+    server = telemetry_app(OTEL_EXPORTER_OTLP_ENDPOINT=otlp_receiver.url)
+    httpx2.get(f"{server.url}/api/test/log-credentials")
+    stdout = server.stop()
+
+    ours, library = [
+        {item.key: plain(item.value) for item in record.attributes}
+        for record in otlp_receiver.log_records()
+        if record.body.string_value == "token refused"
+    ]
+    redacted = {
+        "set_cookie": "REDACTED",
+        "authorization": "REDACTED",
+        "COOKIE": "REDACTED",
+        "x_api_authorization": "REDACTED",
+        "headers": {
+            "set-cookie": "REDACTED",
+            "x-api-authorization": "REDACTED",
+            "content-type": "application/json",
+        },
+        "responses": [
+            {
+                "body": {
+                    "access_token": "REDACTED",
+                    "Refresh-Token": "REDACTED",
+                    "id_token": "REDACTED",
+                    "access_token_expires_in": 28800,
+                    "detail": "no authorization header",
+                }
+            }
+        ],
+        "pairs": [["Authorization", "REDACTED"], ["Accept", "text/html"]],
+        "raw": [[b"cookie", "REDACTED"], [b"host", b"app.test"]],
+    }
+    assert ours == {**redacted, "Id_Token": "REDACTED"}
+    assert library == redacted
+    assert not [
+        request.path
+        for request in otlp_receiver.requests
+        if b"SENTINEL" in request.message.SerializeToString()
+    ]
+    assert not [line for line in stdout if "SENTINEL" in str(line)]
+
+
+def as_text(value):
+    """Logged data with bytes, and the `b'...'` that stands for them, read as text."""
+    match value:
+        case dict():
+            return {as_text(name): as_text(item) for name, item in value.items()}
+        case list():
+            return [as_text(item) for item in value]
+        case bytes():
+            return value.decode()
+        case str() if value.startswith("b'") and value.endswith("'"):
+            return value[2:-1]
+        case _:
+            return value
+
+
+def test_credentials_under_names_of_bytes_are_redacted_in_every_log(
+    telemetry_app, otlp_receiver
+):
+    server = telemetry_app(OTEL_EXPORTER_OTLP_ENDPOINT=otlp_receiver.url)
+    httpx2.get(f"{server.url}/api/test/log-byte-names")
+    # A line that is not JSON must reach the assertions below; the server has stopped by then.
+    with contextlib.suppress(json.JSONDecodeError):
+        server.stop()
+    output = server.log.read_text()
+
+    redacted = {
+        "entry_id": 3,
+        "headers": {
+            "host": "app.test",
+            "cookie": "REDACTED",
+            "authorization": "REDACTED",
+        },
+        "responses": [{"Set-Cookie": "REDACTED", "X-API-Authorization": "REDACTED"}],
+    }
+    assert [
+        as_text({item.key: plain(item.value) for item in record.attributes})
+        for record in otlp_receiver.log_records()
+        if record.body.string_value == "headers read"
+    ] == [redacted] * 2
+    assert not [
+        request.path
+        for request in otlp_receiver.requests
+        if b"SENTINEL" in request.message.SerializeToString()
+    ]
+    assert "SENTINEL" not in output
+    lines = [json.loads(line) for line in output.splitlines()]
+    assert [
+        as_text({name: line.get(name) for name in redacted})
+        for line in lines
+        if line["event"] == "headers read"
+    ] == [redacted] * 2
+
+
+def test_credentials_in_an_event_that_is_a_mapping_are_redacted(
+    telemetry_app, otlp_receiver
+):
+    server = telemetry_app(OTEL_EXPORTER_OTLP_ENDPOINT=otlp_receiver.url)
+    httpx2.get(f"{server.url}/api/test/log-mapping-event")
+    stdout = server.stop()
+
+    assert [
+        plain(record.body)
+        for record in otlp_receiver.log_records()
+        if record.body.WhichOneof("value") == "kvlist_value"
+    ] == [
+        {
+            "probe": "event mapping",
+            "access_token": "REDACTED",
+            "responses": [{"Set-Cookie": "REDACTED", "status": 200}],
+        }
+    ]
+    assert not [
+        request.path
+        for request in otlp_receiver.requests
+        if b"SENTINEL" in request.message.SerializeToString()
+    ]
     assert not [line for line in stdout if "SENTINEL" in str(line)]
 
 
