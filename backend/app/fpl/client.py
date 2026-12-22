@@ -34,12 +34,21 @@ class FplClient:
         data: Mapping[str, str] | None = None,
         headers: Mapping[str, str] | None = None,
     ) -> httpx2.Response:
+        """Send once, within the host's rate, and return the answer whatever its status.
+
+        For a request that must never be sent again.
+        """
         async with self._limiters[httpx2.URL(url).host]:
             return await self._client.request(method, url, data=data, headers=headers)
 
     async def get_with_retries(
         self, url: str, headers: Mapping[str, str] | None = None
     ) -> httpx2.Response:
+        """Read with GET, sending again after a failure that may pass: three attempts.
+
+        A 503 is returned at once. After the last attempt the `httpx2` error is raised.
+        """
+
         async def get() -> httpx2.Response:
             response = await self.request("GET", url, headers=headers)
             status = response.status_code
