@@ -456,6 +456,89 @@ def test_from_2_hours_before_a_deadline_until_it_data_is_collected_once_5_minute
         assert rows() == [(later, later + usual_ttl)] * 2
 
 
+def test_from_2_hours_before_a_deadline_until_it_the_entrys_data_is_5_minutes_fresh(
+    app, session_factory, offline_fpl, fpl
+):
+    # Of gameweek 18, while FPL's flags still name 17 as the next one.
+    deadline = datetime(2026, 12, 29, 18, tzinfo=UTC)
+    opens = deadline - timedelta(hours=2)
+    ttl = timedelta(minutes=5)
+    usual_ttl = timedelta(hours=1)
+    moment = timedelta(microseconds=1)
+    first = opens - ttl - timedelta(minutes=1)
+    now = first
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+
+    standings = fpl("leagues-classic-80000001-standings")["standings"]["results"]
+    for rival in [*(result["entry"] for result in standings), 90_000_001]:
+        offline_fpl.answer(
+            f"{FPL_API}entry/{rival}/history/",
+            httpx2.Response(200, json=fpl("entry-90000001-history")),
+        )
+    # The team is that of the current gameweek: 17, and 18 from its deadline.
+    for gameweek in (17, 18):
+        offline_fpl.answer(
+            f"{FPL_API}entry/90000001/event/{gameweek}/picks/",
+            httpx2.Response(200, json=fpl("entry-90000001-event-16-picks")),
+        )
+        offline_fpl.answer(
+            f"{FPL_API}event/{gameweek}/live/",
+            httpx2.Response(200, json=fpl("event-16-live")),
+        )
+
+    with session_factory.begin() as session:
+        session.add(FplCredential(id=1, entry_id=90_000_001, updated_at=first))
+        session.add(
+            League(
+                id=80_000_001,
+                name="Made-up League",
+                league_type=LeagueType.CLASSIC,
+                selected=True,
+                member_count=10,
+                entry_rank=1,
+            )
+        )
+
+    names = ("entry-leagues", "my-team", "league-standings", "rival-chips")
+
+    def rows_after_a_check(
+        time: datetime, run: Callable[..., None]
+    ) -> dict[str, tuple[str, datetime | None, datetime | None]]:
+        nonlocal now
+        now = time
+        run()
+        with session_factory() as session:
+            return {
+                row.name: (row.status, row.fetched_at, row.expires_at)
+                for row in session.scalars(select(CollectorSnapshot))
+                if row.name in names
+            }
+
+    def collected(
+        time: datetime, limit: timedelta
+    ) -> dict[str, tuple[str, datetime, datetime]]:
+        return dict.fromkeys(names, ("ok", time, time + limit))
+
+    with running(app) as run:
+        assert rows_after_a_check(first, run) == collected(first, usual_ttl)
+        before = opens - moment
+        assert rows_after_a_check(before, run) == collected(first, usual_ttl)
+        assert rows_after_a_check(opens, run) == collected(opens, ttl)
+        assert rows_after_a_check(opens + ttl, run) == collected(opens, ttl)
+        again = opens + ttl + moment
+        assert rows_after_a_check(again, run) == collected(again, ttl)
+
+        rows_after_a_check(deadline - ttl - moment, run)
+        assert rows_after_a_check(deadline, run) == collected(deadline, ttl)
+
+        after = deadline + ttl + moment
+        assert rows_after_a_check(after, run) == collected(deadline, ttl)
+        an_hour_on = deadline + usual_ttl
+        assert rows_after_a_check(an_hour_on, run) == collected(deadline, ttl)
+        later = an_hour_on + moment
+        assert rows_after_a_check(later, run) == collected(later, usual_ttl)
+
+
 @pytest.mark.parametrize(
     ("gameweek_id", "moved_by", "lockdown", "checked"),
     [
