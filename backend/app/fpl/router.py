@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import AwareDatetime, BaseModel, ConfigDict, computed_field
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth.models import FplCredential
@@ -17,7 +17,7 @@ from app.fpl.freshness import (
     current_time,
     is_stale,
 )
-from app.fpl.leagues import selection_change
+from app.fpl.leagues import choose_league
 from app.fpl.models import Gameweek, League
 from app.problems import error_responses
 from app.sync.models import CollectorSnapshot, CollectorStatus
@@ -185,8 +185,6 @@ def list_leagues(session: ReadSessionDep, now: NowDep) -> LeaguesOut:
 
 @router.put("/leagues/{league_id}/selected", responses=error_responses(404, 422))
 def select_league(league_id: int, session: SessionDep) -> None:
-    with session.begin(), selection_change(session):
-        if session.get(League, league_id) is None:
+    with session.begin():
+        if not choose_league(session, league_id):
             raise HTTPException(404)
-        session.execute(update(League).values(selected=League.id == league_id))
-        session.execute(update(FplCredential).values(cleared_league_name=None))

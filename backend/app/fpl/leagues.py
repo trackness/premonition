@@ -48,6 +48,20 @@ def selection_change(session: Session) -> Generator[None]:
         )
 
 
+def choose_league(session: Session, league_id: int) -> bool:
+    """Make league `league_id` the only selected one, in the transaction of `session`.
+
+    This is the user's choice, so no left league is named afterwards. Return
+    whether the league is listed: if it is not, nothing changes.
+    """
+    with selection_change(session):
+        if session.get(League, league_id) is None:
+            return False
+        session.execute(update(League).values(selected=League.id == league_id))
+        session.execute(update(FplCredential).values(cleared_league_name=None))
+    return True
+
+
 def store_entry_leagues(
     session: Session, leagues: list[dict[str, Any]], now: datetime
 ) -> None:
