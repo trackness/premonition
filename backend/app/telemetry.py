@@ -84,8 +84,11 @@ def add_telemetry() -> None:
     # At shutdown every export to a Collector that hangs waits this long, one after the other.
     os.environ.setdefault("OTEL_EXPORTER_OTLP_TIMEOUT", "3")
     # Spans carry headers when the capture variables ask. These expressions are searched for in a header's own name.
+    sanitized = os.environ.get(
+        "OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SANITIZE_FIELDS", ""
+    )
     os.environ["OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SANITIZE_FIELDS"] = ",".join(
-        f"^{name.replace('_', '[-_]')}$" for name in SENSITIVE_FIELDS
+        [sanitized, *(f"^{name.replace('_', '[-_]')}$" for name in SENSITIVE_FIELDS)]
     )
 
     # Without a provider a request has no trace ID, and the log needs one even when nothing is exported.
