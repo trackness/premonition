@@ -11,6 +11,10 @@ from app.auth.models import FplCredential
 from app.db import ReadSessionDep, SessionDep
 from app.domain.rules.season_2026_27 import GameweekStatus, gameweek_status
 from app.fpl.freshness import (
+    GAMEWEEKS_DEADLINE_TTL,
+    GAMEWEEKS_TTL,
+    LEAGUES_DEADLINE_TTL,
+    LEAGUES_TTL,
     Collection,
     CurrentOrNext,
     NowDep,
@@ -23,11 +27,6 @@ from app.problems import error_responses
 from app.sync.models import CollectorSnapshot, CollectorStatus
 
 router = APIRouter(prefix="/api/fpl", tags=["fpl"])
-
-GAMEWEEKS_TTL = timedelta(minutes=30)
-GAMEWEEKS_DEADLINE_TTL = timedelta(minutes=5)
-LEAGUES_TTL = timedelta(hours=1)
-LEAGUES_DEADLINE_TTL = timedelta(minutes=5)
 
 
 class GameweekOut(BaseModel):

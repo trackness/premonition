@@ -8,8 +8,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.fpl.client import FplClient
 from app.fpl.collector import BootstrapStaticCollector, FixturesCollector
-from app.fpl.freshness import Collection, is_stale
-from app.fpl.router import GAMEWEEKS_TTL
+from app.fpl.freshness import GAMEWEEKS_TTL, Collection, is_stale
 from app.sync.models import CollectorSnapshot, CollectorStatus
 
 logger = structlog.get_logger(__name__)
