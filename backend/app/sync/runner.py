@@ -150,47 +150,66 @@ def _plan_live_points(
     return _is_due(snapshot, now, ttl), now + ttl
 
 
+def _owner(session: Session, collection: Collection) -> tuple[int | None, ...] | None:
+    """The connected entry and the selected league that `collection` is of.
+
+    `None` if it does not apply.
+    """
+    owner = []
+    if collection in _OF_THE_ENTRY:
+        owner.append(connected_entry_id(session))
+    if collection in SELECTED_LEAGUE_COLLECTIONS:
+        owner.append(selected_league_id(session))
+    return None if None in owner else tuple(owner)
+
+
 def _plan(
     session_factory: sessionmaker[Session],
     collection: Collection,
     now: datetime,
     ttl: timedelta,
-) -> tuple[bool, datetime | None] | None:
-    """Whether `collection` is due at `now`, and when what is then collected expires.
+) -> tuple[tuple[int | None, ...], bool, datetime | None] | None:
+    """Whose `collection` is, whether it is due at `now`, and when it then expires.
 
     `None` if it does not apply.
     """
     with session_factory.begin() as session:
-        if collection in _OF_THE_ENTRY and connected_entry_id(session) is None:
-            return None
-        if (
-            collection in SELECTED_LEAGUE_COLLECTIONS
-            and selected_league_id(session) is None
-        ):
+        owner = _owner(session, collection)
+        if owner is None:
             return None
         snapshot = session.get(CollectorSnapshot, collection)
         if collection is Collection.LIVE_POINTS:
-            return _plan_live_points(session, snapshot, now, ttl)
+            return owner, *_plan_live_points(session, snapshot, now, ttl)
         deadlines = session.scalars(select(Gameweek.deadline_time))
         ttl = ttl_at(now, deadlines, ttl, _DEADLINE_TTLS.get(collection, ttl))
-    return _is_due(snapshot, now, ttl), now + ttl
+    return owner, _is_due(snapshot, now, ttl), now + ttl
 
 
-def _record(session_factory: sessionmaker[Session], changes: CollectorSnapshot) -> None:
-    """Write what `changes` sets to its collection's row, and leave the rest of it."""
+def _record(
+    session_factory: sessionmaker[Session],
+    changes: CollectorSnapshot,
+    owner: tuple[int | None, ...],
+) -> None:
+    """Write what `changes` sets to its collection's row, and leave the rest of it.
+
+    Nothing is written if the collection is no longer of `owner`.
+    """
     with session_factory.begin() as session:
-        session.merge(changes)
+        if _owner(session, Collection(changes.name)) == owner:
+            session.merge(changes)
 
 
 def _record_paused(
-    session_factory: sessionmaker[Session], collection: Collection
+    session_factory: sessionmaker[Session],
+    collection: Collection,
+    owner: tuple[int | None, ...],
 ) -> None:
     paused = CollectorSnapshot(
         name=collection,
         status=CollectorStatus.PAUSED,
         detail="Syncing is paused while FPL updates the game.",
     )
-    _record(session_factory, paused)
+    _record(session_factory, paused, owner)
 
 
 async def collect_due(
@@ -230,10 +249,12 @@ async def _collect(
         plan = await run_in_threadpool(_plan, session_factory, collection, now, ttl)
         if plan is None:
             continue
-        due, expires_at = plan
+        owner, due, expires_at = plan
         if due or everything:
             if now < guard.paused_until:
-                await run_in_threadpool(_record_paused, session_factory, collection)
+                await run_in_threadpool(
+                    _record_paused, session_factory, collection, owner
+                )
                 continue
             build = my_team if collector is MyTeamCollector else collector
             try:
@@ -241,7 +262,9 @@ async def _collect(
             except FplGameUpdating:
                 guard.paused_until = clock() + UPDATING_PAUSE
                 logger.warning("sync paused: FPL is updating the game")
-                await run_in_threadpool(_record_paused, session_factory, collection)
+                await run_in_threadpool(
+                    _record_paused, session_factory, collection, owner
+                )
             except Exception:
                 # Not raised, so that the run goes on to the next collection.
                 logger.exception("collection failed", collection=collection.value)
@@ -251,7 +274,7 @@ async def _collect(
                     # Shown to the user, so without what the error says: it holds URLs.
                     detail="The data could not be collected from FPL.",
                 )
-                await run_in_threadpool(_record, session_factory, failure)
+                await run_in_threadpool(_record, session_factory, failure, owner)
 
 
 def _locked_down_today(session_factory: sessionmaker[Session], now: datetime) -> bool:
