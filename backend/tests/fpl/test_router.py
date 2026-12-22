@@ -37,7 +37,7 @@ def test_gameweeks_are_not_synced_when_no_collector_has_fetched(
         "state": "not_synced",
         "items": [],
         "fetched_at": None,
-        "stale": ANY,
+        "stale": False,
     }
 
 
