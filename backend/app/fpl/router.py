@@ -23,6 +23,8 @@ router = APIRouter(prefix="/api/fpl", tags=["fpl"])
 GAMEWEEKS_TTL = timedelta(minutes=30)
 GAMEWEEKS_DEADLINE_TTL = timedelta(minutes=5)
 
+NowDep = Annotated[datetime, Depends(current_time)]
+
 
 class GameweekOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -72,9 +74,7 @@ def refresh_note(snapshot: CollectorSnapshot | None) -> str | None:
 
 
 @router.get("/gameweeks")
-def list_gameweeks(
-    session: ReadSessionDep, now: Annotated[datetime, Depends(current_time)]
-) -> CollectedOut[GameweekOut]:
+def list_gameweeks(session: ReadSessionDep, now: NowDep) -> CollectedOut[GameweekOut]:
     snapshot = session.get(CollectorSnapshot, Collection.BOOTSTRAP_STATIC)
     fetched_at = snapshot.fetched_at if snapshot else None
     gameweeks = (
@@ -100,7 +100,7 @@ def list_gameweeks(
 
 @router.get("/gameweeks/current-and-next")
 def list_current_and_next_gameweeks(
-    session: ReadSessionDep, now: Annotated[datetime, Depends(current_time)]
+    session: ReadSessionDep, now: NowDep
 ) -> CollectedOut[CurrentOrNextGameweekOut]:
     listed = list_gameweeks(session, now)
     return CollectedOut(
