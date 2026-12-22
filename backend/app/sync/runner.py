@@ -276,11 +276,39 @@ async def collect_due(
 ) -> None:
     """Collect whichever of FPL's data is due, or `everything` whatever its age.
 
-    Skipped while another sync runs.
+    For a scheduled sync: skipped while another sync runs.
     """
     if guard.locked():
         guard.everything_skipped |= everything
         return
+    await _sync(fpl, session_factory, clock, guard, vault, lock, everything)
+
+
+async def collect_everything(
+    fpl: FplClient,
+    session_factory: sessionmaker[Session],
+    clock: Callable[[], datetime],
+    guard: SyncGuard,
+    vault: Vault,
+    lock: asyncio.Lock,
+) -> None:
+    """Collect all of FPL's data whatever its age, after any sync that is running."""
+    await _sync(fpl, session_factory, clock, guard, vault, lock, everything=True)
+
+
+async def _sync(
+    fpl: FplClient,
+    session_factory: sessionmaker[Session],
+    clock: Callable[[], datetime],
+    guard: SyncGuard,
+    vault: Vault,
+    lock: asyncio.Lock,
+    everything: bool,
+) -> None:
+    """One sync, run while holding `guard`.
+
+    It collects everything if asked to, or if a sync of everything was skipped.
+    """
     async with guard:
         everything = everything or guard.everything_skipped
         guard.everything_skipped = False

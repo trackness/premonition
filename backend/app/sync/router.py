@@ -10,7 +10,7 @@ from app.db import ReadSessionDep, SessionFactoryDep
 from app.fpl.client import FplClientDep
 from app.scheduler.jobs import ClockDep
 from app.sync.models import CollectorSnapshot, CollectorStatus
-from app.sync.runner import SyncGuardDep, collect_due
+from app.sync.runner import SyncGuardDep, collect_everything
 
 router = APIRouter(prefix="/api/sync", tags=["sync"])
 
@@ -41,7 +41,7 @@ async def sync_now(
     vault: VaultDep,
     lock: RefreshLockDep,
 ) -> list[CollectorSnapshotOut]:
-    await collect_due(fpl, session_factory, clock, guard, vault, lock, everything=True)
+    await collect_everything(fpl, session_factory, clock, guard, vault, lock)
     return await run_in_threadpool(_snapshots_after_sync, session_factory)
 
 

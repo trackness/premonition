@@ -282,7 +282,7 @@ A second job runs at 09:01 UK time every day. On the morning after the last matc
 
 `POST /api/sync` collects all of the above on request, whatever its age, and answers with the collections as `GET /api/sync/collectors` lists them.
 
-No two syncs run at once: one that falls due, or is requested, while another is running is skipped, without requesting or recording anything, and a skipped request is answered at once with the collections as they stand. When a request, or the 09:01 run on a morning on which it had everything to collect, is skipped, the next check collects all of it instead, once; a restart forgets this.
+No two syncs run at once. A scheduled one that falls due while another is running is skipped, without requesting or recording anything. When the 09:01 run is skipped on a morning on which it had everything to collect, the next check collects all of it instead, once; a restart forgets this. A request made while another sync is running waits for it to finish, requesting nothing meanwhile, then collects everything, and is answered when that is done.
 
 Another job runs every five minutes, first five minutes after the start, and refreshes the FPL sign-in's access token once it expires within ten minutes. Without a working sign-in (none stored, lapsed, or a vault that is not ready) it does nothing. A refresh that fails is logged at `warning` by the `app.auth.keep_alive` logger, leaves the stored sign-in as it is, and is tried again at the next run; one that FPL refuses with `invalid_grant` lapses the sign-in instead.
 
