@@ -25,9 +25,5 @@
         ]
       }
     ]
-  },
-  "enabledPlugins": {
-    "superpowers@claude-plugins-official": true,
-    "superpowers-extended-cc@superpowers-extended-cc-marketplace": false
   }
 }
