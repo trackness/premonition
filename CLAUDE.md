@@ -8,7 +8,7 @@
 
 ## API changes
 
-- After changing API routes, request or response models, or anything else that affects OpenAPI, run `task api:generate` before adapting or checking frontend consumers.
+- After changing API routes, request or response models, or anything else that affects OpenAPI, run `task api:generate`, commit what it writes together with the change, and only then adapt or check frontend consumers. Without it `task check` fails on that commit.
 - Never edit `frontend/openapi.json`, `frontend/src/client/`, `frontend/src/routeTree.gen.ts` or `.github/workflows/actions.lock` by hand. Run `task actions:lock` after changing any `uses:`.
 
 ## Production image
