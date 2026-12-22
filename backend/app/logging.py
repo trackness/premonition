@@ -42,6 +42,10 @@ SENSITIVE_FIELDS = frozenset(
         "id_token",
     }
 )
+# The same names for a library that searches a header's name, without regard to case, for regular expressions.
+SENSITIVE_HEADER_EXPRESSIONS = tuple(
+    f"^{name.replace('_', '[-_]')}$" for name in SENSITIVE_FIELDS
+)
 
 
 def _is_sensitive(name: object) -> bool:

@@ -27,7 +27,12 @@ from opentelemetry.sdk.trace import Span, SpanProcessor, TracerProvider
 
 from app.db import EngineDep, ReadEngineDep
 from app.http_client import HttpClientDep
-from app.logging import SENSITIVE_FIELDS, redact_fields, redact_query, redact_url
+from app.logging import (
+    SENSITIVE_HEADER_EXPRESSIONS,
+    redact_fields,
+    redact_query,
+    redact_url,
+)
 from app.problems import skip_logged_exception
 from app.project import PROJECT_SLUG
 
@@ -88,9 +93,8 @@ def add_telemetry() -> None:
     sanitized = os.environ.get(
         "OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SANITIZE_FIELDS"
     )
-    ours = (f"^{name.replace('_', '[-_]')}$" for name in SENSITIVE_FIELDS)
     os.environ["OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SANITIZE_FIELDS"] = ",".join(
-        filter(None, [sanitized, *ours])
+        filter(None, [sanitized, *SENSITIVE_HEADER_EXPRESSIONS])
     )
 
     # Without a provider a request has no trace ID, and the log needs one even when nothing is exported.
