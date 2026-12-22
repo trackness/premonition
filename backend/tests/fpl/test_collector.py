@@ -7,7 +7,7 @@ import httpx2
 import pytest
 from fastapi import APIRouter, Depends
 from fastapi.testclient import TestClient
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 from app.auth.keep_alive import RefreshLockDep
 from app.auth.models import FplCredential, VaultKey
@@ -21,6 +21,7 @@ from app.fpl.collector import (
     LeagueStandingsCollector,
     LivePointsCollector,
     MyTeamCollector,
+    RivalChipsCollector,
     SetPieceNotesCollector,
     SignalCollector,
 )
@@ -1392,3 +1393,187 @@ def test_the_top_50_of_the_selected_league_are_stored_as_rivals(
                     hold.release()
                 collecting.result()
             assert stored() == before
+
+
+@router.post("/test/collect/rival-chips")
+async def collect_rival_chips(
+    fpl: FplClientDep,
+    session_factory: SessionFactoryDep,
+    now: Annotated[datetime, Depends(current_time)],
+) -> None:
+    collector: SignalCollector = RivalChipsCollector(fpl, session_factory)
+    await collector.collect(now)
+
+
+def history_url(entry: int) -> str:
+    return f"https://fantasy.premierleague.com/api/entry/{entry}/history/"
+
+
+def test_the_chips_played_by_the_rivals_of_the_selected_league_are_stored(
+    app, offline_fpl, fpl, session_factory
+):
+    rivals = [90_000_001, 90_000_002, 90_000_003]
+    # Stored before: nothing, a chip that FPL no longer reports, and another week.
+    stored_before = [
+        [],
+        [{"name": "freehit", "event": 9}],
+        [{"name": "wildcard", "event": 4}],
+    ]
+    recorded = [
+        (chip["name"], chip["event"]) for chip in fpl("entry-90000001-history")["chips"]
+    ]
+    with session_factory.begin() as session:
+        session.add_all(
+            League(
+                id=league,
+                name=f"Made-up League {league}",
+                league_type=LeagueType.CLASSIC,
+                selected=False,
+            )
+            for league in (80_000_001, 80_000_002)
+        )
+        session.add_all(
+            stored_rival(80_000_001, entry, chips_used=chips)
+            for entry, chips in zip(rivals, stored_before, strict=True)
+        )
+        # Rivals of another league, one of them a rival in this one too.
+        session.add_all(
+            stored_rival(80_000_002, entry, chips_used=[{"name": "3xc", "event": 2}])
+            for entry in (90_000_002, 90_000_004)
+        )
+
+    def answer(entry: int, chips: list[tuple[str, int]]) -> None:
+        data = fpl("entry-90000001-history")
+        data["chips"] = [
+            {"name": name, "time": "2026-12-19T07:01:21.865842Z", "event": event}
+            | {"made_up_field": 1}
+            for name, event in chips
+        ]
+        data["made_up_field"] = {}
+        offline_fpl.answer(history_url(entry), httpx2.Response(200, json=data))
+
+    def chips_of(league: int = 80_000_001) -> dict[int, list[tuple[str, int]]]:
+        query = select(Rival.entry_id, Rival.chips_used).where(
+            Rival.league_id == league
+        )
+        with session_factory() as session:
+            return {
+                entry: sorted((chip["name"], chip["event"]) for chip in chips)
+                for entry, chips in session.execute(query)
+            }
+
+    def other_league() -> list[Any]:
+        query = select(Rival.__table__).where(Rival.league_id == 80_000_002)
+        with session_factory() as session:
+            return session.execute(query.order_by(Rival.entry_id)).all()
+
+    def row() -> list[Any]:
+        query = select(CollectorSnapshot.__table__).where(
+            CollectorSnapshot.name == "rival-chips"
+        )
+        with session_factory() as session:
+            return session.execute(query).all()
+
+    def requested(since: int = 0) -> list[str]:
+        return [str(r.url) for r in offline_fpl.requests[since:]]
+
+    def select_league(league: int) -> None:
+        with session_factory.begin() as session:
+            assert choose_league(session, league)
+
+    first_time = datetime(2027, 1, 5, 9, 0, tzinfo=UTC)
+    now = first_time
+    app.dependency_overrides[current_time] = lambda: now
+    app.include_router(router)
+    untouched = other_league()
+
+    # A failure of the collector is to show as the answer's status.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        # No league is selected.
+        before = chips_of()
+        assert client.post("/test/collect/rival-chips").status_code == 200
+        assert requested() == []
+        assert (chips_of(), row()) == (before, [])
+
+        # A chip of each half can be the same one.
+        first = {
+            90_000_001: sorted(recorded),
+            90_000_002: [],
+            90_000_003: [("wildcard", 3), ("wildcard", 21)],
+        }
+        for entry, chips in first.items():
+            answer(entry, chips)
+        select_league(80_000_001)
+        assert client.post("/test/collect/rival-chips").status_code == 200
+        assert sorted(requested()) == [history_url(entry) for entry in rivals]
+        assert chips_of() == first
+        assert collected(session_factory, "rival-chips") == (
+            first_time,
+            CollectorStatus.OK,
+        )
+        assert other_league() == untouched
+
+        # The request that came last now fails, after the others have answered.
+        order = requested()
+        entry_at = {history_url(entry): entry for entry in rivals}
+        last = entry_at[order[-1]]
+        second = {entry: [("bboost", 6 + place)] for place, entry in enumerate(rivals)}
+        for entry, chips in second.items():
+            answer(entry, chips)
+        offline_fpl.answer(order[-1], httpx2.Response(404, json={"detail": "Gone."}))
+        before_row, sent = row(), len(offline_fpl.requests)
+        now = datetime(2027, 1, 12, 9, 0, tzinfo=UTC)
+        assert client.post("/test/collect/rival-chips").status_code == 502
+        arrived = requested(sent)
+        arrived = [entry_at[url] for url in arrived[: arrived.index(order[-1])]]
+        assert arrived
+        assert chips_of() == first | {entry: second[entry] for entry in arrived}
+        assert row() == before_row
+
+        # While FPL answers, another league is selected, or none is any more. What
+        # the collector then answers is left open.
+        third = {entry: [("3xc", 10 + place)] for place, entry in enumerate(rivals)}
+        for entry, chips in third.items():
+            answer(entry, chips)
+        for change in ("another league", "no league"):
+            select_league(80_000_001)
+            hold = offline_fpl.hold(order[-1])
+            with ThreadPoolExecutor() as threads:
+                try:
+                    collecting = threads.submit(
+                        client.post, "/test/collect/rival-chips"
+                    )
+                    assert hold.arrived.wait(5)
+                    # No transaction is held meanwhile: this one can write.
+                    with session_factory.begin() as session:
+                        if change == "another league":
+                            assert choose_league(session, 80_000_002)
+                        else:
+                            session.execute(update(League).values(selected=False))
+                finally:
+                    hold.release()
+                collecting.result()
+            assert chips_of()[last] == first[last]
+            assert row() == []
+            assert other_league() == untouched
+
+        # A rival is removed while FPL answers for them.
+        select_league(80_000_001)
+        now = datetime(2027, 1, 19, 9, 0, tzinfo=UTC)
+        hold = offline_fpl.hold(order[-1])
+        with ThreadPoolExecutor() as threads:
+            try:
+                collecting = threads.submit(client.post, "/test/collect/rival-chips")
+                assert hold.arrived.wait(5)
+                with session_factory.begin() as session:
+                    session.execute(
+                        delete(Rival).where(
+                            Rival.league_id == 80_000_001, Rival.entry_id == last
+                        )
+                    )
+            finally:
+                hold.release()
+            assert collecting.result().status_code == 200
+        assert chips_of() == {e: chips for e, chips in third.items() if e != last}
+        assert collected(session_factory, "rival-chips") == (now, CollectorStatus.OK)
+        assert other_league() == untouched

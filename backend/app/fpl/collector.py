@@ -412,6 +412,16 @@ class LeagueStandingsCollector:
             _mark_collected(session, Collection.LEAGUE_STANDINGS, now)
 
 
+class RivalChipsCollector:
+    """Collects the chips that the rivals of the selected league have played."""
+
+    def __init__(self, fpl: FplClient, session_factory: sessionmaker[Session]) -> None:
+        pass
+
+    async def collect(self, now: datetime) -> None:
+        pass
+
+
 class SetPieceNotesCollector(_FplCollector):
     """Collects the clubs' set-piece notes from `team/set-piece-notes/`."""
 
