@@ -37,6 +37,8 @@ def test_auth_status_reports_the_vault(master_key, client, status, fingerprint):
         "vault_status": status,
         "key_fingerprint": fingerprint,
         "entry_id": None,
+        "sign_in_status": "NOT_SIGNED_IN",
+        "lapsed_at": None,
     }
 
 
