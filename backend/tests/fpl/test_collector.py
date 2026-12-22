@@ -1894,7 +1894,7 @@ def test_the_top_50_of_the_selected_league_are_stored_as_rivals(
 
 
 def test_a_selected_league_that_fpl_no_longer_has_is_collected_without_rivals(
-    app, offline_fpl, fpl, session_factory
+    app, offline_fpl, session_factory
 ):
     # Its administrator has deleted it, so the entry's leagues do not list it either.
     offline_fpl.answer(
