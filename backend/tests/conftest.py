@@ -315,6 +315,10 @@ def _moved(number: int | None, offset: int) -> int | None:
     return None if number is None else number + offset
 
 
+def _made_up_club_name(team: int) -> str:
+    return f"Club {team}"
+
+
 def _made_up_badge(url: str | None, entry: int) -> str | None:
     return url and f"https://example.test/badges/{entry}.png"
 
@@ -365,7 +369,7 @@ def _make_up_bootstrap(data: Any) -> None:
     for team in data["teams"]:
         team["short_name"] = f"C{team['id']:02}"
         team["id"] += TEAM_OFFSET
-        team["name"] = f"Club {team['id']}"
+        team["name"] = _made_up_club_name(team["id"])
         team["code"] += CODE_OFFSET
         team["pulse_id"] += CODE_OFFSET
     for element in data["elements"]:
@@ -435,7 +439,7 @@ def _make_up_entry(data: Any) -> None:
         kind, _, club = (league["short_name"] or "").partition("-")
         if kind == "team":
             number = int(club) + TEAM_OFFSET
-            league.update(name=f"Club {number}", short_name=f"team-{number}")
+            league.update(name=_made_up_club_name(number), short_name=f"team-{number}")
         elif kind == "brd":
             league.update(name="Made-up Broadcaster League", short_name="brd-made-up")
     for match in data["leagues"]["cup_matches"]:
