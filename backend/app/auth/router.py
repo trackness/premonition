@@ -1,4 +1,5 @@
 import re
+from datetime import UTC, datetime
 from typing import Annotated
 
 import httpx2
@@ -98,7 +99,10 @@ class StoredUser(BaseModel):
     access_token: Annotated[str, AfterValidator(_require_user_jwt)]
     # What a login server can issue (RFC 6749, appendix A.17).
     refresh_token: str = Field(pattern=r"^[\x20-\x7E]+$")
-    expires_at: AwareDatetime
+    # `datetime` ends at both years, and the expiry is stored in UTC and counted back from.
+    expires_at: AwareDatetime = Field(
+        gt=datetime(1970, 1, 1, tzinfo=UTC), lt=datetime(9999, 1, 1, tzinfo=UTC)
+    )
 
 
 class BrowserSignIn(BaseModel):
