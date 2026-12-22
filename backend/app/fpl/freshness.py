@@ -1,7 +1,9 @@
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import Literal, Protocol
+from typing import Annotated, Literal, Protocol
+
+from fastapi import Depends
 
 # How long before a deadline, and until it, the shorter TTL applies.
 DEADLINE_WINDOW = timedelta(hours=2)
@@ -22,6 +24,9 @@ class Collection(StrEnum):
 
 def current_time() -> datetime:
     return datetime.now(UTC)
+
+
+NowDep = Annotated[datetime, Depends(current_time)]
 
 
 class HasDeadline(Protocol):

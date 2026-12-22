@@ -629,22 +629,22 @@ def test_gameweeks_note_only_their_own_failed_refresh_and_keep_their_last_good_i
     assert answers == never_fetched + once_fetched
 
 
-def test_selecting_a_listed_league_makes_it_the_only_selected_one(
-    app, client, session_factory
-):
+def test_selecting_a_listed_league_makes_it_the_only_selected_one(app, session_factory):
     listed = [80_000_001, 80_000_002, 80_000_003]
     with session_factory.begin() as session:
         session.add_all(
             League(
                 id=id,
-                name=f"League {id}",
+                name=name,
                 league_type=LeagueType.CLASSIC,
                 selected=False,
                 member_count=20,
                 entry_rank=3,
             )
-            for id in listed
+            # By name, the order differs from the order by id, which is the listed one.
+            for id, name in zip(listed, ["Work", "Family", "Pub"], strict=True)
         )
+    app.dependency_overrides[get_read_engine] = reversed_read_engine
 
     every_row = set(Collection)
     # The standings and rival chips are those of the selected league: there are none
@@ -671,19 +671,23 @@ def test_selecting_a_listed_league_makes_it_the_only_selected_one(
             rows = set(session.scalars(select(CollectorSnapshot.name)))
         return (
             "done" if response.is_success else response.status_code,
-            sorted((item["id"], item["selected"]) for item in items),
+            [(item["id"], item["selected"]) for item in items],
             rows,
         )
 
     def only(selected):
         return [(id, id == selected) for id in listed]
 
-    assert select_over_the_rows(80_000_002) == ("done", only(80_000_002), other_rows)
-    # The same again, then another in its place.
-    assert select_over_the_rows(80_000_002) == ("done", only(80_000_002), every_row)
-    assert select_over_the_rows(80_000_003) == ("done", only(80_000_003), other_rows)
-    # A public league of the entry, which is not in the list.
-    assert select_over_the_rows(80_000_017) == (404, only(80_000_003), every_row)
+    with TestClient(app) as client:
+        first = ("done", only(80_000_002), other_rows)
+        assert select_over_the_rows(80_000_002) == first
+        # The same again, then another in its place.
+        same = ("done", only(80_000_002), every_row)
+        assert select_over_the_rows(80_000_002) == same
+        other = ("done", only(80_000_003), other_rows)
+        assert select_over_the_rows(80_000_003) == other
+        # A public league of the entry, which is not in the list.
+        assert select_over_the_rows(80_000_017) == (404, only(80_000_003), every_row)
 
     path = app.openapi()["paths"]["/api/fpl/leagues/{league_id}/selected"]
     assert "404" in path["put"]["responses"]
