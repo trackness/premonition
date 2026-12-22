@@ -422,7 +422,8 @@ class RivalChipsCollector:
 
     async def collect(self, now: datetime) -> None:
         league_id, entry_ids = await run_in_threadpool(self._read_rivals)
-        if league_id is None:
+        # No league selected, or one without rivals: there is nothing to collect.
+        if not entry_ids:
             return
         # Each history is stored as it arrives, so that a later failure keeps it.
         for entry_id in entry_ids:
@@ -430,7 +431,10 @@ class RivalChipsCollector:
             chips = [
                 {"name": chip["name"], "event": chip["event"]} for chip in data["chips"]
             ]
-            await run_in_threadpool(self._store_chips, league_id, entry_id, chips)
+            if not await run_in_threadpool(
+                self._store_chips, league_id, entry_id, chips
+            ):
+                return
         await run_in_threadpool(self._store_row, league_id, now)
 
     def _read_rivals(self) -> tuple[int | None, list[int]]:
@@ -441,20 +445,25 @@ class RivalChipsCollector:
             return league_id, list(session.scalars(query))
 
     def _store_chips(
-        self, league_id: int, entry_id: int, chips: list[dict[str, Any]]
-    ) -> None:
+        self, league_id: int | None, entry_id: int, chips: list[dict[str, Any]]
+    ) -> bool:
+        """Store a rival's chips, unless league `league_id` is no longer selected.
+
+        Return whether it still is.
+        """
         with self._session_factory.begin() as session:
             # Another league can be selected while FPL answers.
             if selected_league_id(session) != league_id:
-                return
+                return False
             # A rival removed meanwhile matches no row.
             session.execute(
                 update(Rival)
                 .where(Rival.league_id == league_id, Rival.entry_id == entry_id)
                 .values(chips_used=chips)
             )
+        return True
 
-    def _store_row(self, league_id: int, now: datetime) -> None:
+    def _store_row(self, league_id: int | None, now: datetime) -> None:
         with self._session_factory.begin() as session:
             if selected_league_id(session) != league_id:
                 return
