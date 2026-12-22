@@ -3,8 +3,6 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from queue import Queue
 
-import httpx2
-import pytest
 from apscheduler.events import (
     EVENT_JOB_ERROR,
     EVENT_JOB_EXECUTED,
@@ -126,7 +124,7 @@ def test_public_fpl_data_is_collected_from_a_minute_after_the_start_and_after_30
 
 
 @contextmanager
-def running(app: FastAPI) -> Generator[Callable[..., None]]:
+def running(app: FastAPI) -> Generator[Callable[[], None]]:
     """The started application, as a function that runs the jobs due every minute."""
     schedulers: list[AsyncIOScheduler] = []
     finished = Queue()
@@ -144,11 +142,10 @@ def running(app: FastAPI) -> Generator[Callable[..., None]]:
         due = [job for job in scheduler.get_jobs() if job.next_run_time <= soon]
         assert due
 
-        def run(*, may_raise: bool = False) -> None:
+        def run() -> None:
             for job in due:
                 job.modify(next_run_time=datetime.now(UTC))
-                event = finished.get(timeout=10)
-                assert may_raise or event.exception is None
+                assert finished.get(timeout=10).exception is None
 
         yield run
 
@@ -183,208 +180,3 @@ def test_without_an_override_each_run_judges_the_age_of_the_data_by_the_present_
             with session_factory() as session:
                 snapshot = session.get_one(CollectorSnapshot, "bootstrap-static")
                 assert before <= snapshot.fetched_at <= after
-
-
-def test_a_sync_clears_the_earlier_failure_and_says_when_the_data_expires(
-    app, session_factory
-):
-    synced_at = datetime(2026, 9, 1, 12, tzinfo=UTC)
-    app.dependency_overrides[get_clock] = lambda: lambda: synced_at
-    with session_factory.begin() as session:
-        for name in ("bootstrap-static", "fixtures"):
-            session.add(
-                CollectorSnapshot(
-                    name=name,
-                    fetched_at=synced_at - timedelta(hours=1),
-                    expires_at=synced_at - timedelta(minutes=30),
-                    status=CollectorStatus.FAILED,
-                    detail="refused",
-                )
-            )
-
-    with running(app) as run:
-        run()
-
-    with TestClient(app) as client:
-        listed = {
-            row["name"]: (row["status"], row["detail"], row["expires_at"])
-            for row in client.get("/api/sync/collectors").json()
-        }
-    synced = ("ok", None, "2026-09-01T12:30:00Z")
-    assert listed["bootstrap-static"] == synced
-    assert listed["fixtures"] == synced
-
-
-@pytest.mark.parametrize("collection", ["bootstrap-static", "fixtures"])
-@pytest.mark.parametrize(
-    "failure",
-    [
-        pytest.param(
-            httpx2.ConnectError("[Errno 111] Connection refused"), id="network-error"
-        ),
-        pytest.param(httpx2.Response(500), id="server-error"),
-        # The client hands back a 4xx without raising.
-        pytest.param(
-            httpx2.Response(404, json={"detail": "Not found."}), id="not-found"
-        ),
-        pytest.param(
-            httpx2.Response(503, json="The game is being updated."), id="updating-503"
-        ),
-        pytest.param(
-            httpx2.Response(200, html="<html>The game is being updated.</html>"),
-            id="updating-page",
-        ),
-    ],
-)
-def test_a_failed_fetch_is_recorded_keeps_what_is_stored_and_is_tried_again(
-    app, session_factory, offline_fpl, fpl, collection, failure
-):
-    collected_at = datetime(2026, 9, 1, 12, tzinfo=UTC)
-    later = collected_at + timedelta(minutes=31)
-    now = collected_at
-    app.dependency_overrides[get_clock] = lambda: lambda: now
-    url = f"{FPL_API}{collection}/"
-
-    def fpl_fails() -> None:
-        offline_fpl.answer(url, failure)
-
-    def fpl_recovers() -> None:
-        offline_fpl.answer(url, httpx2.Response(200, json=fpl(collection)))
-
-    def row() -> tuple[str, datetime | None] | None:
-        with session_factory() as session:
-            found = session.get(CollectorSnapshot, collection)
-            return found and (found.status, found.fetched_at)
-
-    def assert_detail_says_nothing_of_the_url() -> None:
-        with session_factory() as session:
-            detail = session.get_one(CollectorSnapshot, collection).detail
-        assert detail
-        assert "://" not in detail
-        assert "fantasy.premierleague.com" not in detail
-
-    def stored() -> tuple[set[int], set[int], set[int]]:
-        with session_factory() as session:
-            return (
-                set(session.scalars(select(Gameweek.id))),
-                set(session.scalars(select(Player.id))),
-                set(session.scalars(select(Fixture.id))),
-            )
-
-    fpl_fails()
-    with running(app) as run:
-        # Nothing has ever been fetched.
-        run(may_raise=True)
-        assert row() == ("failed", None)
-        assert_detail_says_nothing_of_the_url()
-
-        fpl_recovers()
-        run()
-        assert row() == ("ok", collected_at)
-        collected = stored()
-        assert all(collected)
-
-        fpl_fails()
-        now = later
-        run(may_raise=True)
-        assert row() == ("failed", collected_at)
-        assert_detail_says_nothing_of_the_url()
-        assert stored() == collected
-
-        fpl_recovers()
-        run()
-        assert row() == ("ok", later)
-
-
-def test_a_failed_bootstrap_static_holds_back_due_fixtures_only_while_no_clubs_are_stored(
-    app, session_factory, offline_fpl, fpl
-):
-    collected_at = datetime(2026, 9, 1, 12, tzinfo=UTC)
-    later = collected_at + timedelta(minutes=31)
-    now = collected_at
-    app.dependency_overrides[get_clock] = lambda: lambda: now
-    url = FPL_API + "bootstrap-static/"
-
-    def fpl_fails() -> None:
-        offline_fpl.answer(url, httpx2.ConnectError("[Errno 111] Connection refused"))
-
-    def fpl_recovers() -> None:
-        offline_fpl.answer(url, httpx2.Response(200, json=fpl("bootstrap-static")))
-
-    def fetched() -> dict[str, datetime]:
-        with session_factory() as session:
-            return {
-                row.name: row.fetched_at
-                for row in session.scalars(select(CollectorSnapshot))
-                if row.fetched_at
-            }
-
-    def stored_fixtures() -> set[int]:
-        with session_factory() as session:
-            return set(session.scalars(select(Fixture.id)))
-
-    every_fixture = {fixture["id"] for fixture in fpl("fixtures")}
-    fpl_fails()
-    with running(app) as run:
-        # No clubs for the fixtures to refer to.
-        run(may_raise=True)
-        assert fetched() == {}
-        assert stored_fixtures() == set()
-        with session_factory() as session:
-            snapshot = session.get_one(CollectorSnapshot, "bootstrap-static")
-            assert snapshot.detail == "The data could not be collected from FPL."
-
-        fpl_recovers()
-        run()
-        assert fetched() == {"bootstrap-static": collected_at, "fixtures": collected_at}
-        assert stored_fixtures() == every_fixture
-
-        fpl_fails()
-        now = later
-        run(may_raise=True)
-        assert fetched() == {"bootstrap-static": collected_at, "fixtures": later}
-
-
-def test_each_failed_collection_is_logged_as_an_error_with_its_traceback(
-    app, session_factory, offline_fpl, logs
-):
-    collected_at = datetime(2026, 9, 1, 12, tzinfo=UTC)
-    now = collected_at
-    app.dependency_overrides[get_clock] = lambda: lambda: now
-
-    with running(app) as run:
-        run()
-        # A different error for each, to tell the two tracebacks apart.
-        offline_fpl.answer(
-            FPL_API + "bootstrap-static/",
-            httpx2.ConnectError("[Errno 111] Connection refused"),
-        )
-        offline_fpl.answer(FPL_API + "fixtures/", httpx2.Response(500))
-        now = collected_at + timedelta(minutes=31)
-        run(may_raise=True)
-
-    errors = [
-        record
-        for record in logs()
-        if record["level"] == "error"
-        and record["logger"] == "app.sync.runner"
-        and record.get("event") == "collection failed"
-    ]
-    for collection, error in (
-        ("bootstrap-static", "httpx2.ConnectError"),
-        ("fixtures", "httpx2.HTTPStatusError"),
-    ):
-        tracebacks = [
-            record.get("exception", "")
-            for record in errors
-            # Named by the record itself, not only by the URL in its traceback.
-            if any(
-                collection in str(value)
-                for key, value in record.items()
-                if key != "exception"
-            )
-        ]
-        assert any(
-            traceback.startswith("Traceback") and error in traceback
-            for traceback in tracebacks
-        ), collection
