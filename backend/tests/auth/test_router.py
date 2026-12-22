@@ -164,11 +164,11 @@ def test_a_manual_refresh_without_a_ready_vault_answers_a_declared_problem(
     with TestClient(app, raise_server_exceptions=False) as client:
         response = client.post("/api/auth/refresh")
 
+    # The vault is locked until the server is started with its key: unavailable, not a bad answer.
+    assert response.status_code == 503
     assert response.headers["content-type"] == "application/problem+json"
     declared = app.openapi()["paths"]["/api/auth/refresh"]["post"]["responses"]
-    assert str(response.status_code) in declared
-    # Every route declares 500: it says that the server failed, not that the vault is locked.
-    assert response.status_code != 500
+    assert "503" in declared
 
 
 @pytest.mark.parametrize("master_key", [KEY], indirect=True)
