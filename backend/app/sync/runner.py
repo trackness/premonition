@@ -54,7 +54,7 @@ async def collect_due(
                 await collector(fpl, session_factory).collect(now)
             except Exception:
                 # Not raised, so that the run goes on to the next collection.
-                logger.exception(collection=collection.value)
+                logger.exception("collection failed", collection=collection.value)
                 failure = CollectorSnapshot(
                     name=collection,
                     status=CollectorStatus.FAILED,
