@@ -106,8 +106,8 @@ def _plan(
         snapshot = session.get(CollectorSnapshot, collection)
         if collection is Collection.LIVE_POINTS:
             return _plan_live_points(session, snapshot, now, ttl)
-        deadlines = session.scalars(select(Gameweek.deadline_time)).all()
-    ttl = ttl_at(now, deadlines, ttl, _DEADLINE_TTLS.get(collection, ttl))
+        deadlines = session.scalars(select(Gameweek.deadline_time))
+        ttl = ttl_at(now, deadlines, ttl, _DEADLINE_TTLS.get(collection, ttl))
     return _outlived(snapshot, now, ttl), now + ttl
 
 
