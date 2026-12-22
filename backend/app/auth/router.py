@@ -1,3 +1,5 @@
+from typing import Literal
+
 from fastapi import APIRouter, HTTPException
 from pydantic import AwareDatetime, BaseModel
 from sqlalchemy import select
@@ -17,6 +19,8 @@ class AuthStatus(BaseModel):
     vault_status: VaultStatus
     key_fingerprint: str | None
     entry_id: int | None
+    sign_in_status: Literal["NOT_SIGNED_IN"]
+    lapsed_at: AwareDatetime | None
 
 
 @router.get("/status")
@@ -26,6 +30,8 @@ def auth_status(vault: VaultDep, session: ReadSessionDep) -> AuthStatus:
         # The stored one: on a mismatch it names the key the data is encrypted under.
         key_fingerprint=session.scalar(select(VaultKey.key_fingerprint)),
         entry_id=session.scalar(select(FplCredential.entry_id)),
+        sign_in_status="NOT_SIGNED_IN",
+        lapsed_at=session.scalar(select(FplCredential.lapsed_at)),
     )
 
 
