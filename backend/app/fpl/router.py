@@ -54,6 +54,13 @@ def collection_state(session: Session, fetched_at: datetime | None) -> Collectio
     return "not_collected" if session.scalar(any_fetched) else "not_synced"
 
 
+def refresh_note(snapshot: CollectorSnapshot | None) -> str | None:
+    """The note on a collection whose `collector_snapshot` row is `snapshot`."""
+    if snapshot and snapshot.status in (CollectorStatus.FAILED, CollectorStatus.PAUSED):
+        return "The last refresh from FPL failed."
+    return None
+
+
 @router.get("/gameweeks")
 def list_gameweeks(
     session: ReadSessionDep, now: Annotated[datetime, Depends(current_time)]
@@ -77,8 +84,5 @@ def list_gameweeks(
             GAMEWEEKS_TTL,
             GAMEWEEKS_DEADLINE_TTL,
         ),
-        note="The last refresh from FPL failed."
-        if snapshot
-        and snapshot.status in (CollectorStatus.FAILED, CollectorStatus.PAUSED)
-        else None,
+        note=refresh_note(snapshot),
     )
