@@ -226,6 +226,7 @@ def test_gameweeks_are_not_collected_when_only_another_collection_has_been_fetch
         "items": [],
         "fetched_at": None,
         "stale": False,
+        "note": SomeNote(),
     }
 
 
