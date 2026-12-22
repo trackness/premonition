@@ -1,6 +1,6 @@
 import asyncio
-from collections.abc import AsyncIterator, Callable, Generator
-from contextlib import contextmanager, suppress
+from collections.abc import AsyncIterator, Callable
+from contextlib import suppress
 from datetime import datetime, timedelta
 from typing import Annotated, Literal, cast
 
@@ -72,17 +72,6 @@ def _token_answer(response: httpx2.Response) -> TokenAnswer | None:
         return TokenAnswer.model_validate_json(response.content)
     except ValidationError as error:
         raise httpx2.DecodingError("the token answer failed validation") from error
-
-
-@contextmanager
-def _updating_credential(
-    session_factory: sessionmaker[Session], now: datetime
-) -> Generator[FplCredential]:
-    """The stored credential, to change in one transaction that dates the update."""
-    with session_factory.begin() as session:
-        credential = session.get_one(FplCredential, 1)
-        yield credential
-        credential.updated_at = now
 
 
 async def get_refresh_lock() -> AsyncIterator[asyncio.Lock]:
@@ -166,21 +155,19 @@ async def _redeem(
     )
     answer = _token_answer(response)
 
-    def lapse() -> None:
-        with _updating_credential(session_factory, now) as stored:
-            stored.lapsed_at = now
-
-    if answer is None:
-        await run_in_threadpool(lapse)
-        raise SignInExpired
-    new_expires_at = now + timedelta(seconds=answer.expires_in)
-
     def store() -> None:
-        with _updating_credential(session_factory, now) as stored:
+        with session_factory.begin() as session:
+            stored = session.get_one(FplCredential, 1)
+            stored.updated_at = now
+            if answer is None:
+                stored.lapsed_at = now
+                return
             stored.access_token = vault.encrypt(answer.access_token)
             if answer.refresh_token is not None:
                 stored.refresh_token = vault.encrypt(answer.refresh_token)
-            stored.expires_at = new_expires_at
+            stored.expires_at = now + timedelta(seconds=answer.expires_in)
 
     await run_in_threadpool(store)
+    if answer is None:
+        raise SignInExpired
     return answer.access_token
