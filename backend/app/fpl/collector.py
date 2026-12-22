@@ -18,11 +18,13 @@ from app.db import Base
 from app.domain.rules.season_2026_27 import Chip, chip_half
 from app.fpl.client import FplClient
 from app.fpl.freshness import Collection, CurrentOrNext, current_and_next
+from app.fpl.leagues import selected_league_id
 from app.fpl.models import (
     Fixture,
     Gameweek,
     Player,
     PlayerPoints,
+    Rival,
     SetPieceNote,
     SquadSnapshot,
     SquadSource,
@@ -33,6 +35,9 @@ from app.sync.models import CollectorSnapshot, CollectorStatus
 MY_TEAM_URL = "https://fantasy.premierleague.com/api/my-team/{entry_id}/"
 PUBLIC_PICKS_URL = (
     "https://fantasy.premierleague.com/api/entry/{entry_id}/event/{gameweek_id}/picks/"
+)
+STANDINGS_URL = (
+    "https://fantasy.premierleague.com/api/leagues-classic/{league_id}/standings/"
 )
 BOOTSTRAP_STATIC_URL = "https://fantasy.premierleague.com/api/bootstrap-static/"
 FIXTURES_URL = "https://fantasy.premierleague.com/api/fixtures/"
@@ -349,10 +354,56 @@ class LeagueStandingsCollector:
     """Collects the top of the selected league as the user's rivals."""
 
     def __init__(self, fpl: FplClient, session_factory: sessionmaker[Session]) -> None:
-        pass
+        self._fpl = fpl
+        self._session_factory = session_factory
 
     async def collect(self, now: datetime) -> None:
-        pass
+        league_id = await run_in_threadpool(self._selected_league)
+        if league_id is None:
+            return
+        response = await self._fpl.get_with_retries(
+            STANDINGS_URL.format(league_id=league_id)
+        )
+        response.raise_for_status()
+        # The first page of the standings.
+        results = response.json()["standings"]["results"][:50]
+        await run_in_threadpool(self._store, league_id, results, now)
+
+    def _selected_league(self) -> int | None:
+        with self._session_factory() as session:
+            return selected_league_id(session)
+
+    def _store(
+        self, league_id: int, results: list[dict[str, Any]], now: datetime
+    ) -> None:
+        with self._session_factory.begin() as session:
+            # Another league can be selected while FPL answers.
+            if selected_league_id(session) != league_id:
+                return
+            of_league = Rival.league_id == league_id
+            listed = [result["entry"] for result in results]
+            session.execute(
+                delete(Rival).where(of_league, Rival.entry_id.not_in(listed))
+            )
+            stored = {
+                rival.entry_id: rival
+                for rival in session.scalars(select(Rival).where(of_league))
+            }
+            for result in results:
+                rival = stored.get(result["entry"]) or Rival(
+                    league_id=league_id,
+                    entry_id=result["entry"],
+                    pinned=False,
+                    chips_used=[],
+                )
+                rival.player_name = result["player_name"]
+                rival.entry_name = result["entry_name"]
+                rival.rank = result["rank"]
+                rival.total = result["total"]
+                rival.event_total = result["event_total"]
+                rival.fetched_at = now
+                session.add(rival)
+            _mark_collected(session, Collection.LEAGUE_STANDINGS, now)
 
 
 class SetPieceNotesCollector(_FplCollector):
