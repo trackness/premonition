@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Callable, Iterator
 from datetime import datetime
 from functools import partial
@@ -7,6 +8,7 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.auth.vault import Vault
 from app.db import Base
 from app.fpl.client import FplClient
 from app.fpl.freshness import Collection, current_and_next
@@ -170,6 +172,22 @@ class LivePointsCollector(_FplCollector):
             gameweeks = session.scalars(select(Gameweek)).all()
             player_ids = set(session.scalars(select(Player.id)))
         return dict(current_and_next(gameweeks, now)).get("current"), player_ids
+
+
+class MyTeamCollector:
+    """Collects the connected entry's pending squad from `my-team/{id}/`."""
+
+    def __init__(
+        self,
+        fpl: FplClient,
+        session_factory: sessionmaker[Session],
+        vault: Vault,
+        lock: asyncio.Lock,
+    ) -> None:
+        pass
+
+    async def collect(self, now: datetime) -> None:
+        pass
 
 
 class SetPieceNotesCollector(_FplCollector):

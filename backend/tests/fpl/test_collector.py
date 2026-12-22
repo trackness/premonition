@@ -1,18 +1,24 @@
 import copy
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 import httpx2
+import pytest
 from fastapi import APIRouter, Depends
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from app.auth.keep_alive import RefreshLockDep
+from app.auth.models import FplCredential
+from app.auth.vault import Vault, VaultDep
 from app.db import SessionFactoryDep
+from app.domain.rules.season_2026_27 import Chip
 from app.fpl.client import FplClientDep
 from app.fpl.collector import (
     BootstrapStaticCollector,
     FixturesCollector,
     LivePointsCollector,
+    MyTeamCollector,
     SetPieceNotesCollector,
     SignalCollector,
 )
@@ -23,6 +29,8 @@ from app.fpl.models import (
     Player,
     PlayerPoints,
     SetPieceNote,
+    SquadSnapshot,
+    SquadSource,
     Team,
 )
 from app.sync.models import CollectorSnapshot, CollectorStatus
@@ -517,6 +525,228 @@ def test_live_points_of_a_player_not_yet_stored_wait_for_bootstrap_static(
         second_time,
         CollectorStatus.OK,
     )
+
+
+@router.post("/test/collect/my-team")
+async def collect_my_team(
+    fpl: FplClientDep,
+    session_factory: SessionFactoryDep,
+    vault: VaultDep,
+    lock: RefreshLockDep,
+    now: Annotated[datetime, Depends(current_time)],
+) -> None:
+    collector: SignalCollector = MyTeamCollector(fpl, session_factory, vault, lock)
+    await collector.collect(now)
+
+
+MASTER_KEY = "k" * 32
+AUTHORITY = "https://account.premierleague.com/as"
+MY_TEAM_URL = "https://fantasy.premierleague.com/api/my-team/90000001/"
+
+
+@pytest.fixture
+def master_key(monkeypatch):
+    """The app starts under `MASTER_KEY`: request this before `app`."""
+    monkeypatch.setenv("PREMONITION_MASTER_KEY", MASTER_KEY)
+
+
+def connect(session_factory, expires_at: datetime) -> None:
+    """Store the sign-in of entry 90000001."""
+    vault = Vault.from_secrets([MASTER_KEY])
+    with session_factory.begin() as session:
+        session.add(
+            FplCredential(
+                id=1,
+                entry_id=90_000_001,
+                oidc_authority=AUTHORITY,
+                oidc_client_id="made-up-client",
+                access_token=vault.encrypt("made-up-access-token"),
+                refresh_token=vault.encrypt("made-up-refresh-token"),
+                expires_at=expires_at,
+                updated_at=datetime(2026, 12, 26, 2, 0, tzinfo=UTC),
+            )
+        )
+
+
+def in_picks(data: Any) -> list[dict[str, Any]]:
+    """What `data`, an answer of `my-team/{id}/`, says of the stored picks."""
+    return sorted(
+        (
+            {
+                "element": pick["element"],
+                "slot": pick["position"],
+                "purchase_price": pick["purchase_price"],
+                "selling_price": pick["selling_price"],
+                "is_captain": pick["is_captain"],
+                "is_vice_captain": pick["is_vice_captain"],
+            }
+            for pick in data["picks"]
+        ),
+        key=lambda pick: pick["slot"],
+    )
+
+
+def latest_squad(session_factory) -> SquadSnapshot | None:
+    query = select(SquadSnapshot).order_by(
+        SquadSnapshot.fetched_at.desc(), SquadSnapshot.id.desc()
+    )
+    with session_factory() as session:
+        return session.scalars(query.limit(1)).first()
+
+
+def test_my_team_is_stored_as_the_pending_squad_of_the_next_gameweek(
+    master_key, app, offline_fpl, fpl, session_factory
+):
+    base = fpl("my-team-90000001")
+
+    # The same squad, listed in another order, with a field more and one less.
+    same = copy.deepcopy(base)
+    same["picks"].reverse()
+    for pick in same["picks"]:
+        del pick["multiplier"]
+        pick["made_up_field"] = 1
+    same["transfers"]["made_up_field"] = 1
+    same["made_up_field"] = {}
+
+    captaincy = copy.deepcopy(base)
+    by_element = {pick["element"]: pick for pick in captaincy["picks"]}
+    by_element[90040].update(is_captain=False, is_vice_captain=True)
+    by_element[90401].update(is_captain=True, is_vice_captain=False)
+
+    transfer = copy.deepcopy(base)
+    sold = next(pick for pick in transfer["picks"] if pick["element"] == 90043)
+    sold.update(element=90131, purchase_price=48, selling_price=48)
+
+    # FPL leaves the limit empty, and a chip of a new kind is pending.
+    unlimited = copy.deepcopy(base)
+    unlimited["transfers"].update(limit=None, made=2)
+    for chip in unlimited["chips"]:
+        chip["is_pending"] = False
+    unlimited["chips"].append(
+        dict(
+            unlimited["chips"][2],
+            name="made-up-chip",
+            chip_type="made-up",
+            is_pending=True,
+        )
+    )
+
+    all_made = copy.deepcopy(base)
+    all_made["transfers"].update(limit=1, made=1)
+    for chip in all_made["chips"]:
+        del chip["is_pending"]
+
+    one_hit = copy.deepcopy(base)
+    one_hit["transfers"].update(limit=1, made=2)
+
+    offline_fpl.answer(
+        MY_TEAM_URL,
+        *(
+            httpx2.Response(200, json=data)
+            for data in (
+                base,
+                same,
+                captaincy,
+                transfer,
+                unlimited,
+                all_made,
+                one_hit,
+            )
+        ),
+        httpx2.Response(
+            403, json={"detail": "Authentication credentials were not provided."}
+        ),
+        httpx2.Response(401, json={"detail": "Invalid token."}),
+    )
+    offline_fpl.answer(
+        f"{AUTHORITY}/token",
+        httpx2.Response(
+            200,
+            json={
+                "access_token": "made-up-next-access-token",
+                "token_type": "Bearer",
+                "expires_in": 28800,
+                "refresh_token": "made-up-next-refresh-token",
+            },
+        ),
+        method="POST",
+    )
+    # Gameweek 17's deadline is at 11:00. FPL's flags, as stored, call 17 next
+    # throughout.
+    first_time = datetime(2026, 12, 26, 10, 0, tzinfo=UTC)
+    now = first_time
+    app.dependency_overrides[current_time] = lambda: now
+    app.include_router(router)
+    # The token is due for a refresh at the first collection.
+    connect(session_factory, first_time + timedelta(minutes=10))
+
+    with TestClient(app) as client:
+        # The squad refers to the gameweeks.
+        client.post("/test/collect/bootstrap-static").raise_for_status()
+
+        def collect_at(time: datetime) -> SquadSnapshot:
+            nonlocal now
+            now = time
+            client.post("/test/collect/my-team").raise_for_status()
+            squad = latest_squad(session_factory)
+            assert squad is not None
+            assert squad.fetched_at == time
+            assert collected(session_factory, "my-team") == (time, CollectorStatus.OK)
+            return squad
+
+        first = collect_at(first_time)
+        sent = [r for r in offline_fpl.requests if str(r.url) == MY_TEAM_URL]
+        assert sent[-1].headers["X-Api-Authorization"] == (
+            "Bearer made-up-next-access-token"
+        )
+        assert (first.source, first.entry_id, first.gameweek_id) == (
+            SquadSource.MY_TEAM,
+            90_000_001,
+            17,
+        )
+        assert (first.bank, first.free_transfers) == (27, 2)
+        assert first.active_chip == Chip.BENCH_BOOST
+        assert sorted(first.picks, key=lambda pick: pick["slot"]) == in_picks(base)
+        # The chips of each half that are not yet played. The pending one is left open.
+        assert first.chips is not None
+        assert set(first.chips) == {"1", "2"}
+        assert set(first.chips["1"]) - {"bboost"} == {"freehit"}
+        assert set(first.chips["2"]) == {"wildcard", "freehit", "bboost", "3xc"}
+        assert 0 < len(first.state_hash) <= 64
+
+        again = collect_at(datetime(2026, 12, 26, 10, 30, tzinfo=UTC))
+        assert again.state_hash == first.state_hash
+        recaptained = collect_at(datetime(2026, 12, 26, 10, 40, tzinfo=UTC))
+        assert recaptained.state_hash != first.state_hash
+        traded = collect_at(datetime(2026, 12, 26, 10, 59, 59, tzinfo=UTC))
+        assert traded.state_hash not in {first.state_hash, recaptained.state_hash}
+        assert traded.gameweek_id == 17
+
+        unknown = collect_at(datetime(2026, 12, 26, 11, 0, tzinfo=UTC))
+        assert unknown.gameweek_id == 18
+        assert unknown.free_transfers is None
+        assert unknown.active_chip is None
+
+        spent = collect_at(datetime(2026, 12, 26, 11, 5, tzinfo=UTC))
+        assert spent.free_transfers == 0
+        assert spent.active_chip is None
+
+        hit_time = datetime(2026, 12, 26, 11, 10, tzinfo=UTC)
+        assert collect_at(hit_time).free_transfers == 0
+
+        def stored() -> tuple[Any, ...]:
+            with session_factory() as session:
+                squads = session.execute(
+                    select(SquadSnapshot.__table__).order_by(SquadSnapshot.id)
+                ).all()
+                sign_in = session.execute(select(FplCredential.__table__)).all()
+            return squads, sign_in, collected(session_factory, "my-team")
+
+        before = stored()
+        now = datetime(2026, 12, 26, 11, 15, tzinfo=UTC)
+        for _ in (403, 401):
+            assert client.post("/test/collect/my-team").status_code == 502
+            assert stored() == before
 
 
 @router.post("/test/collect/set-piece-notes")

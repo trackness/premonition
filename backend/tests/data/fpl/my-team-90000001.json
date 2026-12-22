@@ -1,0 +1,30 @@
+{
+  "picks": [
+    {"element": 90001, "position": 1, "selling_price": 61, "purchase_price": 60, "multiplier": 1, "is_captain": false, "is_vice_captain": false},
+    {"element": 90030, "position": 2, "selling_price": 45, "purchase_price": 45, "multiplier": 1, "is_captain": false, "is_vice_captain": false},
+    {"element": 90084, "position": 3, "selling_price": 52, "purchase_price": 50, "multiplier": 1, "is_captain": false, "is_vice_captain": false},
+    {"element": 90113, "position": 4, "selling_price": 43, "purchase_price": 45, "multiplier": 1, "is_captain": false, "is_vice_captain": false},
+    {"element": 90040, "position": 5, "selling_price": 77, "purchase_price": 75, "multiplier": 2, "is_captain": true, "is_vice_captain": false},
+    {"element": 90042, "position": 6, "selling_price": 52, "purchase_price": 51, "multiplier": 1, "is_captain": false, "is_vice_captain": false},
+    {"element": 90155, "position": 7, "selling_price": 68, "purchase_price": 70, "multiplier": 1, "is_captain": false, "is_vice_captain": false},
+    {"element": 90043, "position": 8, "selling_price": 55, "purchase_price": 54, "multiplier": 1, "is_captain": false, "is_vice_captain": false},
+    {"element": 90240, "position": 9, "selling_price": 50, "purchase_price": 50, "multiplier": 1, "is_captain": false, "is_vice_captain": false},
+    {"element": 90167, "position": 10, "selling_price": 52, "purchase_price": 51, "multiplier": 1, "is_captain": false, "is_vice_captain": false},
+    {"element": 90401, "position": 11, "selling_price": 70, "purchase_price": 70, "multiplier": 1, "is_captain": false, "is_vice_captain": true},
+    {"element": 90029, "position": 12, "selling_price": 45, "purchase_price": 45, "multiplier": 1, "is_captain": false, "is_vice_captain": false},
+    {"element": 90021, "position": 13, "selling_price": 47, "purchase_price": 46, "multiplier": 1, "is_captain": false, "is_vice_captain": false},
+    {"element": 90032, "position": 14, "selling_price": 43, "purchase_price": 44, "multiplier": 1, "is_captain": false, "is_vice_captain": false},
+    {"element": 90091, "position": 15, "selling_price": 45, "purchase_price": 45, "multiplier": 1, "is_captain": false, "is_vice_captain": false}
+  ],
+  "chips": [
+    {"name": "wildcard", "number": 1, "start_event": 2, "stop_event": 19, "chip_type": "transfer", "status_for_entry": "played", "played_by_entry": [3], "is_pending": false},
+    {"name": "freehit", "number": 1, "start_event": 2, "stop_event": 19, "chip_type": "transfer", "status_for_entry": "available", "played_by_entry": [], "is_pending": false},
+    {"name": "bboost", "number": 1, "start_event": 1, "stop_event": 19, "chip_type": "team", "status_for_entry": "available", "played_by_entry": [], "is_pending": true},
+    {"name": "3xc", "number": 1, "start_event": 1, "stop_event": 19, "chip_type": "team", "status_for_entry": "played", "played_by_entry": [16], "is_pending": false},
+    {"name": "wildcard", "number": 1, "start_event": 20, "stop_event": 38, "chip_type": "transfer", "status_for_entry": "unavailable", "played_by_entry": [], "is_pending": false},
+    {"name": "freehit", "number": 1, "start_event": 20, "stop_event": 38, "chip_type": "transfer", "status_for_entry": "unavailable", "played_by_entry": [], "is_pending": false},
+    {"name": "bboost", "number": 1, "start_event": 20, "stop_event": 38, "chip_type": "team", "status_for_entry": "unavailable", "played_by_entry": [], "is_pending": false},
+    {"name": "3xc", "number": 1, "start_event": 20, "stop_event": 38, "chip_type": "team", "status_for_entry": "unavailable", "played_by_entry": [], "is_pending": false}
+  ],
+  "transfers": {"limit": 3, "made": 1, "bank": 27}
+}
