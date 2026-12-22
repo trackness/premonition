@@ -2,8 +2,8 @@ from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
-# How close to a deadline, before or after it, the shorter TTL applies.
-DEADLINE_WINDOW = timedelta(hours=3)
+# How long before a deadline, and until it, the shorter TTL applies.
+DEADLINE_WINDOW = timedelta(hours=2)
 
 
 class Collection(StrEnum):
@@ -32,9 +32,9 @@ def is_stale(
 ) -> bool:
     """Whether data fetched at `fetched_at` has outlived its TTL at `now`.
 
-    The TTL is `deadline_ttl` while one of `deadlines` is within `DEADLINE_WINDOW`
-    of `now`, before or after it, and `ttl` otherwise.
+    The TTL is `deadline_ttl` from `DEADLINE_WINDOW` before one of `deadlines` until
+    it, and `ttl` otherwise.
     """
-    if any(abs(deadline - now) <= DEADLINE_WINDOW for deadline in deadlines):
+    if any(now <= deadline <= now + DEADLINE_WINDOW for deadline in deadlines):
         ttl = deadline_ttl
     return now - fetched_at > ttl
