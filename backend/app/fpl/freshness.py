@@ -28,9 +28,12 @@ class HasDeadline(Protocol):
     deadline_time: datetime
 
 
+CurrentOrNext = Literal["current", "next"]
+
+
 def current_and_next[Gameweek: HasDeadline](
     gameweeks: Sequence[Gameweek], now: datetime
-) -> list[tuple[Literal["current", "next"], Gameweek]]:
+) -> list[tuple[CurrentOrNext, Gameweek]]:
     """The current and the next of `gameweeks` at `now`, chosen by their deadlines.
 
     The current one is the last whose deadline has come, and the next one the first

@@ -8,7 +8,13 @@ from sqlalchemy.orm import Session
 
 from app.db import ReadSessionDep
 from app.domain.rules.season_2026_27 import GameweekStatus, gameweek_status
-from app.fpl.freshness import Collection, current_and_next, current_time, is_stale
+from app.fpl.freshness import (
+    Collection,
+    CurrentOrNext,
+    current_and_next,
+    current_time,
+    is_stale,
+)
 from app.fpl.models import Gameweek
 from app.sync.models import CollectorSnapshot, CollectorStatus
 
@@ -34,7 +40,7 @@ class GameweekOut(BaseModel):
 
 
 class CurrentOrNextGameweekOut(GameweekOut):
-    which: Literal["current", "next"]
+    which: CurrentOrNext
 
 
 CollectionState = Literal["not_synced", "not_collected", "ok"]
