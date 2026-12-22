@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from unittest.mock import ANY
 
 from app.fpl.models import Gameweek
 
@@ -6,7 +7,12 @@ from app.fpl.models import Gameweek
 def test_gameweeks_are_empty_before_the_first_sync(client):
     response = client.get("/api/fpl/gameweeks")
     assert response.status_code == 200
-    assert response.json() == []
+    assert response.json() == {
+        "state": "not_synced",
+        "items": [],
+        "fetched_at": None,
+        "stale": ANY,
+    }
 
 
 def test_gameweeks_report_provisional_until_data_is_checked(client, session_factory):
