@@ -15,6 +15,7 @@ from app.fpl.collector import (
     SetPieceNotesCollector,
 )
 from app.fpl.freshness import (
+    GAMEWEEKS_DEADLINE_TTL,
     GAMEWEEKS_TTL,
     LIVE_POINTS_IDLE_TTL,
     LIVE_POINTS_TTL,
@@ -22,6 +23,7 @@ from app.fpl.freshness import (
     Collection,
     current_and_next,
     is_stale,
+    ttl_at,
 )
 from app.fpl.models import Fixture, Gameweek
 from app.sync.models import CollectorSnapshot, CollectorStatus
@@ -37,6 +39,12 @@ _COLLECTORS = (
     (Collection.SET_PIECE_NOTES, SetPieceNotesCollector, SET_PIECE_NOTES_TTL),
     (Collection.LIVE_POINTS, LivePointsCollector, LIVE_POINTS_IDLE_TTL),
 )
+
+# Shorter before a deadline. A collection not named here keeps its TTL then.
+_DEADLINE_TTLS = {
+    Collection.BOOTSTRAP_STATIC: GAMEWEEKS_DEADLINE_TTL,
+    Collection.FIXTURES: GAMEWEEKS_DEADLINE_TTL,
+}
 
 
 def _match_in_play(session: Session, gameweek_id: int, now: datetime) -> bool:
@@ -98,6 +106,8 @@ def _plan(
         snapshot = session.get(CollectorSnapshot, collection)
         if collection is Collection.LIVE_POINTS:
             return _plan_live_points(session, snapshot, now, ttl)
+        deadlines = session.scalars(select(Gameweek.deadline_time))
+        ttl = ttl_at(now, deadlines, ttl, _DEADLINE_TTLS.get(collection, ttl))
     return _outlived(snapshot, now, ttl), now + ttl
 
 
