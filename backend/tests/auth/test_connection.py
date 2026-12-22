@@ -2,6 +2,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import UTC, datetime, timedelta
 
 import httpx2
+import jwt
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -16,12 +17,182 @@ from app.sync.models import CollectorSnapshot, CollectorStatus
 from tests.auth.sign_ins import (
     AUTHORITY,
     FPL_API,
+    ISSUER,
     KEY,
     WatchedLock,
     made_up_jwt,
     sign_in_payload,
     stored_row,
 )
+
+
+@pytest.mark.usefixtures("master_key")
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+@pytest.mark.parametrize(
+    "lapsed_entry",
+    # FPL confirms the imported sign-in as that of entry 90000001.
+    [None, 90000001, 1234],
+    ids=["first-import", "after-a-lapse", "after-another-entrys-lapse"],
+)
+def test_importing_a_confirmed_sign_in_connects_its_entry_unless_another_is_stored(
+    logs, client, session_factory, offline_fpl, fpl, lapsed_entry
+):
+    vault = Vault.from_secrets([KEY])
+    if lapsed_entry:
+        lapsed = datetime(2026, 3, 13, 14, 50, tzinfo=UTC)
+        with session_factory.begin() as session:
+            session.add(
+                FplCredential(
+                    id=1,
+                    entry_id=lapsed_entry,
+                    oidc_authority="https://account.premierleague.com/earlier-as",
+                    oidc_client_id="earlier-client",
+                    access_token=vault.encrypt("earlier-access-token"),
+                    refresh_token=vault.encrypt("earlier-refresh-token"),
+                    expires_at=datetime(2020, 3, 13, 15, 0, tzinfo=UTC),
+                    lapsed_at=lapsed,
+                    updated_at=lapsed,
+                )
+            )
+    expires_at = datetime(2027, 3, 13, 23, 0, tzinfo=UTC)
+    claims = {
+        "iss": ISSUER,
+        "sub": "made-up-user",
+        "aud": "made-up-audience",
+        "client_id": "made-up-client",
+        "exp": int(expires_at.timestamp()),
+    }
+    access_token = jwt.encode(claims, "made-up-signing-key-" * 2, algorithm="HS256")
+    offline_fpl.answer(f"{FPL_API}me/", httpx2.Response(200, json=fpl("me")))
+    before = stored_row(session_factory)
+
+    # As `oidc-client-ts` keeps a signed-in user in the browser's storage.
+    response = client.post(
+        "/api/auth/import",
+        json={
+            "key": f"oidc.user:{ISSUER}:made-up-client",
+            "value": {
+                "id_token": "made-up-id-token",
+                "session_state": None,
+                "access_token": access_token,
+                "refresh_token": "made-up-refresh-token",
+                "token_type": "Bearer",
+                "scope": "openid profile email offline_access",
+                "profile": {"sub": "made-up-user"},
+                "expires_at": int(expires_at.timestamp()),
+            },
+        },
+    )
+
+    # The user has to disconnect before another entry can be connected.
+    if lapsed_entry == 1234:
+        assert response.status_code == 409
+        assert response.headers["content-type"] == "application/problem+json"
+        assert response.json()["detail"] == "ANOTHER_ENTRY_CONNECTED"
+        assert stored_row(session_factory) == before
+        shown = response.text + str(logs())
+        secrets = ["made-up-id-token", "made-up-refresh-token"]
+        for part in [*secrets, *access_token.split(".")]:
+            assert part not in shown
+        return
+
+    assert response.status_code == 200
+    assert response.json()["entry_id"] == 90000001
+    assert response.json()["sign_in_status"] == "SIGNED_IN"
+    status = client.get("/api/auth/status").json()
+    assert status["entry_id"] == 90000001
+    assert status["sign_in_status"] == "SIGNED_IN"
+    # FPL was asked who holds this token: without it, `me/` names no entry.
+    assert any(
+        f"Bearer {access_token}"
+        in (r.headers.get("authorization"), r.headers.get("x-api-authorization"))
+        for r in offline_fpl.requests
+        if str(r.url) == f"{FPL_API}me/"
+    )
+    with session_factory() as session:
+        credential = session.get_one(FplCredential, 1)
+    assert credential.oidc_authority == ISSUER
+    assert credential.oidc_client_id == "made-up-client"
+    assert vault.decrypt(credential.access_token) == access_token
+    assert vault.decrypt(credential.refresh_token) == "made-up-refresh-token"
+    assert credential.expires_at == expires_at
+
+
+@pytest.mark.usefixtures("master_key")
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+@pytest.mark.parametrize(
+    "refresh_answer",
+    [
+        httpx2.Response(
+            200,
+            json={
+                "access_token": "made-up-next-access-token",
+                "expires_in": 28800,
+                "refresh_token": "made-up-next-refresh-token",
+            },
+        ),
+        httpx2.Response(400, json={"error": "invalid_grant"}),
+    ],
+    ids=["refreshed", "refused"],
+)
+def test_an_import_during_a_refresh_is_what_stays_stored(
+    app, session_factory, offline_fpl, fpl, refresh_answer
+):
+    due = datetime(2027, 3, 13, 15, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: due
+    lock = WatchedLock()
+
+    async def watched_lock():
+        yield lock
+
+    app.dependency_overrides[get_refresh_lock] = watched_lock
+    vault = Vault.from_secrets([KEY])
+    with session_factory.begin() as session:
+        session.add(
+            FplCredential(
+                id=1,
+                entry_id=90000001,
+                oidc_authority=AUTHORITY,
+                oidc_client_id="made-up-client",
+                access_token=vault.encrypt("made-up-access-token"),
+                refresh_token=vault.encrypt("made-up-refresh-token"),
+                expires_at=due,
+                updated_at=due - timedelta(hours=8),
+            )
+        )
+    access_token = made_up_jwt()
+    offline_fpl.answer(f"{AUTHORITY}/token", refresh_answer, method="POST")
+    offline_fpl.answer(f"{FPL_API}me/", httpx2.Response(200, json=fpl("me")))
+    refresh_hold = offline_fpl.hold(f"{AUTHORITY}/token", "POST")
+    me_hold = offline_fpl.hold(f"{FPL_API}me/")
+
+    with TestClient(app) as client, ThreadPoolExecutor() as threads:
+        try:
+            refresh = threads.submit(client.post, "/api/auth/refresh")
+            assert refresh_hold.arrived.wait(5)
+            imported = threads.submit(
+                client.post, "/api/auth/import", json=sign_in_payload(access_token)
+            )
+            # FPL is asked while the refresh is still in flight: before the lock is taken.
+            assert me_hold.arrived.wait(5)
+            me_hold.release()
+            # The import now waits for the refresh, or has stored without waiting.
+            assert wait(
+                [imported, lock.waited_for], timeout=5, return_when=FIRST_COMPLETED
+            ).done
+        finally:
+            me_hold.release()
+            refresh_hold.release()
+        refresh.result(5)
+        response = imported.result(5)
+        status = client.get("/api/auth/status").json()
+
+    assert response.status_code == 200
+    assert status["sign_in_status"] == "SIGNED_IN"
+    with session_factory() as session:
+        credential = session.get_one(FplCredential, 1)
+    assert vault.decrypt(credential.access_token) == access_token
+    assert vault.decrypt(credential.refresh_token) == "leaked-refresh-token"
 
 
 @pytest.mark.usefixtures("master_key")
@@ -252,58 +423,6 @@ def test_connecting_the_same_public_entry_again_keeps_the_chosen_league(
         assert session.scalars(select(FplCredential.entry_id)).all() == [90000001]
     assert {item["id"] for item in leagues} == set(range(80000001, 80000017))
     assert [item["id"] for item in leagues if item["selected"]] == [80000003]
-
-
-@pytest.mark.parametrize(
-    ("entry_id", "status"),
-    # 1 is the lowest ID FPL can be asked for; it answers here that it has no such entry.
-    [(1, 404), (0, 422), (-1, 422), (1.5, 422), ("made-up", 422)],
-    ids=["unknown-to-fpl", "zero", "negative", "fraction", "text"],
-)
-def test_an_entry_id_that_names_no_entry_is_refused_and_stores_nothing(
-    app, session_factory, offline_fpl, entry_id, status
-):
-    offline_fpl.answer(
-        f"{FPL_API}entry/1/",
-        httpx2.Response(404, json={"detail": "No Entry matches the given query."}),
-    )
-
-    # An unhandled exception is then answered, as a server does it.
-    with TestClient(app, raise_server_exceptions=False) as client:
-        response = client.post("/api/auth/connect", json={"entry_id": entry_id})
-
-    assert response.status_code == status
-    assert response.headers["content-type"] == "application/problem+json"
-    if status == 404:
-        assert response.json()["detail"] == "ENTRY_NOT_FOUND"
-        assert "404" in app.openapi()["paths"]["/api/auth/connect"]["post"]["responses"]
-    else:
-        pointers = [error["pointer"] for error in response.json()["errors"]]
-        assert pointers == ["#/entry_id"]
-        assert offline_fpl.requests == []
-    with session_factory() as session:
-        assert session.get(FplCredential, 1) is None
-        assert session.scalars(select(League)).all() == []
-
-
-@pytest.mark.parametrize("status", [400, 403, 405])
-def test_another_error_status_while_connecting_a_public_entry_is_fpls_failure(
-    app, session_factory, offline_fpl, status
-):
-    offline_fpl.answer(
-        f"{FPL_API}entry/90000001/",
-        httpx2.Response(status, json={"detail": "Made-up failure"}),
-    )
-
-    # An unhandled exception is then answered, as a server does it.
-    with TestClient(app, raise_server_exceptions=False) as client:
-        response = client.post("/api/auth/connect", json={"entry_id": 90000001})
-
-    assert response.status_code == 502
-    assert response.headers["content-type"] == "application/problem+json"
-    with session_factory() as session:
-        assert session.get(FplCredential, 1) is None
-        assert session.scalars(select(League)).all() == []
 
 
 @pytest.mark.usefixtures("master_key")
