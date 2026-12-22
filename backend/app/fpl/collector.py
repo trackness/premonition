@@ -428,11 +428,14 @@ class MyTeamCollector(_FplCollector):
 
     async def _read_public_picks(
         self, entry_id: int, gameweek_id: int
-    ) -> list[dict[str, Any]]:
-        """What is stored of the public picks of `entry_id` in gameweek `gameweek_id`."""
+    ) -> list[dict[str, Any]] | None:
+        """What is stored of the public picks of `entry_id` in gameweek `gameweek_id`.
+
+        `None` if the entry did not play that gameweek.
+        """
         url = PUBLIC_PICKS_URL.format(entry_id=entry_id, gameweek_id=gameweek_id)
-        data = await self._read_json(url)
-        return _squad_picks(data["picks"])
+        data = await self._read_json_if_any(url)
+        return None if data is None else _squad_picks(data["picks"])
 
     def _read_stored(
         self, now: datetime, signed_in: bool
