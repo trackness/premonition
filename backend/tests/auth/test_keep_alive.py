@@ -1,6 +1,6 @@
 import threading
 from collections.abc import Callable, Generator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from queue import Queue
@@ -19,6 +19,7 @@ from app.auth.keep_alive import (
     RefreshLockDep,
     SignInExpired,
     get_access_token,
+    get_refresh_lock,
 )
 from app.auth.models import FplCredential, VaultKey
 from app.auth.vault import Vault, VaultDep, VaultUnavailable, key_fingerprint
@@ -28,6 +29,7 @@ from app.fpl.freshness import NowDep, current_time, get_clock
 from app.leagues.models import League, LeagueType
 from app.scheduler.lifespan import get_scheduler
 from app.settings import get_settings
+from tests.auth.sign_ins import WatchedLock
 
 KEY = "k" * 32
 AUTHORITY = "https://account.premierleague.com/as"
@@ -386,8 +388,13 @@ FIVE_MINUTES = timedelta(minutes=5)
 
 
 @contextmanager
-def running_five_minute_jobs(app: FastAPI) -> Generator[Callable[[], None]]:
-    """The started application, as a function that runs the jobs due every 5 minutes."""
+def running_five_minute_jobs(
+    app: FastAPI, clients: list[TestClient] | None = None
+) -> Generator[Callable[[], None]]:
+    """The started application, as a function that runs the jobs due every 5 minutes.
+
+    The application's client is added to `clients`.
+    """
     schedulers: list[AsyncIOScheduler] = []
     finished = Queue()
 
@@ -403,8 +410,10 @@ def running_five_minute_jobs(app: FastAPI) -> Generator[Callable[[], None]]:
 
     app.dependency_overrides[get_scheduler] = kept_scheduler
     before = datetime.now(UTC)
-    with TestClient(app):
+    with TestClient(app) as client:
         after = datetime.now(UTC)
+        if clients is not None:
+            clients.append(client)
         (scheduler,) = schedulers
         jobs = [job for job in scheduler.get_jobs() if interval(job) == FIVE_MINUTES]
         assert jobs
@@ -420,6 +429,68 @@ def running_five_minute_jobs(app: FastAPI) -> Generator[Callable[[], None]]:
                 assert finished.get(timeout=10).exception is None
 
         yield run
+
+
+def test_a_manual_refresh_during_that_of_the_job_waits_for_its_tokens(
+    master_key, app, session_factory, offline_fpl
+):
+    now = datetime(2027, 3, 13, 15, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: now
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+    lock = WatchedLock()
+
+    async def watched_lock():
+        yield lock
+
+    app.dependency_overrides[get_refresh_lock] = watched_lock
+    vault = Vault.from_secrets([KEY])
+    with session_factory.begin() as session:
+        session.add(
+            FplCredential(
+                id=1,
+                entry_id=1234,
+                oidc_authority=AUTHORITY,
+                oidc_client_id="made-up-client",
+                access_token=vault.encrypt("made-up-access-token"),
+                refresh_token=vault.encrypt("made-up-refresh-token"),
+                expires_at=now + timedelta(minutes=5),
+                updated_at=now - timedelta(hours=8),
+            )
+        )
+    url = f"{AUTHORITY}/token"
+    # A refresh token is good for one use: redeeming it again is refused.
+    offline_fpl.answer(url, TOKENS, REFUSAL, method="POST")
+    held = offline_fpl.hold(url, "POST")
+
+    clients: list[TestClient] = []
+    with (
+        running_five_minute_jobs(app, clients) as run,
+        ThreadPoolExecutor() as threads,
+    ):
+        try:
+            scheduled = threads.submit(run)
+            assert held.arrived.wait(5)
+            # FPL answers any later request at once.
+            offline_fpl.hold(url, "POST").release()
+            manual = threads.submit(clients[0].post, "/api/auth/refresh")
+            # It now waits for the job, or has been answered without waiting.
+            assert wait(
+                [manual, lock.waited_for], timeout=5, return_when=FIRST_COMPLETED
+            ).done
+        finally:
+            held.release()
+        scheduled.result(10)
+        response = manual.result(5)
+
+    assert response.status_code == 200
+    assert datetime.fromisoformat(response.json()["expires_at"]) == (
+        now + timedelta(seconds=28800)
+    )
+    assert len(offline_fpl.requests) == 1
+    with session_factory() as session:
+        credential = session.get_one(FplCredential, 1)
+    assert credential.lapsed_at is None
+    assert vault.decrypt(credential.refresh_token) == "made-up-next-refresh-token"
 
 
 # What the body of a failing answer repeats, which must go no further.
