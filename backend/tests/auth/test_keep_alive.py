@@ -20,9 +20,8 @@ from app.auth.models import FplCredential
 from app.auth.vault import Vault, VaultDep, VaultUnavailable
 from app.db import SessionFactoryDep
 from app.fpl.client import FplClientDep
-from app.fpl.freshness import current_time
+from app.fpl.freshness import NowDep, current_time
 from app.fpl.models import League, LeagueType
-from app.fpl.router import NowDep
 from app.settings import get_settings
 
 KEY = "k" * 32
