@@ -33,7 +33,7 @@ class Refreshed(BaseModel):
     expires_at: AwareDatetime
 
 
-@router.post("/refresh", responses=error_responses(502, 503, 504))
+@router.post("/refresh", responses=error_responses(502, 504))
 async def refresh_tokens(
     fpl: FplClientDep,
     session_factory: SessionFactoryDep,
@@ -41,6 +41,6 @@ async def refresh_tokens(
     now: NowDep,
 ) -> Refreshed:
     if vault.status is not VaultStatus.READY:
-        raise HTTPException(503)
+        raise HTTPException(502)
     expires_at = await refresh_if_due(fpl, session_factory, vault, now)
     return Refreshed(expires_at=expires_at)
