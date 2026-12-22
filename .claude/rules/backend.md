@@ -28,8 +28,8 @@ paths:
 - `backend/app/solver/worker.py` runs in a `spawn` process pool and never imports FastAPI or SQLAlchemy.
 - Money is an integer number of tenths (`£10.5m` is `105`). Datetimes are timezone-aware UTC.
 - Tests mirror the code they test: `backend/app/<path>/<module>.py` is tested in `backend/tests/<path>/test_<module>.py`. Checks of the whole project stay in `backend/tests/`. A test file is split only when its module is.
-- FPL test data starts from the recorded responses in `backend/tests/data/fpl/`, which keep every field FPL sends, cut to three players a team, with made-up managers. Tests get them only through the `fpl` fixture in `backend/tests/conftest.py`, which also makes up the clubs, players, leagues and entries: `fpl("entry-90000001")`. A test changes only the fields it is about.
-- Tests use a `tmp_path` SQLite database. They never touch `backend/data/app.db` or open a TCP port.
+- `backend/tests/data/fpl/` holds FPL's recorded answers, with every field FPL sends, cut to three players a team, and answers made up from the fields that are known: `me`, `my-team` and the picks. A test reads them only with the `fpl` fixture in `backend/tests/conftest.py`, which replaces the clubs, players, leagues and entries of the recorded ones with made-up ones (`fpl("entry-90000001")`), and changes only the fields it is about. In `app`, `offline_fpl` stands in for FPL: it serves the recorded answers and what a test adds with `offline_fpl.answer(...)`.
+- Tests use a `tmp_path` SQLite database and never touch `backend/data/app.db`. They call no host but this one, and a server they start listens on a free port (port 0), as `start_server` does, never on a fixed one.
 
 ## Telemetry
 
