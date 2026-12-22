@@ -160,6 +160,9 @@ async def connect_public_entry(
     leagues = await fetch_entry_leagues(fpl, entry_id)
 
     def public(session: Session) -> FplCredential:
+        stored = stored_credential(session)
+        if stored.entry_id != entry_id:
+            _forget_previous_entry(session, stored)
         return FplCredential(id=1, entry_id=entry_id, updated_at=now)
 
     return await _store_connection(session_factory, lock, now, leagues, public)
