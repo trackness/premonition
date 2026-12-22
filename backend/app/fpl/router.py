@@ -43,7 +43,7 @@ def list_gameweeks(session: ReadSessionDep) -> CollectedOut[GameweekOut]:
         state="ok" if fetched_at else "not_synced",
         items=[
             GameweekOut.model_validate(gameweek)
-            for gameweek in session.scalars(select(Gameweek).order_by(Gameweek.id))
+            for gameweek in session.scalars(select(Gameweek))
         ],
         fetched_at=fetched_at,
         stale=False,
