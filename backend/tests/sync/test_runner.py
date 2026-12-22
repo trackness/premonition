@@ -1801,6 +1801,44 @@ def test_a_sync_asks_for_the_page_of_the_entry_once_for_its_leagues_and_its_plac
             now += timedelta(hours=1, minutes=1)
 
 
+def test_missing_picks_of_an_entry_that_played_the_gameweek_are_a_failure(
+    app, session_factory, offline_fpl, fpl
+):
+    # After gameweek 16's deadline, and days before the next one.
+    now = datetime(2026, 12, 23, 9, tzinfo=UTC)
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+    page = FPL_API + "entry/90000001/"
+    picks = page + "event/16/picks/"
+    # Gameweek 16 is the first one of the entry.
+    offline_fpl.answer(
+        page,
+        httpx2.Response(200, json=fpl("entry-90000001") | {"started_event": 16}),
+    )
+    offline_fpl.answer(picks, httpx2.Response(404, json={"detail": "Not found."}))
+    with session_factory.begin() as session:
+        session.add(FplCredential(id=1, entry_id=90_000_001, updated_at=now))
+
+    def team() -> tuple[str, datetime | None]:
+        with session_factory() as session:
+            row = session.get_one(CollectorSnapshot, "my-team")
+            return row.status, row.fetched_at
+
+    with running(app) as run:
+        run()
+        assert team() == ("failed", None)
+        # The page that gave the leagues also says when the entry started.
+        requested = [str(request.url) for request in offline_fpl.requests]
+        assert requested.count(page) == 1
+
+        # The next check asks again.
+        offline_fpl.answer(
+            picks, httpx2.Response(200, json=fpl("entry-90000001-event-16-picks"))
+        )
+        now += timedelta(minutes=1)
+        run()
+        assert team() == ("ok", now)
+
+
 @pytest.mark.parametrize(
     ("answer", "recorded"),
     [
