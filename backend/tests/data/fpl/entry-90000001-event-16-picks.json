@@ -1,0 +1,36 @@
+{
+  "active_chip": "3xc",
+  "automatic_subs": [],
+  "entry_history": {
+    "event": 16,
+    "points": 111,
+    "total_points": 962,
+    "rank": 61204,
+    "rank_sort": 61204,
+    "overall_rank": 673705,
+    "percentile_rank": 1,
+    "overall_rank_percentage": "6",
+    "bank": 29,
+    "value": 1022,
+    "event_transfers": 0,
+    "event_transfers_cost": 0,
+    "points_on_bench": 6
+  },
+  "picks": [
+    {"element": 90001, "position": 1, "multiplier": 1, "is_captain": false, "is_vice_captain": false, "element_type": 1},
+    {"element": 90030, "position": 2, "multiplier": 1, "is_captain": false, "is_vice_captain": false, "element_type": 2},
+    {"element": 90084, "position": 3, "multiplier": 1, "is_captain": false, "is_vice_captain": false, "element_type": 2},
+    {"element": 90113, "position": 4, "multiplier": 1, "is_captain": false, "is_vice_captain": false, "element_type": 2},
+    {"element": 90040, "position": 5, "multiplier": 3, "is_captain": true, "is_vice_captain": false, "element_type": 3},
+    {"element": 90042, "position": 6, "multiplier": 1, "is_captain": false, "is_vice_captain": false, "element_type": 3},
+    {"element": 90155, "position": 7, "multiplier": 1, "is_captain": false, "is_vice_captain": false, "element_type": 3},
+    {"element": 90043, "position": 8, "multiplier": 1, "is_captain": false, "is_vice_captain": false, "element_type": 3},
+    {"element": 90240, "position": 9, "multiplier": 1, "is_captain": false, "is_vice_captain": false, "element_type": 3},
+    {"element": 90167, "position": 10, "multiplier": 1, "is_captain": false, "is_vice_captain": false, "element_type": 4},
+    {"element": 90401, "position": 11, "multiplier": 1, "is_captain": false, "is_vice_captain": true, "element_type": 4},
+    {"element": 90029, "position": 12, "multiplier": 0, "is_captain": false, "is_vice_captain": false, "element_type": 1},
+    {"element": 90021, "position": 13, "multiplier": 0, "is_captain": false, "is_vice_captain": false, "element_type": 3},
+    {"element": 90032, "position": 14, "multiplier": 0, "is_captain": false, "is_vice_captain": false, "element_type": 2},
+    {"element": 90091, "position": 15, "multiplier": 0, "is_captain": false, "is_vice_captain": false, "element_type": 2}
+  ]
+}

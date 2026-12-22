@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from app.fpl.models import Fixture, Gameweek, Player, SetPieceNote
+from app.fpl.models import Fixture, Gameweek, Player, PlayerPoints, SetPieceNote
 from app.scheduler.jobs import get_clock
 from app.scheduler.lifespan import get_scheduler
 from app.sync.models import CollectorSnapshot, CollectorStatus
@@ -321,3 +321,149 @@ def test_set_piece_notes_are_collected_once_they_are_24_hours_old(
         later = collected_at + day + timedelta(microseconds=1)
         assert requested_at(later, run) == ["team/set-piece-notes/"]
         assert notes_row() == ("ok", later, later + day, None)
+
+
+def test_live_points_are_collected_every_2_minutes_from_kickoff_until_full_time(
+    app, session_factory, offline_fpl, fpl
+):
+    # The one recorded match of gameweek 16 that is not yet played.
+    kickoff = datetime(2026, 12, 21, 20, tzinfo=UTC)
+    match_id = 9155
+    ttl = timedelta(minutes=2)
+    moment = timedelta(microseconds=1)
+    now = kickoff
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+
+    # As after a deadline, before FPL moves its flags: only the clock says it is 16.
+    bootstrap = fpl("bootstrap-static")
+    for event in bootstrap["events"]:
+        event["is_current"] = event["id"] == 15
+        event["is_next"] = event["id"] == 16
+    offline_fpl.answer(
+        FPL_API + "bootstrap-static/", httpx2.Response(200, json=bootstrap)
+    )
+
+    def age_live_points(fetched_at: datetime) -> None:
+        with session_factory.begin() as session:
+            session.merge(
+                CollectorSnapshot(
+                    name="live-points",
+                    fetched_at=fetched_at,
+                    status=CollectorStatus.FAILED,
+                    detail="refused",
+                )
+            )
+
+    def live_requests_at(time: datetime, run: Callable[..., None]) -> list[str]:
+        nonlocal now
+        now = time
+        offline_fpl.requests.clear()
+        run()
+        return [
+            str(request.url).removeprefix(FPL_API)
+            for request in offline_fpl.requests
+            if str(request.url).endswith("/live/")
+        ]
+
+    def live_row() -> tuple[str, datetime | None, datetime | None, str | None]:
+        with session_factory() as session:
+            row = session.get_one(CollectorSnapshot, "live-points")
+            return row.status, row.fetched_at, row.expires_at, row.detail
+
+    age_live_points(kickoff - 2 * ttl)
+    with running(app) as run:
+        # Older than 2 minutes, but the match has not kicked off.
+        assert live_requests_at(kickoff - moment, run) == []
+
+        # The stored fixture, fetched just before, does not yet say it has started.
+        assert live_requests_at(kickoff, run) == ["event/16/live/"]
+        assert live_row() == ("ok", kickoff, kickoff + ttl, None)
+        with session_factory() as session:
+            assert set(
+                session.execute(
+                    select(
+                        PlayerPoints.gameweek_id,
+                        PlayerPoints.player_id,
+                        PlayerPoints.total_points,
+                    )
+                )
+            ) == {
+                (16, element["id"], element["stats"]["total_points"])
+                for element in fpl("event-16-live")["elements"]
+            }
+
+        assert live_requests_at(kickoff + ttl, run) == []
+        assert live_requests_at(kickoff + ttl + moment, run) == ["event/16/live/"]
+
+        # The fixtures that this run collects again say that the match is over.
+        fixtures = fpl("fixtures")
+        for fixture in fixtures:
+            if fixture["id"] == match_id:
+                fixture.update(started=True, finished_provisional=True)
+        offline_fpl.answer(FPL_API + "fixtures/", httpx2.Response(200, json=fixtures))
+        full_time = kickoff + timedelta(hours=2)
+        age_live_points(full_time - ttl - moment)
+        assert live_requests_at(full_time, run) == []
+        with session_factory() as session:
+            assert session.get_one(Fixture, match_id).finished_provisional
+
+
+def test_only_a_match_of_the_current_gameweek_with_a_kickoff_time_is_in_play(
+    app, session_factory, offline_fpl, fpl, logs
+):
+    # In gameweek 16, while its last match is played.
+    kickoff = datetime(2026, 12, 21, 20, tzinfo=UTC)
+    before_the_season = datetime(2026, 8, 20, 12, tzinfo=UTC)
+    now = before_the_season
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+    # Of gameweeks 16, 15 and 17.
+    last_match, earlier_match, next_match = 9155, 9145, 9161
+
+    def fpl_has_fixtures(changes: dict[int, dict[str, object]]) -> None:
+        fixtures = fpl("fixtures")
+        for fixture in fixtures:
+            fixture.update(changes.get(fixture["id"], {}))
+        offline_fpl.answer(FPL_API + "fixtures/", httpx2.Response(200, json=fixtures))
+
+    def live_requests_at(time: datetime, run: Callable[..., None]) -> int:
+        nonlocal now
+        now = time
+        offline_fpl.requests.clear()
+        run()
+        return sum(str(r.url).endswith("/live/") for r in offline_fpl.requests)
+
+    def live_row() -> CollectorSnapshot | None:
+        with session_factory() as session:
+            return session.get(CollectorSnapshot, "live-points")
+
+    # Kicked off and unfinished, but no deadline has passed: no gameweek is current.
+    fpl_has_fixtures({last_match: {"kickoff_time": "2026-08-15T14:00:00Z"}})
+    with running(app) as run:
+        assert live_requests_at(before_the_season, run) == 0
+        assert live_row() is None
+        assert [record for record in logs() if record["level"] == "error"] == []
+
+        # With no row yet, the run that collects the fixtures collects the points.
+        fpl_has_fixtures({})
+        assert live_requests_at(kickoff, run) == 1
+
+        # The current gameweek's match loses its kickoff time, FPL has not yet called
+        # an earlier gameweek's match over, and the kickoff time of an unfinished
+        # match of the next gameweek has passed.
+        fpl_has_fixtures(
+            {
+                last_match: {"kickoff_time": None, "started": None},
+                earlier_match: {"finished_provisional": False, "finished": False},
+                next_match: {"kickoff_time": "2026-12-21T19:00:00Z"},
+            }
+        )
+        later = kickoff + timedelta(hours=1)
+        with session_factory.begin() as session:
+            session.get_one(CollectorSnapshot, "live-points").fetched_at = (
+                later - timedelta(minutes=2, microseconds=1)
+            )
+        assert live_requests_at(later, run) == 0
+        with session_factory() as session:
+            assert session.get_one(Fixture, last_match).kickoff_time is None
+            assert not session.get_one(Fixture, earlier_match).finished_provisional
+            assert session.get_one(Fixture, next_match).kickoff_time < later

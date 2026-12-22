@@ -1,18 +1,25 @@
 import copy
-from datetime import UTC, datetime
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 import httpx2
+import pytest
 from fastapi import APIRouter, Depends
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from app.auth.keep_alive import RefreshLockDep
+from app.auth.models import FplCredential, VaultKey
+from app.auth.vault import Vault, VaultDep, key_fingerprint
 from app.db import SessionFactoryDep
+from app.domain.rules.season_2026_27 import Chip
 from app.fpl.client import FplClientDep
 from app.fpl.collector import (
     BootstrapStaticCollector,
     FixturesCollector,
     LivePointsCollector,
+    MyTeamCollector,
     SetPieceNotesCollector,
     SignalCollector,
 )
@@ -23,6 +30,8 @@ from app.fpl.models import (
     Player,
     PlayerPoints,
     SetPieceNote,
+    SquadSnapshot,
+    SquadSource,
     Team,
 )
 from app.sync.models import CollectorSnapshot, CollectorStatus
@@ -517,6 +526,542 @@ def test_live_points_of_a_player_not_yet_stored_wait_for_bootstrap_static(
         second_time,
         CollectorStatus.OK,
     )
+
+
+@router.post("/test/collect/my-team")
+async def collect_my_team(
+    fpl: FplClientDep,
+    session_factory: SessionFactoryDep,
+    vault: VaultDep,
+    lock: RefreshLockDep,
+    now: Annotated[datetime, Depends(current_time)],
+) -> None:
+    collector: SignalCollector = MyTeamCollector(fpl, session_factory, vault, lock)
+    await collector.collect(now)
+
+
+MASTER_KEY = "k" * 32
+AUTHORITY = "https://account.premierleague.com/as"
+MY_TEAM_URL = "https://fantasy.premierleague.com/api/my-team/90000001/"
+
+
+@pytest.fixture
+def master_key(monkeypatch):
+    """The app starts under `MASTER_KEY`: request this before `app`."""
+    monkeypatch.setenv("PREMONITION_MASTER_KEY", MASTER_KEY)
+
+
+def connect(session_factory, expires_at: datetime) -> None:
+    """Store the sign-in of entry 90000001."""
+    vault = Vault.from_secrets([MASTER_KEY])
+    with session_factory.begin() as session:
+        session.add(
+            FplCredential(
+                id=1,
+                entry_id=90_000_001,
+                oidc_authority=AUTHORITY,
+                oidc_client_id="made-up-client",
+                access_token=vault.encrypt("made-up-access-token"),
+                refresh_token=vault.encrypt("made-up-refresh-token"),
+                expires_at=expires_at,
+                updated_at=datetime(2026, 12, 26, 2, 0, tzinfo=UTC),
+            )
+        )
+
+
+def in_picks(data: Any) -> list[dict[str, Any]]:
+    """What `data`, an answer of `my-team/{id}/`, says of the stored picks."""
+    return sorted(
+        (
+            {
+                "element": pick["element"],
+                "slot": pick["position"],
+                "purchase_price": pick["purchase_price"],
+                "selling_price": pick["selling_price"],
+                "is_captain": pick["is_captain"],
+                "is_vice_captain": pick["is_vice_captain"],
+            }
+            for pick in data["picks"]
+        ),
+        key=lambda pick: pick["slot"],
+    )
+
+
+def latest_squad(session_factory) -> SquadSnapshot | None:
+    query = select(SquadSnapshot).order_by(
+        SquadSnapshot.fetched_at.desc(), SquadSnapshot.id.desc()
+    )
+    with session_factory() as session:
+        return session.scalars(query.limit(1)).first()
+
+
+def test_my_team_is_stored_as_the_pending_squad_of_the_next_gameweek(
+    master_key, app, offline_fpl, fpl, session_factory
+):
+    base = fpl("my-team-90000001")
+
+    # The same squad, listed in another order, with a field more and one less.
+    same = copy.deepcopy(base)
+    same["picks"].reverse()
+    for pick in same["picks"]:
+        del pick["multiplier"]
+        pick["made_up_field"] = 1
+    same["transfers"]["made_up_field"] = 1
+    same["made_up_field"] = {}
+
+    # Prices move, and FPL recalculates what the players sell for: one rose two
+    # tenths, one fell one.
+    repriced = copy.deepcopy(base)
+    by_element = {pick["element"]: pick for pick in repriced["picks"]}
+    by_element[90040]["selling_price"] = 78
+    by_element[90155]["selling_price"] = 67
+
+    captaincy = copy.deepcopy(base)
+    by_element = {pick["element"]: pick for pick in captaincy["picks"]}
+    by_element[90040].update(is_captain=False, is_vice_captain=True)
+    by_element[90401].update(is_captain=True, is_vice_captain=False)
+
+    transfer = copy.deepcopy(base)
+    sold = next(pick for pick in transfer["picks"] if pick["element"] == 90043)
+    sold.update(element=90131, purchase_price=48, selling_price=48)
+
+    # FPL leaves the limit empty. A chip of a new kind and one without a name are
+    # pending, one chip of each half lacks an end of its window, and the chips come
+    # in another order.
+    unlimited = copy.deepcopy(base)
+    unlimited["transfers"].update(limit=None, made=2)
+    chips = unlimited["chips"]
+    for chip in chips:
+        chip["is_pending"] = False
+    pending = dict(chips[2], is_pending=True)
+    del chips[1]["stop_event"]  # The first free hit.
+    del chips[4]["start_event"]  # The second wildcard.
+    nameless = dict(pending)
+    del nameless["name"]
+    chips += [dict(pending, name="made-up-chip", chip_type="made-up"), nameless]
+    chips.reverse()
+
+    # No chip says whether it is pending, and one has no status either.
+    all_made = copy.deepcopy(base)
+    all_made["transfers"].update(limit=1, made=1)
+    for chip in all_made["chips"]:
+        del chip["is_pending"]
+    del all_made["chips"][2]["status_for_entry"]
+
+    # The free hit is active by its status alone.
+    one_hit = copy.deepcopy(base)
+    one_hit["transfers"].update(limit=1, made=2)
+    one_hit["chips"][2]["is_pending"] = False
+    one_hit["chips"][1]["status_for_entry"] = "active"
+    del one_hit["chips"][1]["is_pending"]
+
+    offline_fpl.answer(
+        MY_TEAM_URL,
+        *(
+            httpx2.Response(200, json=data)
+            for data in (
+                base,
+                same,
+                repriced,
+                captaincy,
+                transfer,
+                unlimited,
+                all_made,
+                one_hit,
+            )
+        ),
+        httpx2.Response(
+            403, json={"detail": "Authentication credentials were not provided."}
+        ),
+        httpx2.Response(401, json={"detail": "Invalid token."}),
+        httpx2.Response(200, json=base),
+    )
+    offline_fpl.answer(
+        f"{AUTHORITY}/token",
+        httpx2.Response(
+            200,
+            json={
+                "access_token": "made-up-next-access-token",
+                "token_type": "Bearer",
+                "expires_in": 28800,
+                "refresh_token": "made-up-next-refresh-token",
+            },
+        ),
+        method="POST",
+    )
+    # Gameweek 17's deadline is at 11:00. FPL's flags, as stored, call 17 next
+    # throughout.
+    first_time = datetime(2026, 12, 26, 10, 0, tzinfo=UTC)
+    now = first_time
+    app.dependency_overrides[current_time] = lambda: now
+    app.include_router(router)
+    # The token is due for a refresh at the first collection.
+    connect(session_factory, first_time + timedelta(minutes=10))
+
+    # A failure of the collector is to show as the answer's status.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        # The squad refers to the gameweeks.
+        client.post("/test/collect/bootstrap-static").raise_for_status()
+
+        def collect_at(time: datetime) -> SquadSnapshot:
+            nonlocal now
+            now = time
+            client.post("/test/collect/my-team").raise_for_status()
+            squad = latest_squad(session_factory)
+            assert squad is not None
+            assert squad.fetched_at == time
+            assert collected(session_factory, "my-team") == (time, CollectorStatus.OK)
+            return squad
+
+        first = collect_at(first_time)
+        sent = [r for r in offline_fpl.requests if str(r.url) == MY_TEAM_URL]
+        assert sent[-1].headers["X-Api-Authorization"] == (
+            "Bearer made-up-next-access-token"
+        )
+        assert (first.source, first.entry_id, first.gameweek_id) == (
+            SquadSource.MY_TEAM,
+            90_000_001,
+            17,
+        )
+        assert (first.bank, first.free_transfers) == (27, 2)
+        assert first.active_chip == Chip.BENCH_BOOST
+        assert sorted(first.picks, key=lambda pick: pick["slot"]) == in_picks(base)
+
+        def chips_left(squad: SquadSnapshot) -> dict[str, list[str]]:
+            assert squad.chips is not None
+            return {half: sorted(names) for half, names in squad.chips.items()}
+
+        second_half = ["3xc", "bboost", "freehit", "wildcard"]
+        # Neither the played chips nor the active one.
+        assert chips_left(first) == {"1": ["freehit"], "2": second_half}
+        assert 0 < len(first.state_hash) <= 64
+
+        again = collect_at(datetime(2026, 12, 26, 10, 30, tzinfo=UTC))
+        assert again.state_hash == first.state_hash
+        dearer = collect_at(datetime(2026, 12, 26, 10, 35, tzinfo=UTC))
+        assert sorted(dearer.picks, key=lambda pick: pick["slot"]) == in_picks(repriced)
+        assert dearer.state_hash == first.state_hash
+        recaptained = collect_at(datetime(2026, 12, 26, 10, 40, tzinfo=UTC))
+        assert recaptained.state_hash != first.state_hash
+        traded = collect_at(datetime(2026, 12, 26, 10, 59, 59, tzinfo=UTC))
+        assert traded.state_hash not in {first.state_hash, recaptained.state_hash}
+        assert traded.gameweek_id == 17
+
+        unknown = collect_at(datetime(2026, 12, 26, 11, 0, tzinfo=UTC))
+        assert unknown.gameweek_id == 18
+        assert unknown.free_transfers is None
+        assert unknown.active_chip is None
+        assert chips_left(unknown) == {
+            "1": ["bboost"],
+            "2": ["3xc", "bboost", "freehit"],
+        }
+
+        spent = collect_at(datetime(2026, 12, 26, 11, 5, tzinfo=UTC))
+        assert spent.free_transfers == 0
+        assert spent.active_chip is None
+        # The chip without a status is not marked as played.
+        assert chips_left(spent) == {"1": ["bboost", "freehit"], "2": second_half}
+
+        hit = collect_at(datetime(2026, 12, 26, 11, 10, tzinfo=UTC))
+        assert hit.free_transfers == 0
+        assert hit.active_chip == Chip.FREE_HIT
+        assert chips_left(hit) == {"1": ["bboost"], "2": second_half}
+
+        def stored() -> tuple[Any, ...]:
+            with session_factory() as session:
+                squads = session.execute(
+                    select(SquadSnapshot.__table__).order_by(SquadSnapshot.id)
+                ).all()
+                sign_in = session.execute(select(FplCredential.__table__)).all()
+            return squads, sign_in, collected(session_factory, "my-team")
+
+        before = stored()
+        now = datetime(2026, 12, 26, 11, 15, tzinfo=UTC)
+        for _ in (403, 401):
+            assert client.post("/test/collect/my-team").status_code == 502
+            assert stored() == before
+
+        # While FPL answers, another entry is connected, or none. What the collector
+        # then answers is left open.
+        for connected in (90_000_002, None):
+            hold = offline_fpl.hold(MY_TEAM_URL)
+            with ThreadPoolExecutor() as threads:
+                try:
+                    collecting = threads.submit(client.post, "/test/collect/my-team")
+                    assert hold.arrived.wait(5)
+                    with session_factory.begin() as session:
+                        credential = session.get_one(FplCredential, 1)
+                        if connected is None:
+                            session.delete(credential)
+                        else:
+                            credential.entry_id = connected
+                    before = stored()
+                finally:
+                    hold.release()
+                collecting.result()
+            assert stored() == before
+            if connected is not None:
+                with session_factory.begin() as session:
+                    session.get_one(FplCredential, 1).entry_id = 90_000_001
+
+
+def test_my_team_is_not_read_without_a_next_gameweek(
+    master_key, app, offline_fpl, fpl, session_factory
+):
+    offline_fpl.answer(MY_TEAM_URL, httpx2.Response(200, json=fpl("my-team-90000001")))
+    last_deadline = fpl_time(fpl("bootstrap-static")["events"][-1]["deadline_time"])
+    assert last_deadline is not None
+    now = datetime(2026, 12, 26, 9, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: now
+    app.include_router(router)
+    connect(session_factory, last_deadline + timedelta(days=1))
+
+    def stored() -> tuple[Any, ...]:
+        with session_factory() as session:
+            squads = session.execute(
+                select(SquadSnapshot.__table__).order_by(SquadSnapshot.id)
+            ).all()
+            snapshot = session.execute(
+                select(CollectorSnapshot.__table__).where(
+                    CollectorSnapshot.name == "my-team"
+                )
+            ).all()
+        return squads, snapshot
+
+    def requested() -> int:
+        return sum(str(r.url) == MY_TEAM_URL for r in offline_fpl.requests)
+
+    # A failure of the collector is to show as the answer's status.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        # No gameweek is stored yet.
+        assert client.post("/test/collect/my-team").status_code == 200
+        assert requested() == 0
+        assert stored() == ([], [])
+
+        client.post("/test/collect/bootstrap-static").raise_for_status()
+        now = last_deadline - timedelta(seconds=1)
+        client.post("/test/collect/my-team").raise_for_status()
+        squad = latest_squad(session_factory)
+        assert squad is not None
+        assert squad.gameweek_id == 38
+        before = stored()
+        sent = requested()
+
+        now = last_deadline
+        assert client.post("/test/collect/my-team").status_code == 200
+        assert requested() == sent
+        assert stored() == before
+
+
+@pytest.mark.parametrize(
+    "sign_in", ["public-entry", "lapsed", "lapse-found", "no-key", "wrong-key"]
+)
+def test_my_team_without_a_working_sign_in_is_the_public_picks(
+    request, monkeypatch, offline_fpl, fpl, sign_in
+):
+    # Before `app`, whose settings are read once.
+    if sign_in != "no-key":
+        key = "m" * 32 if sign_in == "wrong-key" else MASTER_KEY
+        monkeypatch.setenv("PREMONITION_MASTER_KEY", key)
+    app = request.getfixturevalue("app")
+    session_factory = request.getfixturevalue("session_factory")
+
+    base = fpl("entry-90000001-event-16-picks")
+
+    def answer_of(gameweek: int, **changes: Any) -> Any:
+        data = copy.deepcopy(base) | changes
+        data["entry_history"]["event"] = gameweek
+        return data
+
+    # The same squad, listed in another order, with a field more and one less.
+    same = answer_of(16, made_up_field={})
+    same["picks"].reverse()
+    for pick in same["picks"]:
+        del pick["multiplier"]
+        pick["made_up_field"] = 1
+
+    captaincy = answer_of(16)
+    by_element = {pick["element"]: pick for pick in captaincy["picks"]}
+    by_element[90040].update(is_captain=False, is_vice_captain=True)
+    by_element[90401].update(is_captain=True, is_vice_captain=False)
+
+    def picks_url(gameweek: int) -> str:
+        return (
+            "https://fantasy.premierleague.com/api/"
+            f"entry/90000001/event/{gameweek}/picks/"
+        )
+
+    for gameweek, answers in {
+        1: [answer_of(1, active_chip=None)],
+        16: [base, same, captaincy, base],
+        17: [
+            answer_of(17, active_chip=None),
+            answer_of(17, active_chip="made-up-chip"),
+        ],
+        38: [answer_of(38, active_chip=None)],
+    }.items():
+        offline_fpl.answer(
+            picks_url(gameweek),
+            *(httpx2.Response(200, json=data) for data in answers),
+        )
+    # Only a lapse that is yet to be found sends a refresh: it fails twice for other
+    # reasons first.
+    if sign_in == "lapse-found":
+        offline_fpl.answer(
+            f"{AUTHORITY}/token",
+            httpx2.ConnectError("refused"),
+            httpx2.Response(503),
+            httpx2.Response(400, json={"error": "invalid_grant"}),
+            method="POST",
+        )
+
+    events = fpl("bootstrap-static")["events"]
+    first_deadline = fpl_time(events[0]["deadline_time"])
+    last_deadline = fpl_time(events[-1]["deadline_time"])
+    assert first_deadline is not None
+    assert last_deadline is not None
+    # Gameweek 17's deadline is at 11:00. FPL's flags, as stored, still call 16
+    # current after it.
+    first_time = datetime(2026, 12, 26, 10, 0, tzinfo=UTC)
+    now = first_time
+    app.dependency_overrides[current_time] = lambda: now
+    app.include_router(router)
+
+    if sign_in == "public-entry":
+        with session_factory.begin() as session:
+            session.add(FplCredential(id=1, entry_id=90_000_001, updated_at=now))
+    else:
+        expires_at = {
+            "lapsed": first_time,
+            "lapse-found": first_time,
+            # A token still good, and one due for a refresh.
+            "no-key": datetime(2028, 1, 1, tzinfo=UTC),
+            "wrong-key": datetime(2026, 1, 1, tzinfo=UTC),
+        }[sign_in]
+        connect(session_factory, expires_at)
+    with session_factory.begin() as session:
+        if sign_in == "lapsed":
+            session.get_one(FplCredential, 1).lapsed_at = first_time - timedelta(1)
+        if sign_in == "wrong-key":
+            # The key the stored tokens are encrypted under.
+            session.add(
+                VaultKey(
+                    id=1,
+                    key_fingerprint=key_fingerprint(MASTER_KEY),
+                    created_at=datetime(2026, 8, 1, tzinfo=UTC),
+                )
+            )
+
+    def requested() -> list[str]:
+        return [
+            str(r.url)
+            for r in offline_fpl.requests
+            if "/picks/" in str(r.url) or "/my-team/" in str(r.url)
+        ]
+
+    def stored() -> tuple[Any, ...]:
+        with session_factory() as session:
+            squads = session.execute(
+                select(SquadSnapshot.__table__).order_by(SquadSnapshot.id)
+            ).all()
+            snapshot = session.execute(
+                select(CollectorSnapshot.__table__).where(
+                    CollectorSnapshot.name == "my-team"
+                )
+            ).all()
+        return squads, snapshot
+
+    # A failure of the collector is to show as the answer's status.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        # The squad refers to the gameweeks.
+        client.post("/test/collect/bootstrap-static").raise_for_status()
+
+        if sign_in == "lapse-found":
+            for _ in ("network failure", "game updating"):
+                assert client.post("/test/collect/my-team").status_code != 200
+                assert requested() == []
+                assert stored() == ([], [])
+
+        def collect_at(time: datetime, gameweek: int) -> SquadSnapshot:
+            nonlocal now
+            now = time
+            assert client.post("/test/collect/my-team").status_code == 200
+            assert requested()[-1] == picks_url(gameweek)
+            with session_factory() as session:
+                squad = session.scalars(
+                    select(SquadSnapshot).where(SquadSnapshot.fetched_at == time)
+                ).one()
+            assert squad.gameweek_id == gameweek
+            assert collected(session_factory, "my-team") == (time, CollectorStatus.OK)
+            return squad
+
+        first = collect_at(first_time, 16)
+        assert (first.source, first.entry_id) == (SquadSource.PUBLIC, 90_000_001)
+        assert (first.bank, first.free_transfers, first.chips) == (None, None, None)
+        assert first.active_chip == Chip.TRIPLE_CAPTAIN
+        assert [
+            (p["element"], p["slot"], p["is_captain"], p["is_vice_captain"])
+            for p in sorted(first.picks, key=lambda pick: pick["slot"])
+        ] == [
+            (p["element"], p["position"], p["is_captain"], p["is_vice_captain"])
+            for p in base["picks"]
+        ]
+        assert all(
+            p.get("purchase_price") is None and p.get("selling_price") is None
+            for p in first.picks
+        )
+        assert 0 < len(first.state_hash) <= 64
+
+        again = collect_at(datetime(2026, 12, 26, 10, 30, tzinfo=UTC), 16)
+        assert again.state_hash == first.state_hash
+        recaptained = collect_at(datetime(2026, 12, 26, 10, 40, tzinfo=UTC), 16)
+        assert recaptained.state_hash != first.state_hash
+        collect_at(datetime(2026, 12, 26, 10, 59, 59, tzinfo=UTC), 16)
+        no_chip = collect_at(datetime(2026, 12, 26, 11, 0, tzinfo=UTC), 17)
+        assert no_chip.active_chip is None
+        unknown = collect_at(datetime(2026, 12, 26, 11, 5, tzinfo=UTC), 17)
+        assert unknown.active_chip is None
+
+        before, sent = stored(), requested()
+        now = first_deadline - timedelta(seconds=1)
+        assert client.post("/test/collect/my-team").status_code == 200
+        assert (stored(), requested()) == (before, sent)
+        collect_at(first_deadline, 1)
+        collect_at(last_deadline, 38)
+
+        # While FPL answers, another entry is connected, or none. What the collector
+        # then answers is left open.
+        now = last_deadline + timedelta(hours=1)
+        for connected in (90_000_002, None):
+            hold = offline_fpl.hold(picks_url(38))
+            with ThreadPoolExecutor() as threads:
+                try:
+                    collecting = threads.submit(client.post, "/test/collect/my-team")
+                    assert hold.arrived.wait(5)
+                    with session_factory.begin() as session:
+                        credential = session.get_one(FplCredential, 1)
+                        if connected is None:
+                            session.delete(credential)
+                        else:
+                            credential.entry_id = connected
+                    before = stored()
+                finally:
+                    hold.release()
+                collecting.result()
+            assert stored() == before
+            if connected is not None:
+                with session_factory.begin() as session:
+                    session.get_one(FplCredential, 1).entry_id = 90_000_001
+
+        # No entry is stored: first no sign-in row at all, then one without an entry.
+        sent = requested()
+        assert client.post("/test/collect/my-team").status_code == 200
+        with session_factory.begin() as session:
+            session.add(FplCredential(id=1, updated_at=now))
+        assert client.post("/test/collect/my-team").status_code == 200
+        assert (stored(), requested()) == (before, sent)
+
+    assert not [url for url in requested() if "/my-team/" in url]
 
 
 @router.post("/test/collect/set-piece-notes")
