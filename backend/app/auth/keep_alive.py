@@ -1,6 +1,6 @@
 import asyncio
-from collections.abc import AsyncIterator, Callable, Generator
-from contextlib import contextmanager, suppress
+from collections.abc import AsyncIterator, Callable
+from contextlib import suppress
 from datetime import datetime, timedelta
 from typing import Annotated, Literal, cast
 
@@ -62,27 +62,17 @@ class TokenAnswer(TokenEndpointBody):
 
 def _token_answer(response: httpx2.Response) -> TokenAnswer | None:
     """The new tokens, or `None` if the refresh token is no longer accepted."""
+    if response.status_code == 400:
+        # A body that is no refusal leaves an error status like any other.
+        with suppress(ValidationError):
+            refusal = TokenRefusal.model_validate_json(response.content)
+            if refusal.error == "invalid_grant":
+                return None
+    response.raise_for_status()
     try:
-        if (
-            response.status_code == 400
-            and TokenRefusal.model_validate_json(response.content).error
-            == "invalid_grant"
-        ):
-            return None
         return TokenAnswer.model_validate_json(response.content)
     except ValidationError as error:
         raise httpx2.DecodingError("the token answer failed validation") from error
-
-
-@contextmanager
-def _updating_credential(
-    session_factory: sessionmaker[Session], now: datetime
-) -> Generator[FplCredential]:
-    """The stored credential, to change in one transaction that dates the update."""
-    with session_factory.begin() as session:
-        credential = session.get_one(FplCredential, 1)
-        yield credential
-        credential.updated_at = now
 
 
 async def get_refresh_lock() -> AsyncIterator[asyncio.Lock]:
@@ -98,6 +88,43 @@ def _is_due(credential: FplCredential, now: datetime) -> bool:
     return now >= cast(datetime, credential.expires_at) - DUE_BEFORE_EXPIRY
 
 
+async def _redeem(
+    fpl: FplClient,
+    session_factory: sessionmaker[Session],
+    vault: Vault,
+    now: datetime,
+    credential: FplCredential,
+) -> str:
+    """Redeem the refresh token, store the outcome and return the new access token."""
+    response = await fpl.request(
+        "POST",
+        f"{credential.oidc_authority}/token",
+        data={
+            "grant_type": "refresh_token",
+            "refresh_token": vault.decrypt(cast(bytes, credential.refresh_token)),
+            "client_id": cast(str, credential.oidc_client_id),
+        },
+    )
+    answer = _token_answer(response)
+
+    def store() -> None:
+        with session_factory.begin() as session:
+            stored = session.get_one(FplCredential, 1)
+            stored.updated_at = now
+            if answer is None:
+                stored.lapsed_at = now
+                return
+            stored.access_token = vault.encrypt(answer.access_token)
+            if answer.refresh_token is not None:
+                stored.refresh_token = vault.encrypt(answer.refresh_token)
+            stored.expires_at = now + timedelta(seconds=answer.expires_in)
+
+    await run_in_threadpool(store)
+    if answer is None:
+        raise SignInExpired
+    return answer.access_token
+
+
 async def get_access_token(
     fpl: FplClient,
     session_factory: sessionmaker[Session],
@@ -107,7 +134,8 @@ async def get_access_token(
 ) -> str:
     """A valid access token, refreshed first if it is due.
 
-    Raises `NotSignedIn`, `SignInExpired` or `VaultUnavailable` if there is none.
+    Raises `NotSignedIn`, `SignInExpired` or `VaultUnavailable` if there is none, and
+    `httpx2.HTTPError` or `FplGameUpdating` if the refresh fails: a later call tries again.
     """
 
     def read() -> FplCredential:
@@ -145,42 +173,3 @@ async def keep_signed_in(
         except (httpx2.HTTPError, FplGameUpdating) as error:
             # The type only: an error's message could repeat what FPL sent.
             logger.warning("sign-in refresh failed", error_type=type(error).__name__)
-
-
-async def _redeem(
-    fpl: FplClient,
-    session_factory: sessionmaker[Session],
-    vault: Vault,
-    now: datetime,
-    credential: FplCredential,
-) -> str:
-    """Redeem the refresh token, store the outcome and return the new access token."""
-    response = await fpl.request(
-        "POST",
-        f"{credential.oidc_authority}/token",
-        data={
-            "grant_type": "refresh_token",
-            "refresh_token": vault.decrypt(cast(bytes, credential.refresh_token)),
-            "client_id": cast(str, credential.oidc_client_id),
-        },
-    )
-    answer = _token_answer(response)
-
-    def lapse() -> None:
-        with _updating_credential(session_factory, now) as stored:
-            stored.lapsed_at = now
-
-    if answer is None:
-        await run_in_threadpool(lapse)
-        raise SignInExpired
-    new_expires_at = now + timedelta(seconds=answer.expires_in)
-
-    def store() -> None:
-        with _updating_credential(session_factory, now) as stored:
-            stored.access_token = vault.encrypt(answer.access_token)
-            if answer.refresh_token is not None:
-                stored.refresh_token = vault.encrypt(answer.refresh_token)
-            stored.expires_at = new_expires_at
-
-    await run_in_threadpool(store)
-    return answer.access_token

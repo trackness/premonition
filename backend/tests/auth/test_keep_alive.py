@@ -1,12 +1,16 @@
 import threading
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from queue import Queue
 
 import httpx2
 import pytest
-from fastapi import APIRouter
+from apscheduler.events import EVENT_JOB_ERROR, EVENT_JOB_EXECUTED
+from apscheduler.job import Job
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, event, select, text
 
@@ -16,12 +20,14 @@ from app.auth.keep_alive import (
     SignInExpired,
     get_access_token,
 )
-from app.auth.models import FplCredential
-from app.auth.vault import Vault, VaultDep, VaultUnavailable
+from app.auth.models import FplCredential, VaultKey
+from app.auth.vault import Vault, VaultDep, VaultUnavailable, key_fingerprint
 from app.db import SessionFactoryDep
 from app.fpl.client import FplClientDep
 from app.fpl.freshness import NowDep, current_time
 from app.fpl.models import League, LeagueType
+from app.scheduler.jobs import get_clock
+from app.scheduler.lifespan import get_scheduler
 from app.settings import get_settings
 
 KEY = "k" * 32
@@ -375,3 +381,207 @@ def test_a_manual_refresh_without_a_sign_in_answers_that_nobody_is_signed_in(
     declared = app.openapi()["paths"]["/api/auth/refresh"]["post"]["responses"]
     assert "409" in declared
     assert not offline_fpl.requests
+
+
+FIVE_MINUTES = timedelta(minutes=5)
+
+
+@contextmanager
+def running_five_minute_jobs(app: FastAPI) -> Generator[Callable[[], None]]:
+    """The started application, as a function that runs the jobs due every 5 minutes."""
+    schedulers: list[AsyncIOScheduler] = []
+    finished = Queue()
+
+    def kept_scheduler() -> AsyncIOScheduler:
+        scheduler = get_scheduler()
+        scheduler.add_listener(finished.put, EVENT_JOB_EXECUTED | EVENT_JOB_ERROR)
+        schedulers.append(scheduler)
+        return scheduler
+
+    def interval(job: Job) -> timedelta:
+        first = job.next_run_time
+        return job.trigger.get_next_fire_time(first, first) - first
+
+    app.dependency_overrides[get_scheduler] = kept_scheduler
+    before = datetime.now(UTC)
+    with TestClient(app):
+        after = datetime.now(UTC)
+        (scheduler,) = schedulers
+        jobs = [job for job in scheduler.get_jobs() if interval(job) == FIVE_MINUTES]
+        assert jobs
+        # The first run is one interval after the start, not at the start.
+        assert all(
+            before + FIVE_MINUTES <= job.next_run_time <= after + FIVE_MINUTES
+            for job in jobs
+        )
+
+        def run() -> None:
+            for job in jobs:
+                job.modify(next_run_time=datetime.now(UTC))
+                assert finished.get(timeout=10).exception is None
+
+        yield run
+
+
+# What the body of a failing answer repeats, which must go no further.
+ECHO = "The token leaked-refresh-token is refused."
+
+
+def refused(error: str) -> httpx2.Response:
+    return httpx2.Response(400, json={"error": error, "error_description": ECHO})
+
+
+def stored_rows(session_factory) -> list[tuple]:
+    with session_factory() as session:
+        return [
+            tuple(row) for row in session.execute(select(FplCredential.__table__)).all()
+        ]
+
+
+@pytest.mark.parametrize(
+    ("stored", "key", "answer", "sends", "failure", "lapses"),
+    [
+        (None, KEY, None, [0, 0], None, False),
+        ("entry", KEY, None, [0, 0], None, False),
+        ("tokens", None, None, [0, 0], None, False),
+        ("tokens", "b" * 32, None, [0, 0], None, False),
+        ("tokens", KEY, httpx2.ConnectError("refused"), [1, 2], "ConnectError", False),
+        (
+            "tokens",
+            KEY,
+            httpx2.Response(503, text=ECHO),
+            [1, 2],
+            "FplGameUpdating",
+            False,
+        ),
+        (
+            "tokens",
+            KEY,
+            httpx2.Response(200, html=ECHO),
+            [1, 2],
+            "FplGameUpdating",
+            False,
+        ),
+        ("tokens", KEY, refused("invalid_request"), [1, 2], "HTTPStatusError", False),
+        (
+            "tokens",
+            KEY,
+            httpx2.Response(
+                500, json={"error": "server_error", "error_description": ECHO}
+            ),
+            [1, 2],
+            "HTTPStatusError",
+            False,
+        ),
+        # Neither body is a refusal that could say `invalid_grant`.
+        (
+            "tokens",
+            KEY,
+            httpx2.Response(400, text=ECHO),
+            [1, 2],
+            "HTTPStatusError",
+            False,
+        ),
+        (
+            "tokens",
+            KEY,
+            httpx2.Response(400, json={"error_description": ECHO}),
+            [1, 2],
+            "HTTPStatusError",
+            False,
+        ),
+        ("tokens", KEY, refused("invalid_grant"), [1, 1], None, True),
+    ],
+    ids=[
+        "no-row",
+        "entry-without-tokens",
+        "missing-key",
+        "key-mismatch",
+        "network-error",
+        "503",
+        "html-page",
+        "another-error",
+        "server-error",
+        "400-not-json",
+        "400-without-error",
+        "lapse",
+    ],
+)
+def test_the_refresh_job_copes_with_having_no_sign_in_and_with_a_refresh_that_fails(
+    monkeypatch,
+    app,
+    session_factory,
+    offline_fpl,
+    logs,
+    stored,
+    key,
+    answer,
+    sends,
+    failure,
+    lapses,
+):
+    # Read when the application starts.
+    if key:
+        monkeypatch.setenv("PREMONITION_MASTER_KEY", key)
+    get_settings.cache_clear()
+    first_run = datetime(2027, 3, 13, 15, 0, tzinfo=UTC)
+    now = first_run
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+    vault = Vault.from_secrets([KEY])
+    with session_factory.begin() as session:
+        session.add(
+            VaultKey(id=1, key_fingerprint=key_fingerprint(KEY), created_at=first_run)
+        )
+        if stored:
+            tokens = stored == "tokens"
+            session.add(
+                FplCredential(
+                    id=1,
+                    entry_id=1234,
+                    oidc_authority=AUTHORITY if tokens else None,
+                    oidc_client_id="made-up-client" if tokens else None,
+                    access_token=vault.encrypt("leaked-access-token")
+                    if tokens
+                    else None,
+                    refresh_token=vault.encrypt("leaked-refresh-token")
+                    if tokens
+                    else None,
+                    expires_at=first_run + timedelta(minutes=10) if tokens else None,
+                    updated_at=first_run - timedelta(hours=8),
+                )
+            )
+    before = stored_rows(session_factory)
+    url = f"{AUTHORITY}/token"
+    if answer is not None:
+        offline_fpl.answer(url, answer, method="POST")
+
+    with running_five_minute_jobs(app) as run:
+        # Only what the runs log: a start with an unusable key has its own say.
+        seen = len(logs())
+        for run_number, expected_sends in enumerate(sends):
+            now = first_run + run_number * FIVE_MINUTES
+            run()
+
+            assert (
+                sum(str(request.url) == url for request in offline_fpl.requests)
+                == expected_sends
+            )
+            records, seen = logs()[seen:], len(logs())
+            levels = {record["level"] for record in records}
+            assert levels & {"warning", "error", "critical"} == (
+                {"warning"} if failure else set()
+            )
+            warnings = [record for record in records if record["level"] == "warning"]
+            for warning in warnings:
+                assert warning["event"] == "sign-in refresh failed"
+                # Which failure it was, wherever the record puts it.
+                assert failure in str(warning)
+
+    assert "leaked-" not in str(logs())
+    if lapses:
+        with session_factory() as session:
+            credential = session.get_one(FplCredential, 1)
+        assert credential.lapsed_at == first_run
+        assert credential.updated_at == first_run
+    else:
+        assert stored_rows(session_factory) == before
