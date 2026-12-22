@@ -65,6 +65,12 @@ def _plan(
             current = dict(current_and_next(gameweeks, now)).get("current")
             if current is None:
                 return False, None
+            if (
+                snapshot
+                and snapshot.fetched_at
+                and snapshot.fetched_at < current.deadline_time
+            ):
+                snapshot = None  # The row holds an earlier gameweek's points.
             if gameweek_status(current.data_checked) is GameweekStatus.FINALIZED:
                 is_final = (
                     snapshot is not None
