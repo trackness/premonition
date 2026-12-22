@@ -62,17 +62,24 @@ def _connected_entry_id(session: Session) -> int | None:
     return session.scalar(select(FplCredential.entry_id))
 
 
-async def _read_json(
-    fpl: FplClient, url: str, headers: Mapping[str, str] | None = None
-) -> Any:
-    """The decoded answer of `url`, read with retries. An error status is raised."""
-    response = await fpl.get_with_retries(url, headers=headers)
-    response.raise_for_status()
-    return response.json()
-
-
 class _FplCollector:
-    """The shared part of a collector of FPL data.
+    """The shared part of the collectors of FPL data."""
+
+    def __init__(self, fpl: FplClient, session_factory: sessionmaker[Session]) -> None:
+        self._fpl = fpl
+        self._session_factory = session_factory
+
+    async def _read_json(
+        self, url: str, headers: Mapping[str, str] | None = None
+    ) -> Any:
+        """The decoded answer of `url`, read with retries. An error status is raised."""
+        response = await self._fpl.get_with_retries(url, headers=headers)
+        response.raise_for_status()
+        return response.json()
+
+
+class _RowsCollector(_FplCollector):
+    """The shared part of the collectors that store one answer of FPL's as rows.
 
     A collector names the collection it marks in `_collection`, and its `collect` calls
     `_collect_from` with the URL to read and what makes rows of the decoded answer.
@@ -84,10 +91,6 @@ class _FplCollector:
 
     _collection: ClassVar[Collection]
 
-    def __init__(self, fpl: FplClient, session_factory: sessionmaker[Session]) -> None:
-        self._fpl = fpl
-        self._session_factory = session_factory
-
     async def _collect_from(
         self, url: str, rows: Callable[[Any], Iterator[Base]], now: datetime
     ) -> None:
@@ -95,7 +98,7 @@ class _FplCollector:
 
         Any failure is raised, and leaves what is stored as it was.
         """
-        data = await _read_json(self._fpl, url)
+        data = await self._read_json(url)
         await run_in_threadpool(self._store, rows(data), now)
 
     def _delete_replaced(self, session: Session) -> None:
@@ -121,7 +124,7 @@ def _optional_time(text: str | None) -> datetime | None:
     return None if text is None else datetime.fromisoformat(text)
 
 
-class BootstrapStaticCollector(_FplCollector):
+class BootstrapStaticCollector(_RowsCollector):
     """Collects FPL's gameweeks, clubs and players from `bootstrap-static/`."""
 
     _collection = Collection.BOOTSTRAP_STATIC
@@ -156,7 +159,7 @@ class BootstrapStaticCollector(_FplCollector):
             )
 
 
-class FixturesCollector(_FplCollector):
+class FixturesCollector(_RowsCollector):
     """Collects FPL's fixtures from `fixtures/`."""
 
     _collection = Collection.FIXTURES
@@ -179,7 +182,7 @@ class FixturesCollector(_FplCollector):
             )
 
 
-class LivePointsCollector(_FplCollector):
+class LivePointsCollector(_RowsCollector):
     """Collects the players' points in the current gameweek from `event/{gw}/live/`."""
 
     _collection = Collection.LIVE_POINTS
@@ -322,7 +325,7 @@ def _with_prices_paid(
     ]
 
 
-class MyTeamCollector:
+class MyTeamCollector(_FplCollector):
     """Collects the connected entry's squad.
 
     With a working sign-in it is the pending squad of the next gameweek, from
@@ -337,8 +340,7 @@ class MyTeamCollector:
         vault: Vault,
         lock: asyncio.Lock,
     ) -> None:
-        self._fpl = fpl
-        self._session_factory = session_factory
+        super().__init__(fpl, session_factory)
         self._vault = vault
         self._lock = lock
 
@@ -361,10 +363,8 @@ class MyTeamCollector:
         gameweek = gameweeks.get(which)
         if entry_id is None or gameweek is None:
             return
-        data = await _read_json(
-            self._fpl,
-            url.format(entry_id=entry_id, gameweek_id=gameweek.id),
-            headers,
+        data = await self._read_json(
+            url.format(entry_id=entry_id, gameweek_id=gameweek.id), headers
         )
         squad = squad_of(data)
         squad.entry_id = entry_id
@@ -383,7 +383,7 @@ class MyTeamCollector:
     ) -> list[dict[str, Any]]:
         """What is stored of the public picks of `entry_id` in gameweek `gameweek_id`."""
         url = PUBLIC_PICKS_URL.format(entry_id=entry_id, gameweek_id=gameweek_id)
-        data = await _read_json(self._fpl, url)
+        data = await self._read_json(url)
         return _squad_picks(data["picks"])
 
     def _read_stored(
@@ -434,22 +434,18 @@ def _results_from_entry(entry: dict[str, Any], league_id: int) -> list[dict[str,
     ]
 
 
-class LeagueStandingsCollector:
+class LeagueStandingsCollector(_FplCollector):
     """Collects the top of the selected league, and the user's own entry, as rivals."""
-
-    def __init__(self, fpl: FplClient, session_factory: sessionmaker[Session]) -> None:
-        self._fpl = fpl
-        self._session_factory = session_factory
 
     async def collect(self, now: datetime) -> None:
         league_id, entry_id = await run_in_threadpool(self._read_selection)
         if league_id is None:
             return
-        data = await _read_json(self._fpl, STANDINGS_URL.format(league_id=league_id))
+        data = await self._read_json(STANDINGS_URL.format(league_id=league_id))
         # The first page of the standings.
         results = data["standings"]["results"][:50]
         if entry_id is not None and entry_id not in [r["entry"] for r in results]:
-            entry = await _read_json(self._fpl, ENTRY_URL.format(entry_id=entry_id))
+            entry = await self._read_json(ENTRY_URL.format(entry_id=entry_id))
             results += _results_from_entry(entry, league_id)
         await run_in_threadpool(self._store, league_id, entry_id, results, now)
 
@@ -499,12 +495,8 @@ class LeagueStandingsCollector:
             _mark_collected(session, Collection.LEAGUE_STANDINGS, now)
 
 
-class RivalChipsCollector:
+class RivalChipsCollector(_FplCollector):
     """Collects the chips that the rivals of the selected league have played."""
-
-    def __init__(self, fpl: FplClient, session_factory: sessionmaker[Session]) -> None:
-        self._fpl = fpl
-        self._session_factory = session_factory
 
     async def collect(self, now: datetime) -> None:
         league_id, entry_ids = await run_in_threadpool(self._read_rivals)
@@ -513,7 +505,7 @@ class RivalChipsCollector:
             return
         # Each history is stored as it arrives, so that a later failure keeps it.
         for entry_id in entry_ids:
-            data = await _read_json(self._fpl, HISTORY_URL.format(entry_id=entry_id))
+            data = await self._read_json(HISTORY_URL.format(entry_id=entry_id))
             chips = [
                 {"name": chip["name"], "event": chip["event"]} for chip in data["chips"]
             ]
@@ -556,7 +548,7 @@ class RivalChipsCollector:
             _mark_collected(session, Collection.RIVAL_CHIPS, now)
 
 
-class SetPieceNotesCollector(_FplCollector):
+class SetPieceNotesCollector(_RowsCollector):
     """Collects the clubs' set-piece notes from `team/set-piece-notes/`."""
 
     _collection = Collection.SET_PIECE_NOTES
