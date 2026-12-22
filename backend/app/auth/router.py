@@ -23,3 +23,7 @@ def auth_status(vault: VaultDep, session: ReadSessionDep) -> AuthStatus:
         key_fingerprint=session.scalar(select(VaultKey.key_fingerprint)),
         entry_id=session.scalar(select(FplCredential.entry_id)),
     )
+
+
+@router.post("/refresh")
+async def refresh_tokens() -> None: ...
