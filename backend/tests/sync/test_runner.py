@@ -21,6 +21,7 @@ from app.fpl.models import (
     LeagueType,
     Player,
     PlayerPoints,
+    Rival,
     SetPieceNote,
 )
 from app.scheduler.jobs import get_clock
@@ -1671,8 +1672,9 @@ def test_the_entrys_data_that_applies_takes_part_in_every_sync_like_all_other(
 
 
 @pytest.mark.parametrize(
-    ("failure", "recorded"),
+    ("answer", "recorded"),
     [
+        pytest.param(None, "ok", id="200"),
         pytest.param(
             httpx2.Response(404, json={"detail": "Not found."}), "failed", id="404"
         ),
@@ -1685,8 +1687,8 @@ def test_the_entrys_data_that_applies_takes_part_in_every_sync_like_all_other(
 @pytest.mark.parametrize(
     "collection", ["entry-leagues", "my-team", "league-standings", "rival-chips"]
 )
-def test_a_failure_is_recorded_only_for_the_entry_and_league_still_there(
-    app, session_factory, offline_fpl, fpl, collection, change, failure, recorded
+def test_an_outcome_is_recorded_only_for_the_entry_and_league_still_there(
+    app, session_factory, offline_fpl, fpl, collection, change, answer, recorded
 ):
     # After gameweek 16's deadline, and days before the next one.
     now = datetime(2026, 12, 23, 9, tzinfo=UTC)
@@ -1694,7 +1696,7 @@ def test_a_failure_is_recorded_only_for_the_entry_and_league_still_there(
     # In the order in which a sync collects them.
     names = ("entry-leagues", "my-team", "league-standings", "rival-chips")
     of_the_league = ("league-standings", "rival-chips")
-    # The collection that fails is of an entry, or a league, that has gone meanwhile.
+    # The collection is of an entry, or a league, that has gone when FPL answers.
     gone = change in ("disconnected", "replaced") or (
         change == "other-league" and collection in of_the_league
     )
@@ -1731,7 +1733,9 @@ def test_a_failure_is_recorded_only_for_the_entry_and_league_still_there(
             "rival-chips": "entry/90000001/history/",
         }[collection]
     )
-    offline_fpl.answer(url, failure)
+    # Without an answer of its own, FPL answers it as above.
+    if answer is not None:
+        offline_fpl.answer(url, answer)
 
     with session_factory.begin() as session:
         session.add(FplCredential(id=1, entry_id=90_000_001, updated_at=now))
@@ -1756,6 +1760,10 @@ def test_a_failure_is_recorded_only_for_the_entry_and_league_still_there(
                 found.expires_at,
                 found.detail,
             )
+
+    def status(name: str) -> object:
+        found = row(name)
+        return found and found[0]
 
     finished = Queue()
     with running(app, finished) as run:
@@ -1790,7 +1798,19 @@ def test_a_failure_is_recorded_only_for_the_entry_and_league_still_there(
         if gone:
             assert row(collection) == before
         else:
-            assert row(collection)[:2] == (recorded, None)
+            found = row(collection)
+            assert found is not None
+            assert found[:2] == (recorded, now if recorded == "ok" else None)
+
+        if collection == "rival-chips":
+            with session_factory() as session:
+                chips = list(session.scalars(select(Rival.chips_used)))
+            played = [
+                {"name": chip["name"], "event": chip["event"]}
+                for chip in fpl("entry-90000001-history")["chips"]
+            ]
+            assert played
+            assert chips == [played if recorded == "ok" and not gone else []]
 
         if recorded == "paused":
             # What applies and was still to be collected is held back.
@@ -1798,7 +1818,7 @@ def test_a_failure_is_recorded_only_for_the_entry_and_league_still_there(
             if change == "disconnected":
                 assert [row(name) for name in later] == [None] * len(later)
             else:
-                assert [row(name)[0] for name in later] == ["paused"] * len(later)
+                assert [status(name) for name in later] == ["paused"] * len(later)
 
             # The pause holds back what falls due a minute later.
             with session_factory.begin() as session:
@@ -1809,4 +1829,4 @@ def test_a_failure_is_recorded_only_for_the_entry_and_league_still_there(
             offline_fpl.requests.clear()
             run()
             assert offline_fpl.requests == []
-            assert row("set-piece-notes")[0] == "paused"
+            assert status("set-piece-notes") == "paused"
