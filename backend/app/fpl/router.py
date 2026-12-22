@@ -7,6 +7,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, computed_field
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from app.auth.models import FplCredential
 from app.db import ReadSessionDep, SessionDep
 from app.domain.rules.season_2026_27 import GameweekStatus, gameweek_status
 from app.fpl.freshness import (
@@ -157,9 +158,14 @@ class LeagueOut(BaseModel):
     selected: bool
 
 
+class LeaguesOut(CollectedOut[LeagueOut]):
+    # The selected league the entry has left, until the user chooses one.
+    cleared_league_name: str | None
+
+
 @router.get("/leagues")
-def list_leagues(session: ReadSessionDep, now: NowDep) -> CollectedOut[LeagueOut]:
-    return collected_out(
+def list_leagues(session: ReadSessionDep, now: NowDep) -> LeaguesOut:
+    listed = collected_out(
         session,
         session.get(CollectorSnapshot, Collection.ENTRY_LEAGUES),
         [
@@ -171,6 +177,10 @@ def list_leagues(session: ReadSessionDep, now: NowDep) -> CollectedOut[LeagueOut
         LEAGUES_TTL,
         LEAGUES_DEADLINE_TTL,
     )
+    return LeaguesOut(
+        **listed.model_dump(),
+        cleared_league_name=session.scalar(select(FplCredential.cleared_league_name)),
+    )
 
 
 @router.put("/leagues/{league_id}/selected", responses=error_responses(404, 422))
@@ -179,3 +189,4 @@ def select_league(league_id: int, session: SessionDep) -> None:
         if session.get(League, league_id) is None:
             raise HTTPException(404)
         session.execute(update(League).values(selected=League.id == league_id))
+        session.execute(update(FplCredential).values(cleared_league_name=None))
