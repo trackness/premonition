@@ -29,7 +29,7 @@ RateLimiters = Mapping[str, AbstractAsyncContextManager[None]]
 async def get_rate_limiters() -> AsyncIterator[RateLimiters]:
     # 5 requests a second for each host; FPL publishes no limit.
     hosts = ("fantasy.premierleague.com", "account.premierleague.com")
-    yield {host: AsyncLimiter(5, 1.5) for host in hosts}
+    yield {host: AsyncLimiter(5, 1) for host in hosts}
 
 
 RateLimitersDep = Annotated[RateLimiters, Depends(get_rate_limiters, scope="lifespan")]
