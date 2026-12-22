@@ -23,7 +23,7 @@ class LeagueType(StrEnum):
 class SquadSource(StrEnum):
     # The signed-in `my-team`.
     MY_TEAM = "my_team"
-    # The public picks, without a bank, free transfers, chip inventory or pick prices.
+    # The public picks, without free transfers, chip inventory or pick prices.
     PUBLIC = "public"
 
 
