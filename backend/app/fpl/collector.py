@@ -58,6 +58,10 @@ def _mark_collected(session: Session, collection: Collection, now: datetime) -> 
     )
 
 
+def _connected_entry_id(session: Session) -> int | None:
+    return session.scalar(select(FplCredential.entry_id))
+
+
 async def _read_json(
     fpl: FplClient, url: str, headers: Mapping[str, str] | None = None
 ) -> Any:
@@ -387,13 +391,13 @@ class MyTeamCollector:
     ) -> tuple[int | None, dict[CurrentOrNext, Gameweek]]:
         """The connected entry, and the current and next gameweeks at `now`."""
         with self._session_factory() as session:
-            entry_id = session.scalar(select(FplCredential.entry_id))
+            entry_id = _connected_entry_id(session)
             return entry_id, _stored_current_and_next(session, now)
 
     def _store(self, squad: SquadSnapshot) -> None:
         with self._session_factory.begin() as session:
             # The entry can be disconnected or replaced while FPL answers.
-            if session.scalar(select(FplCredential.entry_id)) != squad.entry_id:
+            if _connected_entry_id(session) != squad.entry_id:
                 return
             if squad.pre_fh_picks is not None:
                 squad.pre_fh_picks = _with_prices_paid(
@@ -446,8 +450,7 @@ class LeagueStandingsCollector:
     def _read_selection(self) -> tuple[int | None, int | None]:
         """The selected league and the connected entry."""
         with self._session_factory() as session:
-            entry_id = session.scalar(select(FplCredential.entry_id))
-            return selected_league_id(session), entry_id
+            return selected_league_id(session), _connected_entry_id(session)
 
     def _store(
         self,
@@ -461,7 +464,7 @@ class LeagueStandingsCollector:
             # answers.
             if (
                 selected_league_id(session) != league_id
-                or session.scalar(select(FplCredential.entry_id)) != entry_id
+                or _connected_entry_id(session) != entry_id
             ):
                 return
             of_league = Rival.league_id == league_id
