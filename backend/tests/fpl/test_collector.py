@@ -2246,9 +2246,10 @@ def test_the_chips_played_by_the_rivals_of_the_selected_league_are_stored(
         assert requested() == []
         assert (chips_of(), row()) == (before, [])
 
-        # A chip of each half can be the same one.
+        # A chip that the application does not know keeps FPL's name, and a chip of
+        # each half can be the same one.
         first = {
-            90_000_001: sorted(recorded),
+            90_000_001: sorted([*recorded, ("made-up-chip", 17)]),
             90_000_002: [],
             90_000_003: [("wildcard", 3), ("wildcard", 21)],
         }
