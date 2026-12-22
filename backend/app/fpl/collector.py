@@ -91,6 +91,14 @@ class _FplCollector:
             _mark_collected(session, self._collection, now)
 
 
+def _stored_current_and_next(
+    session: Session, now: datetime
+) -> dict[CurrentOrNext, Gameweek]:
+    """The current and the next of the stored gameweeks at `now`."""
+    gameweeks = session.scalars(select(Gameweek)).all()
+    return dict(current_and_next(gameweeks, now))
+
+
 def _optional_time(text: str | None) -> datetime | None:
     return None if text is None else datetime.fromisoformat(text)
 
@@ -184,9 +192,9 @@ class LivePointsCollector(_FplCollector):
     def _read_stored(self, now: datetime) -> tuple[Gameweek | None, set[int]]:
         """The current gameweek at `now`, and the IDs of the stored players."""
         with self._session_factory() as session:
-            gameweeks = session.scalars(select(Gameweek)).all()
+            gameweek = _stored_current_and_next(session, now).get("current")
             player_ids = set(session.scalars(select(Player.id)))
-        return dict(current_and_next(gameweeks, now)).get("current"), player_ids
+        return gameweek, player_ids
 
 
 def _squad_picks(picks: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -316,8 +324,7 @@ class MyTeamCollector:
         """The connected entry, and the current and next gameweeks at `now`."""
         with self._session_factory() as session:
             entry_id = session.scalar(select(FplCredential.entry_id))
-            gameweeks = session.scalars(select(Gameweek)).all()
-        return entry_id, dict(current_and_next(gameweeks, now))
+            return entry_id, _stored_current_and_next(session, now)
 
     def _store(self, squad: SquadSnapshot) -> None:
         # FPL moves selling prices with the market, without the squad changing.
