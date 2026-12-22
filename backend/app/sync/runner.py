@@ -51,6 +51,12 @@ _DEADLINE_TTLS = {
 }
 
 
+def _current_gameweek(session: Session, now: datetime) -> Gameweek | None:
+    """The current one of the stored gameweeks at `now`."""
+    gameweeks = session.scalars(select(Gameweek)).all()
+    return dict(current_and_next(gameweeks, now)).get("current")
+
+
 def _match_in_play(session: Session, gameweek_id: int, now: datetime) -> bool:
     in_play = select(Fixture.id).where(
         Fixture.gameweek_id == gameweek_id,
@@ -82,8 +88,7 @@ def _plan_live_points(
     The points of a finalized gameweek never expire: they are due until a collection
     has succeeded, and then no more.
     """
-    gameweeks = session.scalars(select(Gameweek)).all()
-    current = dict(current_and_next(gameweeks, now)).get("current")
+    current = _current_gameweek(session, now)
     if current is None:
         return False, None
     if snapshot and snapshot.fetched_at and snapshot.fetched_at < current.deadline_time:
@@ -180,8 +185,7 @@ async def collect_due(
 def _locked_down_today(session_factory: sessionmaker[Session], now: datetime) -> bool:
     """Whether the current gameweek at `now` was locked down on the day of `now`."""
     with session_factory.begin() as session:
-        gameweeks = session.scalars(select(Gameweek)).all()
-        current = dict(current_and_next(gameweeks, now)).get("current")
+        current = _current_gameweek(session, now)
         if current is None:
             return False
         # A match without a kickoff time says nothing about when the last one is.
