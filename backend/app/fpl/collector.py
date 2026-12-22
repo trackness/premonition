@@ -444,7 +444,7 @@ class MyTeamCollector(_FplCollector):
             return _public_squad(data)
         entry = await self._fpl.read_entry(entry_id)
         if entry["started_event"] <= gameweek_id:
-            raise LookupError(f"no picks of entry {entry_id} in gameweek {gameweek_id}")
+            raise LookupError
 
     async def _read_public_picks(
         self, entry_id: int, gameweek_id: int

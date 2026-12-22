@@ -121,7 +121,7 @@ def _connection(credential: FplCredential, vault: Vault) -> Connection:
     )
 
 
-@router.post("/import", responses=error_responses(409, 422, 502, 503, 504))
+@router.post("/import", responses=error_responses(409, 422))
 async def import_sign_in(
     sign_in: BrowserSignIn,
     fpl: FplClientDep,
@@ -159,7 +159,7 @@ class PublicEntry(BaseModel):
     entry_id: PositiveInt
 
 
-@router.post("/connect", responses=error_responses(404, 409, 422, 502, 503, 504))
+@router.post("/connect", responses=error_responses(404, 409, 422))
 async def connect_entry(
     entry: PublicEntry,
     fpl: FplClientDep,
@@ -187,7 +187,7 @@ async def disconnect_entry(
     await disconnect(session_factory, lock)
 
 
-@router.post("/refresh", responses=error_responses(409, 502, 503, 504))
+@router.post("/refresh", responses=error_responses(409, 503))
 async def refresh_tokens(
     fpl: FplClientDep,
     session_factory: SessionFactoryDep,

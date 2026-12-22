@@ -111,12 +111,12 @@ class OneSyncFplClient(FplClient):
 
     def __init__(self, fpl: FplClient) -> None:
         super().__init__(fpl._client, fpl._limiters, fpl._sleep)
-        self._entries: dict[int, Any] = {}
+        self._entry: Any = None
 
     async def read_entry(self, entry_id: int) -> Any:
-        if entry_id not in self._entries:
-            self._entries[entry_id] = await super().read_entry(entry_id)
-        return self._entries[entry_id]
+        if self._entry is None:
+            self._entry = await super().read_entry(entry_id)
+        return self._entry
 
 
 def get_fpl_client(
