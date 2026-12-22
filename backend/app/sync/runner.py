@@ -24,7 +24,7 @@ _COLLECTORS = (
 def _is_due(
     session_factory: sessionmaker[Session], collection: Collection, now: datetime
 ) -> bool:
-    with session_factory() as session:
+    with session_factory.begin() as session:
         fetched_at = session.scalar(
             select(CollectorSnapshot.fetched_at).where(
                 CollectorSnapshot.name == collection
