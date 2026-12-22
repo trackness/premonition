@@ -114,6 +114,12 @@ class Connection(BaseModel):
     sign_in_status: SignInStatus
 
 
+def _connection(credential: FplCredential) -> Connection:
+    return Connection(
+        entry_id=credential.entry_id, sign_in_status=sign_in_status(credential)
+    )
+
+
 @router.post("/import", responses=error_responses(409, 422, 502, 503, 504))
 async def import_sign_in(
     sign_in: BrowserSignIn,
@@ -143,9 +149,7 @@ async def import_sign_in(
         raise HTTPException(409, "SIGN_IN_REFUSED") from None
     except AnotherEntryConnected:
         raise HTTPException(409, "ANOTHER_ENTRY_CONNECTED") from None
-    return Connection(
-        entry_id=credential.entry_id, sign_in_status=sign_in_status(credential)
-    )
+    return _connection(credential)
 
 
 class PublicEntry(BaseModel):
@@ -168,9 +172,7 @@ async def connect_entry(
         if error.response.status_code != 404:
             raise
         raise HTTPException(404, "ENTRY_NOT_FOUND") from None
-    return Connection(
-        entry_id=credential.entry_id, sign_in_status=sign_in_status(credential)
-    )
+    return _connection(credential)
 
 
 @router.post("/refresh", responses=error_responses(409, 502, 503, 504))
