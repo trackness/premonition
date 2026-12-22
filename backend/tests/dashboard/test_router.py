@@ -44,3 +44,33 @@ def test_the_summary_names_the_next_gameweek_after_a_deadline_without_a_sync(
         {"id": 2, "name": "Gameweek 2", "deadline_time": "2026-08-29T12:15:00Z"},
         {"id": 4, "name": "Gameweek 4", "deadline_time": "2026-09-05T10:45:00Z"},
     ]
+
+
+def test_the_summary_has_no_next_gameweek_once_the_last_deadline_passes(
+    app, client, session_factory
+):
+    with session_factory.begin() as session:
+        session.add_all(
+            Gameweek(
+                id=id,
+                name=f"Gameweek {id}",
+                deadline_time=datetime(2027, 5, day, 13, 30, tzinfo=UTC),
+                # As the last sync, before the deadline of 38, left them.
+                is_current=id == 37,
+                is_next=id == 38,
+                finished=id == 37,
+                data_checked=id == 37,
+            )
+            for id, day in [(37, 23), (38, 30)]
+        )
+
+    def next_at(now):
+        app.dependency_overrides[current_time] = lambda: now
+        return client.get("/api/dashboard/summary").json()["next_gameweek"]
+
+    deadline = datetime(2027, 5, 30, 13, 30, tzinfo=UTC)
+
+    assert [next_at(deadline - timedelta(seconds=1)), next_at(deadline)] == [
+        {"id": 38, "name": "Gameweek 38", "deadline_time": "2027-05-30T13:30:00Z"},
+        None,
+    ]
