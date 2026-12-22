@@ -32,6 +32,15 @@ def _is_due(
     )
 
 
+def _record_success(
+    session_factory: sessionmaker[Session], collection: Collection, now: datetime
+) -> None:
+    with session_factory.begin() as session:
+        snapshot = session.get_one(CollectorSnapshot, collection)
+        snapshot.expires_at = now + GAMEWEEKS_TTL
+        snapshot.detail = None
+
+
 async def collect_due(
     fpl: FplClient,
     session_factory: sessionmaker[Session],
@@ -42,3 +51,4 @@ async def collect_due(
     for collection, collector in _COLLECTORS:
         if await run_in_threadpool(_is_due, session_factory, collection, now):
             await collector(fpl, session_factory).collect(now)
+            await run_in_threadpool(_record_success, session_factory, collection, now)
