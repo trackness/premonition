@@ -24,9 +24,8 @@ from app.auth.models import FplCredential, VaultKey
 from app.auth.vault import Vault, VaultDep, VaultUnavailable, key_fingerprint
 from app.db import SessionFactoryDep
 from app.fpl.client import FplClientDep
-from app.fpl.freshness import NowDep, current_time
+from app.fpl.freshness import NowDep, current_time, get_clock
 from app.leagues.models import League, LeagueType
-from app.scheduler.jobs import get_clock
 from app.scheduler.lifespan import get_scheduler
 from app.settings import get_settings
 

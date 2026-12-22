@@ -18,8 +18,8 @@ from sqlalchemy import select
 
 from app.auth.models import FplCredential
 from app.auth.vault import Vault
+from app.fpl.freshness import get_clock
 from app.fpl.models import Fixture, Gameweek, Player
-from app.scheduler.jobs import get_clock
 from app.scheduler.lifespan import get_scheduler
 from app.sync.models import CollectorSnapshot, CollectorStatus
 

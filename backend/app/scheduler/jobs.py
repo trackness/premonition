@@ -3,12 +3,9 @@ from app.auth.vault import VaultDep
 from app.db import SessionFactoryDep
 from app.domain.rules.season_2026_27 import FINALIZATION_TIME, FINALIZATION_ZONE
 from app.fpl.client import FplClientDep
-from app.fpl.freshness import ClockDep, get_clock
+from app.fpl.freshness import ClockDep
 from app.scheduler.lifespan import SchedulerDep
 from app.sync.runner import SyncContextDep, collect_after_lockdown, collect_due
-
-# The clock of the jobs is replaced through `get_clock`, so it is offered here too.
-__all__ = ["get_clock", "register_jobs"]
 
 
 def register_jobs(
