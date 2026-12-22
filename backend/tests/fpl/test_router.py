@@ -425,6 +425,8 @@ def test_gameweeks_keep_their_last_good_items_with_a_note_when_the_refresh_faile
             (2, "2026-08-29T10:00:00Z", False, False, "PROVISIONAL"),
         ]
     ]
+    # The user reads this: it says what failed and holds nothing of the reason.
+    failure = "The last refresh from FPL failed."
     never_fetched = [
         {
             "state": state,
@@ -434,10 +436,10 @@ def test_gameweeks_keep_their_last_good_items_with_a_note_when_the_refresh_faile
             "note": note,
         }
         for state, note in [
-            ("not_synced", SomeNote()),
-            ("not_synced", SomeNote()),
-            ("not_collected", SomeNote()),
-            ("not_collected", SomeNote()),
+            ("not_synced", failure),
+            ("not_synced", failure),
+            ("not_collected", failure),
+            ("not_collected", failure),
             ("not_synced", None),
             ("not_collected", None),
         ]
@@ -450,9 +452,6 @@ def test_gameweeks_keep_their_last_good_items_with_a_note_when_the_refresh_faile
             "stale": False,
             "note": note,
         }
-        for note in [None, None, SomeNote(), SomeNote(), None]
+        for note in [None, None, failure, failure, None]
     ]
     assert answers == never_fetched + once_fetched
-    for answer in answers:
-        for secret in ("://", "premierleague.com", "s3cr3t", "t0ken"):
-            assert secret not in (answer["note"] or "")
