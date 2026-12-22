@@ -51,7 +51,7 @@ def _is_sensitive(name: object) -> bool:
     return str(name).lower().replace("-", "_") in SENSITIVE_FIELDS
 
 
-def _redact_fields[Name](fields: Mapping[Name, object]) -> dict[Name, object]:
+def redact_fields[Name](fields: Mapping[Name, object]) -> dict[Name, object]:
     return {
         name: _REDACTED if _is_sensitive(name) else _redact_value(value)
         for name, value in fields.items()
@@ -60,7 +60,7 @@ def _redact_fields[Name](fields: Mapping[Name, object]) -> dict[Name, object]:
 
 def _redact_value(value: object) -> object:
     if isinstance(value, Mapping):
-        return _redact_fields(value)
+        return redact_fields(value)
     if isinstance(value, (list, tuple)):
         # A header in a list of headers is a pair of its name and value.
         if len(value) == 2 and _is_sensitive(value[0]):
@@ -134,7 +134,7 @@ def configure_logging(level: str, stream: TextIO | None = None) -> None:
                 structlog.stdlib.ExtraAdder(allow=["otelTraceID", "otelSpanID"]),
                 structlog.stdlib.add_logger_name,
                 structlog.stdlib.ProcessorFormatter.remove_processors_meta,
-                lambda _logger, _name, fields: _redact_fields(fields),
+                lambda _logger, _name, fields: redact_fields(fields),
                 *renderers,
             ],
         )

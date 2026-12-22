@@ -238,7 +238,7 @@ Over OTLP the same records arrive with their fields as attributes, with two diff
 
 ### Sensitive data
 
-In the server's log on stdout, the values of fields and headers named `authorization`, `x-api-authorization`, `cookie`, `set-cookie`, `access_token`, `refresh_token` or `id_token` are redacted at any depth. Names match in any letter case, with `-` and `_` alike. Text inside messages is not searched.
+In the server's log on stdout and in the exported log records, the values of fields and headers named `authorization`, `x-api-authorization`, `cookie`, `set-cookie`, `access_token`, `refresh_token` or `id_token` are redacted at any depth. Names match in any letter case, with `-` and `_` alike. Text inside messages is not searched.
 
 The headers of these names are also redacted from the spans of outbound requests, which carry request and response headers only when `OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_CLIENT_REQUEST` or `..._CLIENT_RESPONSE` ask for them. Expressions in `OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SANITIZE_FIELDS` redact further headers there.
 
