@@ -72,3 +72,14 @@ class BootstrapStaticCollector:
                     status=CollectorStatus.OK,
                 )
             )
+
+
+class FixturesCollector:
+    """Collects FPL's fixtures from `fixtures/`."""
+
+    def __init__(
+        self, fpl: FplClient, session_factory: sessionmaker[Session]
+    ) -> None: ...
+
+    async def collect(self, now: datetime) -> None:
+        pass
