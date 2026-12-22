@@ -12,6 +12,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import sqlite
 
+import app.db
+
 # revision identifiers, used by Alembic.
 revision: str = "313edea4bfba"
 down_revision: str | Sequence[str] | None = "6f34827a8379"
@@ -52,7 +54,7 @@ def upgrade() -> None:
         ),
     )
     with op.batch_alter_table("fpl_credential", schema=None) as batch_op:
-        batch_op.add_column(sa.Column("lapsed_at", sa.String(), nullable=True))
+        batch_op.add_column(sa.Column("lapsed_at", app.db.UtcDateTime(), nullable=True))
         batch_op.add_column(
             sa.Column("cleared_league_name", sa.String(), nullable=True)
         )
