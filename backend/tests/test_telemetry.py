@@ -438,6 +438,40 @@ def test_credentials_in_a_mappings_items_view_are_redacted_in_every_log(
     assert not [line for line in stdout if "SENTINEL" in str(line)]
 
 
+def test_credentials_in_a_bound_items_view_are_redacted_in_every_log(
+    telemetry_app, otlp_receiver
+):
+    server = telemetry_app(OTEL_EXPORTER_OTLP_ENDPOINT=otlp_receiver.url)
+    answer = httpx2.get(f"{server.url}/api/test/log-bound-items-view")
+    assert answer.status_code == 500
+    stdout = server.stop()
+
+    redacted = [["authorization", "REDACTED"], ["content-type", "application/json"]]
+    for message in (
+        "headers noted",
+        "headers bound",
+        "Unhandled exception in FastAPI request",
+        '"GET /api/test/log-bound-items-view HTTP/1.1" 500',
+    ):
+        (record,) = [
+            record
+            for record in otlp_receiver.log_records()
+            if message in record.body.string_value
+        ]
+        (headers,) = [
+            plain(item.value) for item in record.attributes if item.key == "headers"
+        ]
+        assert headers == redacted, message
+    (line,) = [line for line in stdout if line["event"] == "headers bound"]
+    assert line["headers"] == redacted
+    assert not [
+        request.path
+        for request in otlp_receiver.requests
+        if b"SENTINEL" in request.message.SerializeToString()
+    ]
+    assert not [line for line in stdout if "SENTINEL" in str(line)]
+
+
 def test_redacting_fields_leaves_the_message_of_a_record_as_written(
     telemetry_app, otlp_receiver
 ):

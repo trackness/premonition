@@ -80,7 +80,8 @@ async def debug_outbound(client: HttpClientDep, url: Annotated[str, Header()]) -
     # A header that h11 refuses, such as a token with a line break: its error quotes the value.
     with contextlib.suppress(httpx2.LocalProtocolError):
         await client.get(url, headers={"Authorization": "Bearer SENTINEL\n"})
-    # HTTP/2 and proxies need packages that are not installed, so these records are traced as httpcore2 does.
+    # The two records below are traced here as httpcore2 does. HTTP/2 needs `h2`, which is not installed.
+    # A proxy works, but its record comes from a tunnel to an `https` URL, and the tests run no TLS server or proxy.
     request = httpcore2.Request("GET", url)
     async with Trace(
         "receive_response_headers",
@@ -186,6 +187,18 @@ async def log_items_views() -> None:
     }
     log.info("items listed", **fields)
     logging.getLogger("library").info("items listed", extra=fields)
+
+
+@router.get("/log-bound-items-view")
+async def log_bound_items_view() -> None:
+    structlog.contextvars.bind_contextvars(
+        headers=httpx2.Headers(
+            {"Authorization": "Bearer SENTINEL", "Content-Type": "application/json"}
+        ).items()
+    )
+    log.info("headers noted")
+    logging.getLogger("library").info("headers bound")
+    raise ValueError("refused")
 
 
 @router.get("/log-mapping-event")
