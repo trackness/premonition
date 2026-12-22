@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete, select, text
 
 from app.auth.models import FplCredential
+from app.fpl.freshness import current_time
 from app.fpl.leagues import choose_league
 from app.fpl.models import (
     Fixture,
@@ -33,13 +34,16 @@ FPL_API = "https://fantasy.premierleague.com/api/"
 
 @contextmanager
 def running(
-    app: FastAPI, finished: Queue | None = None
+    app: FastAPI,
+    finished: Queue | None = None,
+    clients: list[TestClient] | None = None,
 ) -> Generator[Callable[..., None]]:
     """The started application, as a function that runs the jobs due every minute.
 
     Given a time `at`, it runs instead the jobs whose schedules fire exactly then.
     Given an event `until`, it returns once that is set and leaves the job running:
-    the end of the run then arrives in `finished`.
+    the end of the run then arrives in `finished`. The application's client is added
+    to `clients`.
     """
     schedulers: list[AsyncIOScheduler] = []
     if finished is None:
@@ -52,7 +56,9 @@ def running(
         return scheduler
 
     app.dependency_overrides[get_scheduler] = kept_scheduler
-    with TestClient(app):
+    with TestClient(app) as client:
+        if clients is not None:
+            clients.append(client)
         (scheduler,) = schedulers
         jobs = scheduler.get_jobs()
         # Chosen by how often they run, so that the time of day changes nothing.
@@ -1693,6 +1699,9 @@ def test_an_outcome_is_recorded_only_for_the_entry_and_league_still_there(
     # After gameweek 16's deadline, and days before the next one.
     now = datetime(2026, 12, 23, 9, tzinfo=UTC)
     app.dependency_overrides[get_clock] = lambda: lambda: now
+    # When another entry is connected, while the sync waits for FPL.
+    connected_at = now + timedelta(minutes=1)
+    app.dependency_overrides[current_time] = lambda: connected_at
     # In the order in which a sync collects them.
     names = ("entry-leagues", "my-team", "league-standings", "rival-chips")
     of_the_league = ("league-standings", "rival-chips")
@@ -1710,8 +1719,14 @@ def test_an_outcome_is_recorded_only_for_the_entry_and_league_still_there(
             f"{FPL_API}leagues-classic/{league}/standings/",
             httpx2.Response(200, json=standings),
         )
+    # The other entry's only private league is the selected one.
     other_entry = fpl("entry-90000001")
     other_entry["id"] = 90_000_002
+    other_entry["leagues"]["classic"] = [
+        league
+        for league in other_entry["leagues"]["classic"]
+        if league["league_type"] != "x" or league["id"] == 80_000_001
+    ]
     offline_fpl.answer(
         FPL_API + "entry/90000002/", httpx2.Response(200, json=other_entry)
     )
@@ -1766,31 +1781,29 @@ def test_an_outcome_is_recorded_only_for_the_entry_and_league_still_there(
         return found and found[0]
 
     finished = Queue()
-    with running(app, finished) as run:
+    clients: list[TestClient] = []
+    with running(app, finished, clients) as run:
         held = offline_fpl.hold(url)
         try:
             run(until=held.arrived)
-            with session_factory.begin() as session:
-                credential = session.get_one(FplCredential, 1)
-                if change == "disconnected":
-                    session.delete(credential)
-                elif change == "replaced":
-                    # The new entry is in the selected league too: it stays selected.
-                    credential.entry_id = 90_000_002
-                elif change == "other-league":
+            if change == "disconnected":
+                with session_factory.begin() as session:
+                    session.delete(session.get_one(FplCredential, 1))
+            elif change == "replaced":
+                clients[0].post(
+                    "/api/auth/connect", json={"entry_id": 90_000_002}
+                ).raise_for_status()
+            elif change == "other-league":
+                with session_factory.begin() as session:
                     assert choose_league(session, 80_000_002)
-                # What has since been collected for the new entry or league.
-                if gone and change != "disconnected":
-                    session.merge(
-                        CollectorSnapshot(
-                            name=collection,
-                            fetched_at=now - timedelta(minutes=1),
-                            expires_at=now + timedelta(minutes=59),
-                            status=CollectorStatus.OK,
-                            detail=None,
-                        )
-                    )
             before = row(collection)
+            if change == "replaced":
+                # Connecting collects the new entry's leagues, and nothing else of it.
+                expires_at = connected_at + timedelta(hours=1)
+                of_the_connection = ("ok", connected_at, expires_at, None)
+                assert before == (
+                    of_the_connection if collection == "entry-leagues" else None
+                )
         finally:
             held.release()
         assert finished.get(timeout=10).exception is None
@@ -1810,7 +1823,9 @@ def test_an_outcome_is_recorded_only_for_the_entry_and_league_still_there(
                 for chip in fpl("entry-90000001-history")["chips"]
             ]
             assert played
-            assert chips == [played if recorded == "ok" and not gone else []]
+            # Connecting another entry removes the rivals.
+            of_the_rival = [played if recorded == "ok" and not gone else []]
+            assert chips == ([] if change == "replaced" else of_the_rival)
 
         if recorded == "paused":
             # What applies and was still to be collected is held back.
