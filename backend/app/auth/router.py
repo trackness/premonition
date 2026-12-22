@@ -36,7 +36,7 @@ from app.auth.keep_alive import (
     working_sign_in_status,
 )
 from app.auth.models import FplCredential, VaultKey
-from app.auth.vault import VaultDep, VaultStatus, VaultUnavailable
+from app.auth.vault import Vault, VaultDep, VaultStatus, VaultUnavailable
 from app.db import ReadSessionDep, SessionFactoryDep
 from app.fpl.client import FplClientDep
 from app.fpl.freshness import NowDep
@@ -133,9 +133,10 @@ class Connection(BaseModel):
     sign_in_status: SignInStatus
 
 
-def _connection(credential: FplCredential) -> Connection:
+def _connection(credential: FplCredential, vault: Vault) -> Connection:
     return Connection(
-        entry_id=credential.entry_id, sign_in_status=sign_in_status(credential)
+        entry_id=credential.entry_id,
+        sign_in_status=working_sign_in_status(credential, vault),
     )
 
 
@@ -170,7 +171,7 @@ async def import_sign_in(
         raise HTTPException(409, "SIGN_IN_REFUSED") from None
     except AnotherEntryConnected:
         raise HTTPException(409, "ANOTHER_ENTRY_CONNECTED") from None
-    return _connection(credential)
+    return _connection(credential, vault)
 
 
 class PublicEntry(BaseModel):
@@ -182,6 +183,7 @@ async def connect_entry(
     entry: PublicEntry,
     fpl: FplClientDep,
     session_factory: SessionFactoryDep,
+    vault: VaultDep,
     lock: RefreshLockDep,
     now: NowDep,
 ) -> Connection:
@@ -195,7 +197,7 @@ async def connect_entry(
         raise HTTPException(404, "ENTRY_NOT_FOUND") from None
     except AnotherEntryConnected:
         raise HTTPException(409, "ANOTHER_ENTRY_CONNECTED") from None
-    return _connection(credential)
+    return _connection(credential, vault)
 
 
 @router.post("/disconnect", status_code=204)
