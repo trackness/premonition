@@ -212,6 +212,58 @@ def test_captured_headers_of_outbound_requests_carry_no_credentials(
     assert not [line for line in stdout if "SENTINEL" in str(line)]
 
 
+@pytest.mark.parametrize(
+    "operators", ["X-Session-Key,x-debug-.*", ""], ids=["expressions", "empty"]
+)
+def test_the_operators_header_expressions_stay_in_force_beside_the_credentials(
+    telemetry_app, otlp_receiver, operators
+):
+    server = telemetry_app(
+        OTEL_EXPORTER_OTLP_ENDPOINT=otlp_receiver.url,
+        OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_CLIENT_REQUEST=".*",
+        OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_CLIENT_RESPONSE=".*",
+        OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SANITIZE_FIELDS=operators,
+    )
+    httpx2.get(
+        f"{server.url}/api/test/send-credentials",
+        headers={"url": f"{server.url}/api/test/issue-credentials"},
+    )
+    server.stop()
+
+    (outbound,) = [
+        attributes
+        for span in otlp_receiver.spans()
+        if str(
+            (attributes := otlp_receiver.attributes(span.attributes)).get("url.full")
+        ).endswith("/api/test/issue-credentials")
+    ]
+    headers = {
+        name.removeprefix("http."): [item.string_value for item in value.values]
+        for name, value in outbound.items()
+        if name.startswith(("http.request.header.", "http.response.header."))
+    }
+    redacted = ({"REDACTED"}, {"[REDACTED]"})
+    for direction in ("request", "response"):
+        for name in (
+            "authorization",
+            "x_api_authorization",
+            "cookie",
+            "set_cookie",
+            "access_token",
+            "refresh_token",
+            "id_token",
+        ):
+            header = f"{direction}.header.{name}"
+            assert set(headers[header]) in redacted, header
+        for name in ("x_session_key", "x_debug_dump"):
+            header = f"{direction}.header.{name}"
+            if operators:
+                assert set(headers[header]) in redacted, header
+            else:
+                assert headers[header] == ["operator-secret"], header
+        assert headers[f"{direction}.header.x_has_cookie"] == ["yes"]
+
+
 def test_the_server_stops_when_nothing_listens_at_the_endpoint(telemetry_app):
     with socket.socket() as closed:
         closed.bind(("127.0.0.1", 0))

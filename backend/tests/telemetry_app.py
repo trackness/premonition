@@ -42,6 +42,9 @@ async def send_credentials(
             "id_token": "SENTINEL",
             "Cookie-Policy": "strict",
             "X-Has-Cookie": "yes",
+            # For an operator's own setting to hide.
+            "X-Session-Key": "operator-secret",
+            "X-Debug-Dump": "operator-secret",
         },
     )
 
@@ -59,6 +62,8 @@ async def issue_credentials(response: Response) -> None:
         ("Id-Token", "SENTINEL"),
         ("Set-Cookie-Count", "2"),
         ("X-Has-Cookie", "yes"),
+        ("X-Session-Key", "operator-secret"),
+        ("X-Debug-Dump", "operator-secret"),
     ):
         response.headers.append(name, value)
 
