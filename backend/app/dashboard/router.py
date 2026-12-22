@@ -4,9 +4,8 @@ from sqlalchemy import select
 
 from app.auth.vault import VaultDep, VaultStatus
 from app.db import ReadSessionDep
-from app.fpl.freshness import current_and_next
+from app.fpl.freshness import NowDep, current_and_next
 from app.fpl.models import Gameweek
-from app.fpl.router import NowDep
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
 

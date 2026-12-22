@@ -1,8 +1,8 @@
 from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
-from typing import Annotated, Literal
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, HTTPException
 from pydantic import AwareDatetime, BaseModel, ConfigDict, computed_field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -13,8 +13,8 @@ from app.domain.rules.season_2026_27 import GameweekStatus, gameweek_status
 from app.fpl.freshness import (
     Collection,
     CurrentOrNext,
+    NowDep,
     current_and_next,
-    current_time,
     is_stale,
 )
 from app.fpl.leagues import choose_league
@@ -28,8 +28,6 @@ GAMEWEEKS_TTL = timedelta(minutes=30)
 GAMEWEEKS_DEADLINE_TTL = timedelta(minutes=5)
 LEAGUES_TTL = timedelta(hours=1)
 LEAGUES_DEADLINE_TTL = timedelta(minutes=5)
-
-NowDep = Annotated[datetime, Depends(current_time)]
 
 
 class GameweekOut(BaseModel):
