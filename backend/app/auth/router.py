@@ -1,10 +1,11 @@
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
-from pydantic import AwareDatetime, BaseModel
+from fastapi.concurrency import run_in_threadpool
+from pydantic import AwareDatetime, BaseModel, ConfigDict
 from sqlalchemy import select
 
-from app.auth.keep_alive import RefreshLockDep, SignInExpired, refresh_if_due
+from app.auth.keep_alive import RefreshLockDep, SignInExpired, get_access_token
 from app.auth.models import FplCredential, VaultKey
 from app.auth.vault import VaultDep, VaultStatus
 from app.db import ReadSessionDep, SessionFactoryDep
@@ -42,6 +43,8 @@ def auth_status(vault: VaultDep, session: ReadSessionDep) -> AuthStatus:
 
 
 class Refreshed(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     expires_at: AwareDatetime
 
 
@@ -56,7 +59,12 @@ async def refresh_tokens(
     if vault.status is not VaultStatus.READY:
         raise HTTPException(503)
     try:
-        expires_at = await refresh_if_due(fpl, session_factory, vault, lock, now)
+        await get_access_token(fpl, session_factory, vault, lock, now)
     except SignInExpired:
         raise HTTPException(409, "SIGN_IN_EXPIRED") from None
-    return Refreshed(expires_at=expires_at)
+
+    def read() -> Refreshed:
+        with session_factory.begin() as session:
+            return Refreshed.model_validate(session.get_one(FplCredential, 1))
+
+    return await run_in_threadpool(read)

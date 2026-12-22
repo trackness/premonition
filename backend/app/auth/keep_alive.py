@@ -26,16 +26,6 @@ class NotSignedIn(Exception):
     """No sign-in is stored."""
 
 
-async def get_access_token(
-    fpl: FplClient,
-    session_factory: sessionmaker[Session],
-    vault: Vault,
-    lock: asyncio.Lock,
-    now: datetime,
-) -> str:
-    return ""
-
-
 class TokenEndpointBody(BaseModel):
     # A validation error would otherwise show the tokens.
     model_config = ConfigDict(hide_input_in_errors=True)
@@ -90,30 +80,35 @@ def _is_due(credential: FplCredential, now: datetime) -> bool:
     return now >= cast(datetime, credential.expires_at) - DUE_BEFORE_EXPIRY
 
 
-async def refresh_if_due(
+async def get_access_token(
     fpl: FplClient,
     session_factory: sessionmaker[Session],
     vault: Vault,
     lock: asyncio.Lock,
     now: datetime,
-) -> datetime:
-    """Rotate the stored tokens if the access token is due, and return its expiry."""
+) -> str:
+    """A valid access token, refreshed first if it is due.
+
+    Raises `NotSignedIn`, `SignInExpired` or `VaultUnavailable` if there is none.
+    """
 
     def read() -> FplCredential:
         with session_factory.begin() as session:
-            return session.get_one(FplCredential, 1)
+            credential = session.get(FplCredential, 1)
+        if credential is None or credential.access_token is None:
+            raise NotSignedIn
+        if credential.lapsed_at:
+            raise SignInExpired
+        return credential
 
     credential = await run_in_threadpool(read)
     if _is_due(credential, now):
         async with lock:
-            lapse_seen = credential.lapsed_at
             # Another refresh may have finished while this one waited.
             credential = await run_in_threadpool(read)
-            if credential.lapsed_at != lapse_seen:
-                raise SignInExpired
             if _is_due(credential, now):
                 return await _redeem(fpl, session_factory, vault, now, credential)
-    return cast(datetime, credential.expires_at)
+    return vault.decrypt(cast(bytes, credential.access_token))
 
 
 async def _redeem(
@@ -122,8 +117,8 @@ async def _redeem(
     vault: Vault,
     now: datetime,
     credential: FplCredential,
-) -> datetime:
-    """Redeem the refresh token, store the outcome and return the new expiry."""
+) -> str:
+    """Redeem the refresh token, store the outcome and return the new access token."""
     response = await fpl.request(
         "POST",
         f"{credential.oidc_authority}/token",
@@ -152,4 +147,4 @@ async def _redeem(
             stored.expires_at = new_expires_at
 
     await run_in_threadpool(store)
-    return new_expires_at
+    return answer.access_token
