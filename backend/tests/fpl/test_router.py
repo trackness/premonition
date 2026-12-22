@@ -435,6 +435,83 @@ def test_the_current_and_next_gameweeks_are_chosen_by_deadline_not_by_id(
     ]
 
 
+def test_the_current_and_next_gameweeks_say_how_far_the_gameweeks_are_collected(
+    app, client, session_factory
+):
+    def stored(name, fetched_at, status=CollectorStatus.OK):
+        with session_factory.begin() as session:
+            session.merge(
+                CollectorSnapshot(
+                    name=name,
+                    fetched_at=fetched_at,
+                    expires_at=None,
+                    status=status,
+                    detail=None,
+                )
+            )
+
+    def answer_at(now):
+        app.dependency_overrides[current_time] = lambda: now
+        answer = client.get("/api/fpl/gameweeks/current-and-next").json()
+        return (
+            answer["state"],
+            sorted((item["which"], item["id"]) for item in answer["items"]),
+            answer["fetched_at"],
+            answer["stale"],
+            answer["note"],
+        )
+
+    def list_note():
+        return client.get("/api/fpl/gameweeks").json()["note"]
+
+    minute = timedelta(minutes=1)
+    fetched_at = datetime(2026, 8, 20, 9, 0, tzinfo=UTC)
+    answers = [answer_at(fetched_at)]
+    stored("set-piece-notes", datetime(2026, 8, 19, 9, 0, tzinfo=UTC))
+    answers.append(answer_at(fetched_at))
+
+    with session_factory.begin() as session:
+        session.add_all(
+            Gameweek(
+                id=id,
+                name=f"Gameweek {id}",
+                deadline_time=datetime(2026, 8, day, 10, 0, tzinfo=UTC),
+                is_current=id == 1,
+                is_next=id == 2,
+                finished=id == 1,
+                data_checked=id == 1,
+            )
+            for id, day in [(1, 15), (2, 22)]
+        )
+    stored("bootstrap-static", fetched_at)
+    answers += [
+        answer_at(fetched_at + 20 * minute),
+        answer_at(fetched_at + 31 * minute),
+    ]
+    # Within two hours of gameweek 2's deadline the TTL is 5 minutes.
+    refetched_at = datetime(2026, 8, 22, 8, 30, tzinfo=UTC)
+    stored("bootstrap-static", refetched_at)
+    answers.append(answer_at(refetched_at + 6 * minute))
+    stored("bootstrap-static", refetched_at, CollectorStatus.FAILED)
+    answers.append(answer_at(refetched_at + minute))
+    failed_note = list_note()
+    stored("bootstrap-static", refetched_at, CollectorStatus.PAUSED)
+    answers.append(answer_at(refetched_at + minute))
+    paused_note = list_note()
+
+    items = [("current", 1), ("next", 2)]
+    first, second = "2026-08-20T09:00:00Z", "2026-08-22T08:30:00Z"
+    assert answers == [
+        ("not_synced", [], None, False, None),
+        ("not_collected", [], None, False, None),
+        ("ok", items, first, False, None),
+        ("ok", items, first, True, None),
+        ("ok", items, second, True, None),
+        ("ok", items, second, False, failed_note),
+        ("ok", items, second, False, paused_note),
+    ]
+
+
 def test_gameweeks_note_only_their_own_failed_refresh_and_keep_their_last_good_items(
     app, client, session_factory
 ):
