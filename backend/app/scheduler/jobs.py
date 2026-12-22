@@ -6,12 +6,14 @@ from fastapi import Depends
 
 from app.db import SessionFactoryDep
 from app.fpl.client import FplClientDep
+from app.fpl.freshness import current_time
 from app.scheduler.lifespan import SchedulerDep
 from app.sync.runner import collect_due
 
 
-def get_clock() -> None:
+def get_clock() -> Callable[[], datetime]:
     """What tells a job the time of its run: it returns a function that gives it."""
+    return current_time
 
 
 ClockDep = Annotated[Callable[[], datetime], Depends(get_clock, scope="lifespan")]
