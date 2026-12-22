@@ -133,7 +133,8 @@ async def get_access_token(
 ) -> str:
     """A valid access token, refreshed first if it is due.
 
-    Raises `NotSignedIn`, `SignInExpired` or `VaultUnavailable` if there is none.
+    Raises `NotSignedIn`, `SignInExpired` or `VaultUnavailable` if there is none, and
+    `httpx2.HTTPError` or `FplGameUpdating` if the refresh fails: a later call tries again.
     """
 
     def read() -> FplCredential:
