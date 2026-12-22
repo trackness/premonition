@@ -1,4 +1,5 @@
 import asyncio
+import json
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs
@@ -333,6 +334,37 @@ def test_an_import_from_another_login_server_than_fpls_is_refused(
     assert [error["pointer"] for error in response.json()["errors"]] == ["#/key"]
     assert offline_fpl.requests == []
     assert stored_row(session_factory) is None
+
+
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+@pytest.mark.parametrize(
+    "refresh_token",
+    ["", "leaked-\n", "leaked-é", "leaked-\ud800"],
+    ids=["empty", "line-break", "not-ascii", "no-character"],
+)
+def test_an_import_with_a_refresh_token_that_no_server_issues_is_refused(
+    master_key, app, session_factory, offline_fpl, fpl, logs, refresh_token
+):
+    offline_fpl.answer(f"{FPL_API}me/", httpx2.Response(200, json=fpl("me")))
+    payload = sign_in_payload(made_up_jwt())
+    with_value(refresh_token=refresh_token)(payload)
+
+    # An unhandled exception is then answered and logged, as a server does it.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post(
+            "/api/auth/import",
+            # JSON's escapes can write half of a surrogate pair, which UTF-8 cannot.
+            content=json.dumps(payload),
+            headers={"Content-Type": "application/json"},
+        )
+
+    # It would be refused at the first refresh, and not as a lapse.
+    assert response.status_code == 422
+    pointers = [error["pointer"] for error in response.json()["errors"]]
+    assert pointers == ["#/value/refresh_token"]
+    assert offline_fpl.requests == []
+    assert stored_row(session_factory) is None
+    assert "leaked-" not in response.text + str(logs())
 
 
 @pytest.mark.parametrize("master_key", [KEY], indirect=True)
