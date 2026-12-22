@@ -340,7 +340,7 @@ def test_gameweeks_past_their_ttl_are_still_listed_marked_stale(
     ]
 
 
-def test_gameweeks_keep_their_last_good_items_with_a_note_when_the_refresh_failed(
+def test_gameweeks_note_only_their_own_failed_refresh_and_keep_their_last_good_items(
     app, client, session_factory
 ):
     fetched_at = datetime(2026, 8, 23, 9, 30, tzinfo=UTC)
