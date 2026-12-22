@@ -539,6 +539,128 @@ def test_on_the_morning_after_a_gameweeks_last_match_everything_is_collected(
         assert requested_at(following, run, at=following) == []
 
 
+def test_fpl_updating_the_game_pauses_the_sync_for_5_minutes_and_then_it_resumes(
+    app, session_factory, offline_fpl, fpl, logs
+):
+    # 09:01 UK on the morning after gameweek 16, which FPL has checked: its points
+    # are final.
+    lockdown = datetime(2026, 12, 22, 9, 1, tzinfo=UTC)
+    # FPL takes a while to answer.
+    answered_at = lockdown + timedelta(seconds=40)
+    pause_ends = answered_at + timedelta(minutes=5)
+    now = lockdown - timedelta(minutes=1)
+    updating = False
+
+    def clock() -> datetime:
+        if updating and any(
+            str(request.url) == FPL_API + "fixtures/"
+            for request in offline_fpl.requests
+        ):
+            return max(now, answered_at)
+        return now
+
+    app.dependency_overrides[get_clock] = lambda: clock
+
+    bootstrap = fpl("bootstrap-static")
+    for event in bootstrap["events"]:
+        if event["id"] == 16:
+            event.update(finished=True, data_checked=True)
+    fixtures = fpl("fixtures")
+    for fixture in fixtures:
+        if fixture["event"] == 16:
+            fixture.update(started=True, finished_provisional=True)
+    offline_fpl.answer(
+        FPL_API + "bootstrap-static/", httpx2.Response(200, json=bootstrap)
+    )
+
+    def fpl_has_fixtures() -> None:
+        offline_fpl.answer(FPL_API + "fixtures/", httpx2.Response(200, json=fixtures))
+
+    paths = (
+        "bootstrap-static/",
+        "fixtures/",
+        "team/set-piece-notes/",
+        "event/16/live/",
+    )
+    names = ("bootstrap-static", "fixtures", "set-piece-notes", "live-points")
+    not_collected = ("fixtures", "set-piece-notes", "live-points")
+
+    def requested_at(
+        time: datetime, run: Callable[..., None], *, at: datetime | None = None
+    ) -> list[str]:
+        nonlocal now
+        now = time
+        offline_fpl.requests.clear()
+        run(at=at, may_raise=True)
+        return [
+            str(request.url).removeprefix(FPL_API) for request in offline_fpl.requests
+        ]
+
+    def rows() -> dict[str, tuple[str, datetime | None]]:
+        with session_factory() as session:
+            return {
+                row.name: (row.status, row.fetched_at)
+                for row in session.scalars(select(CollectorSnapshot))
+                if row.name in names
+            }
+
+    fpl_has_fixtures()
+    with running(app) as run:
+        collected_at = now
+        requested_at(collected_at, run)
+        assert rows() == dict.fromkeys(names, ("ok", collected_at))
+
+        offline_fpl.answer(
+            FPL_API + "fixtures/",
+            httpx2.Response(503, json="The game is being updated."),
+        )
+        updating = True
+        requested = requested_at(lockdown, run, at=lockdown)
+        updating = False
+        # The run ends with the answer.
+        assert [path for path in requested if path in paths] == [
+            "bootstrap-static/",
+            "fixtures/",
+        ]
+        assert rows() == {
+            "bootstrap-static": ("ok", lockdown),
+            **dict.fromkeys(not_collected, ("paused", collected_at)),
+        }
+        with session_factory() as session:
+            for name in not_collected:
+                detail = session.get_one(CollectorSnapshot, name).detail
+                assert detail
+                assert "://" not in detail
+                assert "fantasy.premierleague.com" not in detail
+
+        fpl_has_fixtures()
+        assert requested_at(pause_ends - timedelta(microseconds=1), run) == []
+
+        # However young their data, and though the points were final.
+        requested = requested_at(pause_ends, run)
+        assert sorted(path for path in requested if path in paths) == [
+            "event/16/live/",
+            "fixtures/",
+            "team/set-piece-notes/",
+        ]
+        assert rows() == {
+            "bootstrap-static": ("ok", lockdown),
+            **dict.fromkeys(not_collected, ("ok", pause_ends)),
+        }
+        with session_factory() as session:
+            assert session.get_one(CollectorSnapshot, "live-points").expires_at is None
+
+    # An expected state, said once.
+    (record,) = [
+        record
+        for record in logs()
+        if record["logger"] == "app.sync.runner"
+        and record["level"] in ("warning", "error")
+    ]
+    assert record["level"] == "warning"
+    assert "exception" not in record
+
+
 def test_live_points_are_collected_every_2_minutes_from_kickoff_until_full_time(
     app, session_factory, offline_fpl, fpl
 ):
