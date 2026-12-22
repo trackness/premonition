@@ -1,6 +1,6 @@
 import logging
 import sys
-from collections.abc import Mapping
+from collections.abc import ItemsView, Mapping
 from contextlib import suppress
 from typing import Any, TextIO
 from urllib.parse import unquote, unquote_plus
@@ -76,6 +76,9 @@ def redact_fields[Name](fields: Mapping[Name, object]) -> dict[Name | str, Any]:
 def redact_value(value: object) -> Any:
     if isinstance(value, Mapping):
         return redact_fields(value)
+    # The OpenTelemetry SDK replaces a view, such as `headers.items()`, with its `repr`.
+    if isinstance(value, ItemsView):
+        value = list(value)
     if isinstance(value, (list, tuple)):
         # A header in a list of headers is a pair of its name and value.
         if len(value) == 2 and _is_sensitive(value[0]):
@@ -127,6 +130,8 @@ def configure_logging(level: str, stream: TextIO | None = None) -> None:
             *shared_processors,
             structlog.stdlib.PositionalArgumentsFormatter(),
             structlog.processors.StackInfoRenderer(),
+            # The OTLP export reads the event next, and its SDK would already have flattened a view.
+            lambda _logger, _name, fields: redact_fields(fields),
             structlog.stdlib.ProcessorFormatter.wrap_for_formatter,
         ],
         logger_factory=structlog.stdlib.LoggerFactory(),
