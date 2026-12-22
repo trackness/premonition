@@ -45,7 +45,7 @@ class CollectedOut[Item](BaseModel):
 
 def collection_state(session: Session, fetched_at: datetime | None) -> CollectionState:
     """The state of a collection last fetched at `fetched_at`."""
-    if fetched_at:
+    if fetched_at is not None:
         return "ok"
     any_fetched = select(CollectorSnapshot).where(
         CollectorSnapshot.fetched_at.is_not(None)
@@ -61,7 +61,7 @@ def list_gameweeks(
     fetched_at = snapshot.fetched_at if snapshot else None
     gameweeks = (
         session.scalars(select(Gameweek).order_by(Gameweek.id)).all()
-        if fetched_at
+        if fetched_at is not None
         else []
     )
     return CollectedOut(
