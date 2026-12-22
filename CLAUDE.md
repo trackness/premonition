@@ -17,7 +17,7 @@
 
 ## Branches and pull requests
 
-- `main` rejects direct pushes: never push to it or merge into it locally.
+- Never push to `main` or merge into it locally. GitHub does not stop you: the ruleset lets a repository admin's push through.
 - Commits follow Conventional Commits 1.0.0, and branches follow Conventional Branch 1.0.0 (lowercase `a-z`, `0-9` and single hyphens).
 - After a pull request is merged, switch to `main` and fast-forward it to `origin/main`.
 - No history in the tree: no comment, name or doc refers to earlier versions, removed files, specs, issues or pull requests.
