@@ -30,6 +30,7 @@ from app.fpl.collector import (
 from app.fpl.freshness import (
     GAMEWEEKS_DEADLINE_TTL,
     GAMEWEEKS_TTL,
+    LEAGUES_DEADLINE_TTL,
     LEAGUES_TTL,
     LIVE_POINTS_IDLE_TTL,
     LIVE_POINTS_TTL,
@@ -94,14 +95,25 @@ _SOURCES = {
         _without_sign_in(LivePointsCollector), LIVE_POINTS_IDLE_TTL
     ),
     Collection.ENTRY_LEAGUES: _Source(
-        _without_sign_in(EntryLeaguesCollector), LEAGUES_TTL, of_the_entry=True
+        _without_sign_in(EntryLeaguesCollector),
+        LEAGUES_TTL,
+        LEAGUES_DEADLINE_TTL,
+        of_the_entry=True,
     ),
-    Collection.MY_TEAM: _Source(MyTeamCollector, LEAGUES_TTL, of_the_entry=True),
+    Collection.MY_TEAM: _Source(
+        MyTeamCollector, LEAGUES_TTL, LEAGUES_DEADLINE_TTL, of_the_entry=True
+    ),
     Collection.LEAGUE_STANDINGS: _Source(
-        _without_sign_in(LeagueStandingsCollector), LEAGUES_TTL, of_the_entry=True
+        _without_sign_in(LeagueStandingsCollector),
+        LEAGUES_TTL,
+        LEAGUES_DEADLINE_TTL,
+        of_the_entry=True,
     ),
     Collection.RIVAL_CHIPS: _Source(
-        _without_sign_in(RivalChipsCollector), LEAGUES_TTL, of_the_entry=True
+        _without_sign_in(RivalChipsCollector),
+        LEAGUES_TTL,
+        LEAGUES_DEADLINE_TTL,
+        of_the_entry=True,
     ),
 }
 
