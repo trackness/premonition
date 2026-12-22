@@ -1577,3 +1577,29 @@ def test_the_chips_played_by_the_rivals_of_the_selected_league_are_stored(
         assert chips_of() == {e: chips for e, chips in third.items() if e != last}
         assert collected(session_factory, "rival-chips") == (now, CollectorStatus.OK)
         assert other_league() == untouched
+
+        # Another league is selected while the first history is awaited, and the
+        # first one again before a collection that went on would end.
+        for entry in rivals:
+            answer(entry, [("freehit", 12)])
+        kept = chips_of()
+        first_hold = offline_fpl.hold(order[0])
+        next_hold = offline_fpl.hold(order[1])
+        sent = len(offline_fpl.requests)
+        with ThreadPoolExecutor() as threads:
+            try:
+                collecting = threads.submit(client.post, "/test/collect/rival-chips")
+                assert first_hold.arrived.wait(5)
+                select_league(80_000_002)
+                first_hold.release()
+                # Until the collection ends, or asks for another history.
+                while not collecting.done() and not next_hold.arrived.wait(0.01):
+                    pass
+                select_league(80_000_001)
+            finally:
+                first_hold.release()
+                next_hold.release()
+            collecting.result()
+        assert requested(sent) == [order[0]]
+        assert row() == []
+        assert chips_of() == kept
