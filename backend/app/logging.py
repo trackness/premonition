@@ -65,7 +65,9 @@ def _redact_value(value: object) -> object:
         # A header in a list of headers is a pair of its name and value.
         if len(value) == 2 and _is_sensitive(value[0]):
             return [value[0], _REDACTED]
-        return [_redact_value(item) for item in value]
+        items = [_redact_value(item) for item in value]
+        # structlog takes `exc_info` as a tuple, not as a list.
+        return tuple(items) if isinstance(value, tuple) else items
     return value
 
 
@@ -115,7 +117,11 @@ def configure_logging(level: str, stream: TextIO | None = None) -> None:
         wrapper_class=structlog.stdlib.BoundLogger,
     )
     renderers = (
-        [structlog.dev.ConsoleRenderer()]
+        [
+            structlog.dev.ConsoleRenderer(
+                exception_formatter=structlog.dev.plain_traceback
+            )
+        ]
         if stream.isatty()
         else [structlog.processors.format_exc_info, structlog.processors.JSONRenderer()]
     )
