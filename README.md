@@ -331,7 +331,7 @@ Another job runs every five minutes, first five minutes after the start, and ref
 
 ### Adding a job
 
-Add the job and its schedule to `backend/app/scheduler/jobs.py`:
+Write the job in the package of its feature, and schedule it in `register_jobs` in `backend/app/scheduler/jobs.py`:
 
 ```python
 from sqlalchemy.orm import Session, sessionmaker

@@ -7,9 +7,9 @@ paths:
 
 - Request bodies that accept one of several shapes use a discriminated union, named with `type` (`type AnyLeakOverride = Annotated[Starts | Cameo | Out, Field(discriminator="kind")]`), so validation errors, the generated schema's included, point at the field and not at a union branch.
 - Every route declares its error statuses with `error_responses(...)` from `app.problems`.
-- Database-backed endpoints are plain `def` handlers that take `SessionDep`. A handler that also calls FPL or awaits a lock is `async def`: it awaits these, FPL through the shared client, and does each piece of database work through `run_in_threadpool` (FastAPI re-exports Starlette's) in its own short transaction from `SessionFactoryDep`, never holding a transaction across an `await`.
-- The handler or service that writes owns the transaction with `with session.begin():`.
-- A pure-read endpoint may take `ReadSessionDep` instead: it reads without waiting for or blocking a writer, and refuses writes.
+- A handler that awaits nothing is a plain `def`. For the database it takes `ReadSessionDep` if it only reads, which neither waits for a writer nor blocks one and refuses writes, and `SessionDep` if it writes.
+- A handler or job that awaits anything, such as an outbound request or an `asyncio.Lock`, is `async def`. The sessions are synchronous and would block the event loop, so it does each piece of database work through `run_in_threadpool` (FastAPI re-exports Starlette's), in its own short transaction from `SessionFactoryDep`. Never hold a transaction across an `await`.
+- Whoever opens a session owns its transaction: `with session.begin():` on a `SessionDep`, `with session_factory.begin() as session:` on a session of its own. A function that is given a session works in the transaction of its caller.
 - Use FastAPI `BackgroundTasks` only for short, best-effort work after a response.
 - Each background task takes the `SessionFactoryDep` of its endpoint as an argument and opens its own session in a transaction with `session_factory.begin()`, which commits, rolls back on error and closes; never hand the request's session to a task.
 - What is created once at startup and shared, such as a client or a pool, is a [lifespan dependency](https://fastapi.tiangolo.com/advanced/lifespan/) with its own `...Dep` alias; keep nothing on `app.state`. Close it in a `with` block or a `finally`, because a failed startup skips plain code after `yield`. Tests replace it through `app.dependency_overrides`, set before the `TestClient` context, and always use `TestClient` in a `with` block: without it every endpoint fails.
@@ -41,6 +41,6 @@ paths:
 ## Scheduled jobs
 
 - Follow [Adding a job](../../README.md#adding-a-job) and [Stopping](../../README.md#stopping).
-- Add jobs with the scheduler's own `add_job`, in `register_jobs` in `backend/app/scheduler/jobs.py`. Database work goes in a plain `def` job, because the sessions are synchronous and would block the event loop; outbound requests go in an `async def` job. A job that does both is `async def`: it awaits its requests and does each piece of database work through `run_in_threadpool` in its own short transaction from `SessionFactoryDep`, never holding a transaction across an `await`.
+- A job is a function in the package of its feature, as `keep_signed_in` in `backend/app/auth/keep_alive.py` is. `register_jobs` in `backend/app/scheduler/jobs.py` adds it with the scheduler's own `add_job`. A job that awaits nothing is a plain `def`, which runs in a worker thread.
 - Never create another scheduler or configure a persistent job store.
 - Test jobs live in `backend/tests/scheduler/` and are added by a function that replaces `register_jobs` in `app.dependency_overrides`, set before the `TestClient` context. Never add a demonstration job, or any production hook that loads test jobs.
