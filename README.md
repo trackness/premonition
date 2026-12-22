@@ -280,7 +280,9 @@ When FPL answers that it is updating the game, syncing pauses for 5 minutes from
 
 A second job runs at 09:01 UK time every day. On the morning after the last match of the current gameweek, by the stored kick-off times, it collects all of the above whatever their age, the final points included, and on other mornings it does nothing. A collection that fails in this run is recorded and logged in the same way, and the first job tries it again at each check until it succeeds, although its data is young, after a restart too. One that a pause held back is collected at the first check after the pause.
 
-The two syncing jobs never run at once: one that falls due while the other is running is skipped, without requesting or recording anything. When the 09:01 run is skipped on a morning on which it had everything to collect, the next check collects all of it instead, once; a restart forgets this.
+`POST /api/sync` collects all of the above on request, whatever its age, and answers with the collections as `GET /api/sync/collectors` lists them.
+
+No two syncs run at once: one that falls due, or is requested, while another is running is skipped, without requesting or recording anything, and a skipped request is answered at once with the collections as they stand. When a request, or the 09:01 run on a morning on which it had everything to collect, is skipped, the next check collects all of it instead, once; a restart forgets this.
 
 Another job runs every five minutes, first five minutes after the start, and refreshes the FPL sign-in's access token once it expires within ten minutes. Without a working sign-in (none stored, lapsed, or a vault that is not ready) it does nothing. A refresh that fails is logged at `warning` by the `app.auth.keep_alive` logger, leaves the stored sign-in as it is, and is tried again at the next run; one that FPL refuses with `invalid_grant` lapses the sign-in instead.
 
