@@ -183,6 +183,7 @@ def test_gameweeks_have_no_items_while_nothing_has_been_synced(client, session_f
         "items": [],
         "fetched_at": None,
         "stale": False,
+        "note": SomeNote(),
     }
 
 
