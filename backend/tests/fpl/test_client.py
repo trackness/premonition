@@ -9,7 +9,7 @@ import httpx2
 from fastapi import APIRouter
 from fastapi.testclient import TestClient
 
-from app.fpl.client import FplClientDep, get_retry_sleep
+from app.fpl.client import FplClientDep, OneSyncFplClient, get_retry_sleep
 from app.http_client import FplGameUpdating, get_rate_limiters
 
 # Six requests to each host: one more than it may get at once.
@@ -48,6 +48,24 @@ async def send_all(client: FplClientDep) -> list[float]:
             # A power of two, so that the times add up without rounding.
             now += 1 / 1024
         return await sends
+
+
+@router.get("/test/entries")
+async def read_entries(client: FplClientDep) -> list[str]:
+    """Read the pages of two entries, and the first one again, in one sync."""
+    fpl = OneSyncFplClient(client)
+    entries = (90_000_001, 90_000_002, 90_000_001)
+    return [(await fpl.read_entry(entry))["name"] for entry in entries]
+
+
+def test_an_entry_connected_during_a_sync_gets_its_own_page(app, offline_fpl):
+    app.include_router(router)
+    for entry, name in ((90_000_001, "First"), (90_000_002, "Second")):
+        url = f"https://fantasy.premierleague.com/api/entry/{entry}/"
+        offline_fpl.answer(url, httpx2.Response(200, json={"name": name}))
+
+    with TestClient(app) as client:
+        assert client.get("/test/entries").json() == ["First", "Second", "First"]
 
 
 def test_requests_beyond_a_hosts_rate_wait_and_another_host_does_not(app, offline_fpl):
