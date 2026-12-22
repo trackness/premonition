@@ -85,6 +85,14 @@ async def _store_connection(
         return await run_in_threadpool(store)
 
 
+def _forget_previous_entry(session: Session, stored: FplCredential) -> None:
+    """Drop what is kept for the stored entry: none of it applies to another."""
+    # The rivals go with their leagues.
+    session.execute(delete(League))
+    session.execute(delete(CollectorSnapshot))
+    stored.cleared_league_name = None
+
+
 async def connect(
     fpl: FplClient,
     session_factory: sessionmaker[Session],
@@ -113,12 +121,8 @@ async def connect(
             entry_id,
         ):
             raise AnotherEntryConnected
-        # Nothing kept for another entry applies to this one.
         if stored.entry_id != entry_id:
-            # The rivals go with their leagues.
-            session.execute(delete(League))
-            session.execute(delete(CollectorSnapshot))
-            stored.cleared_league_name = None
+            _forget_previous_entry(session, stored)
         return FplCredential(
             id=1,
             entry_id=entry_id,
