@@ -36,6 +36,293 @@
         }
       }
     },
+    "/api/auth/import": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Import Sign In",
+        "operationId": "import_sign_in",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrowserSignIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connection"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Gateway Timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/connect": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Connect Entry",
+        "operationId": "connect_entry",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicEntry"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connection"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Gateway Timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/disconnect": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Disconnect Entry",
+        "operationId": "disconnect_entry",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/refresh": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Refresh Tokens",
+        "operationId": "refresh_tokens",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Refreshed"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Gateway Timeout",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/automation/rules": {
       "get": {
         "tags": [
@@ -240,11 +527,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/GameweekOut"
-                  },
-                  "type": "array",
-                  "title": "Response List Gameweeks"
+                  "$ref": "#/components/schemas/CollectedOut_GameweekOut_"
                 }
               }
             }
@@ -255,6 +538,128 @@
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/fpl/gameweeks/current-and-next": {
+      "get": {
+        "tags": [
+          "fpl"
+        ],
+        "summary": "List Current And Next Gameweeks",
+        "operationId": "list_current_and_next_gameweeks",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectedOut_CurrentOrNextGameweekOut_"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/fpl/leagues": {
+      "get": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "List Leagues",
+        "operationId": "list_leagues",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeaguesOut"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/fpl/leagues/{league_id}/selected": {
+      "put": {
+        "tags": [
+          "leagues"
+        ],
+        "summary": "Select League",
+        "operationId": "select_league",
+        "parameters": [
+          {
+            "name": "league_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "League Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
                 }
               }
             }
@@ -445,6 +850,41 @@
         }
       }
     },
+    "/api/sync": {
+      "post": {
+        "tags": [
+          "sync"
+        ],
+        "summary": "Sync Now",
+        "operationId": "sync_now",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CollectorSnapshotOut"
+                  },
+                  "type": "array",
+                  "title": "Response Sync Now"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/sync/collectors": {
       "get": {
         "tags": [
@@ -509,15 +949,57 @@
               }
             ],
             "title": "Entry Id"
+          },
+          "sign_in_status": {
+            "type": "string",
+            "enum": [
+              "NOT_SIGNED_IN",
+              "SIGNED_IN",
+              "EXPIRED"
+            ],
+            "title": "Sign In Status"
+          },
+          "lapsed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lapsed At"
           }
         },
         "type": "object",
         "required": [
           "vault_status",
           "key_fingerprint",
-          "entry_id"
+          "entry_id",
+          "sign_in_status",
+          "lapsed_at"
         ],
         "title": "AuthStatus"
+      },
+      "BrowserSignIn": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^oidc\\.user:https://account\\.premierleague\\.com/as:[^:/]+$",
+            "title": "Key"
+          },
+          "value": {
+            "$ref": "#/components/schemas/StoredUser"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "value"
+        ],
+        "title": "BrowserSignIn",
+        "description": "A signed-in user as `oidc-client-ts` keeps it in the browser's storage."
       },
       "CalibrationEntryOut": {
         "properties": {
@@ -557,6 +1039,118 @@
           "recorded_at"
         ],
         "title": "CalibrationEntryOut"
+      },
+      "CollectedOut_CurrentOrNextGameweekOut_": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "not_synced",
+              "not_collected",
+              "ok"
+            ],
+            "title": "State"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CurrentOrNextGameweekOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "fetched_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetched At"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "items",
+          "fetched_at",
+          "stale",
+          "note"
+        ],
+        "title": "CollectedOut[CurrentOrNextGameweekOut]"
+      },
+      "CollectedOut_GameweekOut_": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "not_synced",
+              "not_collected",
+              "ok"
+            ],
+            "title": "State"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/GameweekOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "fetched_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetched At"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "items",
+          "fetched_at",
+          "stale",
+          "note"
+        ],
+        "title": "CollectedOut[GameweekOut]"
       },
       "CollectorSnapshotOut": {
         "properties": {
@@ -622,6 +1216,84 @@
           "paused"
         ],
         "title": "CollectorStatus"
+      },
+      "Connection": {
+        "properties": {
+          "entry_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Id"
+          },
+          "sign_in_status": {
+            "type": "string",
+            "enum": [
+              "NOT_SIGNED_IN",
+              "SIGNED_IN",
+              "EXPIRED"
+            ],
+            "title": "Sign In Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "entry_id",
+          "sign_in_status"
+        ],
+        "title": "Connection"
+      },
+      "CurrentOrNextGameweekOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "deadline_time": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Deadline Time"
+          },
+          "finished": {
+            "type": "boolean",
+            "title": "Finished"
+          },
+          "data_checked": {
+            "type": "boolean",
+            "title": "Data Checked"
+          },
+          "which": {
+            "type": "string",
+            "enum": [
+              "current",
+              "next"
+            ],
+            "title": "Which"
+          },
+          "status": {
+            "$ref": "#/components/schemas/GameweekStatus",
+            "readOnly": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "deadline_time",
+          "finished",
+          "data_checked",
+          "which",
+          "status"
+        ],
+        "title": "CurrentOrNextGameweekOut"
       },
       "DashboardSummary": {
         "properties": {
@@ -803,6 +1475,121 @@
         ],
         "title": "Health"
       },
+      "LeagueOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "member_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Member Count"
+          },
+          "entry_rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry Rank"
+          },
+          "selected": {
+            "type": "boolean",
+            "title": "Selected"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "member_count",
+          "entry_rank",
+          "selected"
+        ],
+        "title": "LeagueOut"
+      },
+      "LeaguesOut": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "not_synced",
+              "not_collected",
+              "ok"
+            ],
+            "title": "State"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LeagueOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "fetched_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetched At"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "cleared_league_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cleared League Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "items",
+          "fetched_at",
+          "stale",
+          "note",
+          "cleared_league_name"
+        ],
+        "title": "LeaguesOut"
+      },
       "NotificationSinkOut": {
         "properties": {
           "id": {
@@ -884,6 +1671,34 @@
           "blend"
         ],
         "title": "ProjectionSource"
+      },
+      "PublicEntry": {
+        "properties": {
+          "entry_id": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Entry Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "entry_id"
+        ],
+        "title": "PublicEntry"
+      },
+      "Refreshed": {
+        "properties": {
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "expires_at"
+        ],
+        "title": "Refreshed"
       },
       "RuleAction": {
         "type": "string",
@@ -997,6 +1812,30 @@
           "failed"
         ],
         "title": "SolveStatus"
+      },
+      "StoredUser": {
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "title": "Access Token"
+          },
+          "refresh_token": {
+            "type": "string",
+            "title": "Refresh Token"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "access_token",
+          "refresh_token",
+          "expires_at"
+        ],
+        "title": "StoredUser"
       },
       "VaultStatus": {
         "type": "string",

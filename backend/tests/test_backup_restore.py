@@ -124,6 +124,8 @@ def test_a_restore_under_another_key_is_a_key_mismatch(
         "vault_status": "READY",
         "key_fingerprint": key_fingerprint(key_a),
         "entry_id": None,
+        "sign_in_status": "NOT_SIGNED_IN",
+        "lapsed_at": None,
     }
 
 

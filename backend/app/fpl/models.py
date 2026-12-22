@@ -2,22 +2,18 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import (
-    JSON,
-    CheckConstraint,
-    ForeignKey,
-    String,
-    UniqueConstraint,
-)
+from sqlalchemy import JSON, CheckConstraint, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base, IntEnumType, enum_type
 from app.domain.rules.season_2026_27 import Chip, Position
 
 
-class LeagueType(StrEnum):
-    CLASSIC = "classic"
-    H2H = "h2h"
+class SquadSource(StrEnum):
+    # The signed-in `my-team`.
+    MY_TEAM = "my_team"
+    # The public picks, without free transfers, chip inventory or pick prices.
+    PUBLIC = "public"
 
 
 class Team(Base):
@@ -84,8 +80,9 @@ class SquadSnapshot(Base):
     gameweek_id: Mapped[int] = mapped_column(ForeignKey("gameweek.id"))
     fetched_at: Mapped[datetime]
     # Tenths of a million.
-    bank: Mapped[int]
-    free_transfers: Mapped[int]
+    bank: Mapped[int | None]
+    # Can be unknown on a signed-in squad too.
+    free_transfers: Mapped[int | None]
     active_chip: Mapped[Chip | None] = mapped_column(enum_type(Chip, "active_chip"))
     # Per pick: element, slot, purchase_price, selling_price, is_captain, is_vice_captain.
     picks: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
@@ -93,35 +90,26 @@ class SquadSnapshot(Base):
         JSON(none_as_null=True)
     )
     # Chip inventory per half of the season.
-    chips: Mapped[dict[str, Any]] = mapped_column(JSON)
+    chips: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
     state_hash: Mapped[str] = mapped_column(String(64))
+    source: Mapped[SquadSource] = mapped_column(enum_type(SquadSource, "source"))
 
 
-class League(Base):
-    __tablename__ = "league"
+class PlayerPoints(Base):
+    __tablename__ = "player_points"
 
-    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
-    name: Mapped[str]
-    league_type: Mapped[LeagueType] = mapped_column(
-        enum_type(LeagueType, "league_type")
+    player_id: Mapped[int] = mapped_column(ForeignKey("player.id"), primary_key=True)
+    gameweek_id: Mapped[int] = mapped_column(
+        ForeignKey("gameweek.id"), primary_key=True
     )
-    selected: Mapped[bool]
+    total_points: Mapped[int]
 
 
-class Rival(Base):
-    __tablename__ = "rival"
-    __table_args__ = (UniqueConstraint("league_id", "entry_id"),)
+class SetPieceNote(Base):
+    __tablename__ = "set_piece_note"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    league_id: Mapped[int] = mapped_column(
-        ForeignKey("league.id", ondelete="CASCADE"), index=True
-    )
-    entry_id: Mapped[int]
-    player_name: Mapped[str]
-    entry_name: Mapped[str]
-    rank: Mapped[int]
-    total: Mapped[int]
-    event_total: Mapped[int]
-    pinned: Mapped[bool]
-    chips_used: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
-    fetched_at: Mapped[datetime]
+    team_id: Mapped[int] = mapped_column(ForeignKey("team.id"))
+    info_message: Mapped[str]
+    source_link: Mapped[str]
+    external_link: Mapped[bool]

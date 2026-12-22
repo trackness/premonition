@@ -1,0 +1,364 @@
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+from queue import Queue
+
+import httpx2
+import pytest
+from apscheduler.events import (
+    EVENT_JOB_ERROR,
+    EVENT_JOB_EXECUTED,
+    EVENT_JOB_SUBMITTED,
+)
+from apscheduler.job import Job
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from app.auth.models import FplCredential
+from app.auth.vault import Vault
+from app.fpl.freshness import get_clock
+from app.fpl.models import Fixture, Gameweek, Player
+from app.scheduler.lifespan import get_scheduler
+from app.sync.models import CollectorSnapshot, CollectorStatus
+
+FPL_API = "https://fantasy.premierleague.com/api/"
+
+
+def test_public_fpl_data_is_collected_from_a_minute_after_the_start_and_after_30_minutes(
+    app, session_factory, offline_fpl, fpl
+):
+    # Days from any deadline in the recorded gameweeks.
+    collected_at = datetime(2026, 9, 1, 12, tzinfo=UTC)
+    now = collected_at
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+
+    schedulers: list[AsyncIOScheduler] = []
+    submitted = []
+    finished = Queue()
+
+    def kept_scheduler() -> AsyncIOScheduler:
+        scheduler = get_scheduler()
+        scheduler.add_listener(submitted.append, EVENT_JOB_SUBMITTED)
+        scheduler.add_listener(finished.put, EVENT_JOB_EXECUTED | EVENT_JOB_ERROR)
+        schedulers.append(scheduler)
+        return scheduler
+
+    app.dependency_overrides[get_scheduler] = kept_scheduler
+
+    # A row that has never been fetched is as due as a missing one.
+    with session_factory.begin() as session:
+        session.add(
+            CollectorSnapshot(
+                name="fixtures",
+                fetched_at=None,
+                expires_at=None,
+                status=CollectorStatus.FAILED,
+                detail="refused",
+            )
+        )
+
+    requests_seen = 0
+
+    def newly_requested() -> list[str]:
+        nonlocal requests_seen
+        new = offline_fpl.requests[requests_seen:]
+        requests_seen += len(new)
+        paths = [str(request.url).removeprefix(FPL_API) for request in new]
+        return [p for p in paths if p in ("bootstrap-static/", "fixtures/")]
+
+    before = datetime.now(UTC)
+    with TestClient(app):
+        after = datetime.now(UTC)
+        (scheduler,) = schedulers
+        jobs = scheduler.get_jobs()
+        minute = timedelta(minutes=1)
+        # A job set to a time of day may be due at any moment, and is held back here.
+        frequent = [job for job in jobs if interval(job) < timedelta(hours=1)]
+        for job in jobs:
+            if job not in frequent:
+                job.pause()
+        # Nothing runs at the start: the first run is a minute later.
+        assert submitted == []
+        assert all(job.next_run_time >= before + minute for job in frequent)
+        due = [job for job in frequent if job.next_run_time <= after + minute]
+        assert due
+        for job in due:
+            first = job.next_run_time
+            second = job.trigger.get_next_fire_time(first, first)
+            third = job.trigger.get_next_fire_time(second, second)
+            assert second - first <= minute
+            assert third - second == minute
+
+        def check_at(time: datetime) -> list[str]:
+            """Run the jobs due every minute as though it were `time`."""
+            nonlocal now
+            now = time
+            for job in due:
+                job.modify(next_run_time=datetime.now(UTC))
+                assert finished.get(timeout=10).exception is None
+            return newly_requested()
+
+        assert check_at(collected_at) == ["bootstrap-static/", "fixtures/"]
+
+        bootstrap = fpl("bootstrap-static")
+        with session_factory() as session:
+            assert set(session.scalars(select(Gameweek.id))) == {
+                event["id"] for event in bootstrap["events"]
+            }
+            assert {
+                player.id: (player.now_cost, player.news)
+                for player in session.scalars(select(Player))
+            } == {
+                element["id"]: (element["now_cost"], element["news"])
+                for element in bootstrap["elements"]
+            }
+            assert set(session.scalars(select(Fixture.id))) == {
+                fixture["id"] for fixture in fpl("fixtures")
+            }
+
+        # Each collection has its own age: the fixtures are now 10 minutes younger.
+        with session_factory.begin() as session:
+            session.get_one(CollectorSnapshot, "fixtures").fetched_at = (
+                collected_at + timedelta(minutes=10)
+            )
+        ttl = timedelta(minutes=30)
+        moment = timedelta(microseconds=1)
+        assert check_at(collected_at + ttl) == []
+        assert check_at(collected_at + ttl + moment) == ["bootstrap-static/"]
+        assert check_at(collected_at + timedelta(minutes=10) + ttl) == []
+        assert check_at(collected_at + timedelta(minutes=10) + ttl + moment) == [
+            "fixtures/"
+        ]
+
+        # 09:01 UK on the morning after the last match of gameweek 16: what has just
+        # been collected is collected once more.
+        lockdown = datetime(2026, 12, 22, 9, 1, tzinfo=UTC)
+        finished_fixtures = fpl("fixtures")
+        for fixture in finished_fixtures:
+            if fixture["event"] == 16:
+                fixture.update(started=True, finished_provisional=True)
+        offline_fpl.answer(
+            FPL_API + "fixtures/", httpx2.Response(200, json=finished_fixtures)
+        )
+        assert check_at(lockdown) == ["bootstrap-static/", "fixtures/"]
+        for job in jobs:
+            if job.trigger.get_next_fire_time(None, lockdown) == lockdown:
+                job.modify(next_run_time=datetime.now(UTC))
+                assert finished.get(timeout=10).exception is None
+        assert newly_requested() == ["bootstrap-static/", "fixtures/"]
+
+
+def interval(job: Job) -> timedelta:
+    """The time from the next run of `job` to the one after it."""
+    first = job.next_run_time
+    return job.trigger.get_next_fire_time(first, first) - first
+
+
+@contextmanager
+def running(app: FastAPI) -> Generator[Callable[[], None]]:
+    """The started application, as a function that runs the jobs due every minute."""
+    schedulers: list[AsyncIOScheduler] = []
+    finished = Queue()
+
+    def kept_scheduler() -> AsyncIOScheduler:
+        scheduler = get_scheduler()
+        scheduler.add_listener(finished.put, EVENT_JOB_EXECUTED | EVENT_JOB_ERROR)
+        schedulers.append(scheduler)
+        return scheduler
+
+    app.dependency_overrides[get_scheduler] = kept_scheduler
+    with TestClient(app):
+        (scheduler,) = schedulers
+        jobs = scheduler.get_jobs()
+        # Chosen by how often they run, so that the time of day changes nothing.
+        due = [job for job in jobs if interval(job) <= timedelta(minutes=1)]
+        assert due
+        for job in jobs:
+            if job not in due:
+                job.pause()
+
+        def run() -> None:
+            for job in due:
+                job.modify(next_run_time=datetime.now(UTC))
+                assert finished.get(timeout=10).exception is None
+
+        yield run
+
+
+def test_without_an_override_each_run_judges_the_age_of_the_data_by_the_present_time(
+    app, session_factory, offline_fpl, fpl
+):
+    def every_deadline_in(time_left: timedelta) -> None:
+        """Have FPL put each gameweek's deadline `time_left` from the present time."""
+        bootstrap = fpl("bootstrap-static")
+        for event in bootstrap["events"]:
+            event["deadline_time"] = (datetime.now(UTC) + time_left).isoformat()
+        offline_fpl.answer(
+            FPL_API + "bootstrap-static/", httpx2.Response(200, json=bootstrap)
+        )
+
+    def fetched_ago(name: str, age: timedelta) -> None:
+        with session_factory.begin() as session:
+            session.merge(
+                CollectorSnapshot(
+                    name=name,
+                    fetched_at=datetime.now(UTC) - age,
+                    status=CollectorStatus.OK,
+                )
+            )
+
+    paths = {
+        "bootstrap-static": "bootstrap-static/",
+        "fixtures": "fixtures/",
+        "set-piece-notes": "team/set-piece-notes/",
+    }
+
+    # Each well clear of its TTL, so that a slow machine changes nothing.
+    every_deadline_in(timedelta(days=7))
+    fetched_ago("fixtures", timedelta(minutes=29))
+    with running(app) as run:
+        # Twice, so that a time kept from the start or from an earlier run shows.
+        for _ in range(2):
+            fetched_ago("bootstrap-static", timedelta(minutes=31))
+            fetched_ago("set-piece-notes", timedelta(hours=25))
+            offline_fpl.requests.clear()
+            before = datetime.now(UTC)
+            run()
+            after = datetime.now(UTC)
+
+            requested = [
+                str(request.url).removeprefix(FPL_API)
+                for request in offline_fpl.requests
+            ]
+            assert sorted(path for path in requested if path in paths.values()) == [
+                paths["bootstrap-static"],
+                paths["set-piece-notes"],
+            ]
+            with session_factory() as session:
+                for name in ("bootstrap-static", "set-piece-notes"):
+                    snapshot = session.get_one(CollectorSnapshot, name)
+                    assert before <= snapshot.fetched_at <= after
+
+        # With the next deadline an hour away, the age limit of these two is 5 minutes.
+        every_deadline_in(timedelta(hours=1))
+        fetched_ago("bootstrap-static", timedelta(minutes=31))
+        run()
+        for older, younger in (
+            ("bootstrap-static", "fixtures"),
+            ("fixtures", "bootstrap-static"),
+        ):
+            fetched_ago(older, timedelta(minutes=6))
+            fetched_ago(younger, timedelta(minutes=4))
+            offline_fpl.requests.clear()
+            run()
+            requested = [
+                str(request.url).removeprefix(FPL_API)
+                for request in offline_fpl.requests
+            ]
+            assert [path for path in requested if path in paths.values()] == [
+                paths[older]
+            ]
+
+
+FIVE_MINUTES = timedelta(minutes=5)
+KEY = "k" * 32
+AUTHORITY = "https://account.premierleague.com/as"
+
+
+@pytest.fixture
+def master_key(monkeypatch):
+    """The app starts under `KEY`: request this before `app`."""
+    monkeypatch.setenv("PREMONITION_MASTER_KEY", KEY)
+
+
+@contextmanager
+def running_five_minute_jobs(app: FastAPI) -> Generator[Callable[[], None]]:
+    """The started application, as a function that runs the jobs due every 5 minutes."""
+    schedulers: list[AsyncIOScheduler] = []
+    finished = Queue()
+
+    def kept_scheduler() -> AsyncIOScheduler:
+        scheduler = get_scheduler()
+        scheduler.add_listener(finished.put, EVENT_JOB_EXECUTED | EVENT_JOB_ERROR)
+        schedulers.append(scheduler)
+        return scheduler
+
+    app.dependency_overrides[get_scheduler] = kept_scheduler
+    before = datetime.now(UTC)
+    with TestClient(app):
+        after = datetime.now(UTC)
+        (scheduler,) = schedulers
+        every_job = scheduler.get_jobs()
+        jobs = [job for job in every_job if interval(job) == FIVE_MINUTES]
+        assert jobs
+        # So that the end of no other run is taken for the end of one of these.
+        for job in every_job:
+            if job not in jobs:
+                job.pause()
+        # The first run is one interval after the start, not at the start.
+        assert all(
+            before + FIVE_MINUTES <= job.next_run_time <= after + FIVE_MINUTES
+            for job in jobs
+        )
+
+        def run() -> None:
+            for job in jobs:
+                job.modify(next_run_time=datetime.now(UTC))
+                assert finished.get(timeout=10).exception is None
+
+        yield run
+
+
+def test_a_sign_in_that_comes_due_is_refreshed_by_a_job_every_five_minutes(
+    master_key, app, session_factory, offline_fpl
+):
+    expiry = datetime(2027, 3, 13, 15, 0, tzinfo=UTC)
+    now = expiry - timedelta(minutes=10, seconds=1)
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+    vault = Vault.from_secrets([KEY])
+    with session_factory.begin() as session:
+        session.add(
+            FplCredential(
+                id=1,
+                oidc_authority=AUTHORITY,
+                oidc_client_id="made-up-client",
+                access_token=vault.encrypt("made-up-access-token"),
+                refresh_token=vault.encrypt("made-up-refresh-token"),
+                expires_at=expiry,
+                updated_at=expiry - timedelta(hours=8),
+            )
+        )
+    url = f"{AUTHORITY}/token"
+    offline_fpl.answer(
+        url,
+        httpx2.Response(
+            200,
+            json={
+                "access_token": "made-up-next-access-token",
+                "token_type": "Bearer",
+                "expires_in": 28800,
+                "refresh_token": "made-up-next-refresh-token",
+            },
+        ),
+        method="POST",
+    )
+
+    def token_requests() -> int:
+        return sum(str(request.url) == url for request in offline_fpl.requests)
+
+    with running_five_minute_jobs(app) as run:
+        run()
+        assert token_requests() == 0
+
+        # Each run judges by its own time: the token is now due.
+        now = expiry - timedelta(minutes=10)
+        run()
+        assert token_requests() == 1
+
+    with session_factory() as session:
+        credential = session.get_one(FplCredential, 1)
+    assert vault.decrypt(credential.access_token) == "made-up-next-access-token"
+    assert vault.decrypt(credential.refresh_token) == "made-up-next-refresh-token"
+    assert credential.expires_at == now + timedelta(seconds=28800)

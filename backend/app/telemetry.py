@@ -27,7 +27,12 @@ from opentelemetry.sdk.trace import Span, SpanProcessor, TracerProvider
 
 from app.db import EngineDep, ReadEngineDep
 from app.http_client import HttpClientDep
-from app.logging import redact_query, redact_url
+from app.logging import (
+    SENSITIVE_HEADER_EXPRESSIONS,
+    redact_fields,
+    redact_query,
+    redact_url,
+)
 from app.problems import skip_logged_exception
 from app.project import PROJECT_SLUG
 
@@ -49,13 +54,15 @@ class UrlRedactor(SpanProcessor):
                 span.set_attribute(name, redact(str(value)))
 
 
-class BoundFields(LogRecordProcessor):
-    """Add the fields bound with contextvars to the records of FastAPI and other libraries, as on stdout."""
+class LogFields(LogRecordProcessor):
+    """Give every exported record the fields bound with contextvars, as on stdout: with credentials redacted."""
 
     def on_emit(self, log_record: ReadWriteLogRecord) -> None:
         attributes = log_record.log_record.attributes
         if isinstance(attributes, MutableMapping):
-            for name, value in structlog.contextvars.get_contextvars().items():
+            # Redacted before they are assigned, which would flatten a view.
+            bound = redact_fields(structlog.contextvars.get_contextvars())
+            for name, value in bound.items():
                 attributes.setdefault(name, value)
 
     def shutdown(self, timeout_millis: float = 30_000, **_: object) -> None:
@@ -63,6 +70,14 @@ class BoundFields(LogRecordProcessor):
 
     def force_flush(self, timeout_millis: int = 30_000) -> bool:
         return True
+
+
+def _redact_record(record: logging.LogRecord) -> bool:
+    """Redact a record's `extra` before the SDK reads it, which would flatten a view."""
+    # `args` are part of the message, which stays as written.
+    fields = {name: value for name, value in vars(record).items() if name != "args"}
+    vars(record).update(redact_fields(fields))
+    return True
 
 
 def instrument_clients(
@@ -83,6 +98,13 @@ def add_telemetry() -> None:
     os.environ.setdefault("OTEL_SEMCONV_STABILITY_OPT_IN", "http,database")
     # At shutdown every export to a Collector that hangs waits this long, one after the other.
     os.environ.setdefault("OTEL_EXPORTER_OTLP_TIMEOUT", "3")
+    # Spans carry headers when the capture variables ask. These expressions are searched for in a header's own name.
+    sanitized = os.environ.get(
+        "OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SANITIZE_FIELDS"
+    )
+    os.environ["OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SANITIZE_FIELDS"] = ",".join(
+        filter(None, [sanitized, *SENSITIVE_HEADER_EXPRESSIONS])
+    )
 
     # Without a provider a request has no trace ID, and the log needs one even when nothing is exported.
     tracer_provider = TracerProvider()
@@ -90,7 +112,7 @@ def add_telemetry() -> None:
     trace.set_tracer_provider(tracer_provider)
 
     logger_provider = LoggerProvider()
-    logger_provider.add_log_record_processor(BoundFields())
+    logger_provider.add_log_record_processor(LogFields())
     set_logger_provider(logger_provider)
     StructlogInstrumentor().instrument()
     LoggingInstrumentor().instrument(inject_trace_context=True)
@@ -102,3 +124,4 @@ def add_telemetry() -> None:
             handler.addFilter(skip_logged_exception)
             # A failed export is logged; exporting that line would fail and log again, and the server would never stop.
             handler.addFilter(lambda record: is_instrumentation_enabled())
+            handler.addFilter(_redact_record)

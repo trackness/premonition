@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1
-FROM ghcr.io/pnpm/pnpm:12.29.0@sha256:c1e1c5314d3d41c540c138073b33094f482ebbff3e8b6f80e3ad62157664377c AS frontend
+FROM ghcr.io/pnpm/pnpm:12.30.1@sha256:3124aecab7198bf53e203bad0cb9bb21e07840bffaad6482737bc7ec28c4a448 AS frontend
 WORKDIR /frontend
 COPY --link frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
-# Also installs the Node.js that devEngines.runtime declares.
-RUN --mount=type=cache,id=pnpm,target=/var/cache/pnpm pnpm install --store-dir /var/cache/pnpm --frozen-lockfile
+# Also installs the Node.js that devEngines.runtime declares. node_modules only links to it in pnpm's store, which a cache mount would leave out of the layer.
+RUN pnpm install --frozen-lockfile
 COPY --link frontend/ ./
 # Vite lists only the packages in JavaScript chunks; these three reach the build through CSS.
 RUN pnpm run build && cat \
@@ -11,7 +11,7 @@ RUN pnpm run build && cat \
     node_modules/tailwindcss/LICENSE \
     node_modules/tw-animate-css/LICENSE >> dist/.vite/license.md
 
-FROM ghcr.io/astral-sh/uv:0.13.15-python3.15-trixie-slim@sha256:13f26d88c3acd9b155db42e52d4d6e5620d94f5f6617dee5461dfdf550fb4df6 AS backend-build
+FROM ghcr.io/astral-sh/uv:0.14.0-python3.15-trixie-slim@sha256:864fec3566dc96fed76c6cc5aeb3b7d4f508f857b9ab976f418afcc502baafcf AS backend-build
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_NO_DEV=1 UV_PYTHON_DOWNLOADS=0
 WORKDIR /app
 RUN --mount=type=cache,target=/root/.cache/uv \

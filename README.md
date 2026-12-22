@@ -50,7 +50,7 @@ An invalid value in this table stops startup with an error, except in `FORWARDED
 | `DATABASE_PATH` | `data/app.db` | The SQLite file, relative to the working directory, which is `backend/` for every task; its directory is created if missing. |
 | `UVICORN_HOST` | `127.0.0.1` | The address the server listens on. The image always listens on `0.0.0.0`. |
 | `UVICORN_PORT` | `8000` | The port the server listens on. |
-| `LOG_LEVEL` | `INFO` | The log level, applied to every logger, except the reloader's own lines in development. |
+| `LOG_LEVEL` | `INFO` | The log level, applied to every logger, except the reloader's own lines in development, and `httpcore2.http11` and `httpcore2.http2`, which stay at `INFO` because their debug records hold headers as text, credentials included. |
 | `UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN` | `10` | Seconds to wait for in-flight requests after a stop signal; see [Shutdown budget](#shutdown-budget). |
 | `SHUTDOWN_CLEANUP_TIMEOUT` | `15` | Seconds that scheduled jobs get to finish after in-flight requests drain; see [Shutdown budget](#shutdown-budget). |
 | `FORWARDED_ALLOW_IPS` | see [Reverse proxy](#reverse-proxy) | The proxies whose forwarded headers are trusted. |
@@ -101,7 +101,7 @@ Request validation failures return 422 with the detail `Request validation faile
 }
 ```
 
-An outbound call that fails, and that the application lets propagate, returns 504 (Gateway Timeout) when it timed out and 502 (Bad Gateway) otherwise, with no upstream details in the body.
+An outbound call that fails, and that the application lets propagate, returns 504 (Gateway Timeout) when it timed out and 502 (Bad Gateway) otherwise, with no upstream details in the body. The exception is a 503 or an HTML page from FPL, which means that it is updating the game: the request is not sent again, and the failure, when the application lets it propagate, returns 503 (Service Unavailable) with the detail `FPL_GAME_UPDATING`.
 
 ## Deployment
 
@@ -238,6 +238,10 @@ Over OTLP the same records arrive with their fields as attributes, with two diff
 
 ### Sensitive data
 
+In the server's log on stdout and in the exported log records, the values of fields and headers named `authorization`, `x-api-authorization`, `cookie`, `set-cookie`, `access_token`, `refresh_token` or `id_token` are redacted at any depth. Names match in any letter case, with `-` and `_` alike. Text inside messages is not searched.
+
+The headers of these names are also redacted from the spans of outbound requests, which carry request and response headers only when `OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_CLIENT_REQUEST` or `..._CLIENT_RESPONSE` ask for them. Expressions in `OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SANITIZE_FIELDS` redact further headers there.
+
 Sign-in parameters (`code`, `state`, tokens and `client_secret`) and the keys of signed URLs are redacted from the URLs in spans, the access log, WebSocket connections included, and the log of outbound requests before they leave the application. The list is `SENSITIVE_QUERY_PARAMETERS`, in `backend/app/logging.py` and, for the browser, `frontend/src/telemetry/redact.ts`; change both. Exception messages are not redacted, and httpx2's `raise_for_status()` puts the full URL in its message. For anything else, OpenTelemetry's [guidance](https://opentelemetry.io/docs/security/handling-sensitive-data/) is not to collect it, or to redact it in a Collector. For example, to redact an `email` parameter:
 
 ```yaml
@@ -268,11 +272,67 @@ Keep `@opentelemetry/api` inside the range that the browser packages accept (1.1
 
 The application runs one APScheduler `AsyncIOScheduler` inside its single Uvicorn process, under `task dev` and in the container alike, whatever `WEB_CONCURRENCY` says. Do not add workers: each would run every scheduled job again.
 
-Schedules are declared in code, in `register_jobs` in `backend/app/scheduler/jobs.py`, and recreated in memory at every start, so a schedule added while the application runs is gone after a restart. The baseline declares no jobs.
+Schedules are declared in code, in `register_jobs` in `backend/app/scheduler/jobs.py`, and recreated in memory at every start, so a schedule added while the application runs is gone after a restart.
+
+### Collecting FPL's data
+
+One job checks every minute, first a minute after the start. In this order, it collects whatever was never collected or has outlived its age limit:
+
+| Collection | Data | Age limit | From 2 hours before a deadline until it |
+| --- | --- | --- | --- |
+| `bootstrap-static` | The gameweeks, clubs and players | 30 minutes | 5 minutes |
+| `fixtures` | The fixtures | 30 minutes | 5 minutes |
+| `set-piece-notes` | The clubs' set-piece notes | 24 hours | 24 hours |
+| `live-points` | The players' points in the current gameweek | 2 minutes while one of its matches is in play, and otherwise 30 minutes | No different |
+| `entry-leagues` | The connected entry's private classic leagues | 1 hour | 5 minutes |
+| `my-team` | The connected entry's team | 1 hour | 5 minutes |
+| `league-standings` | The standings of the selected league | 1 hour | 5 minutes |
+| `rival-chips` | The chips that the entry's rivals in that league have played | 1 hour | 5 minutes |
+
+A collection that does not apply is neither requested nor recorded:
+
+- The last four apply only while an entry is connected, and the standings and the chips only while a league is selected too.
+- The points apply only while there is a current gameweek, so not before the first deadline.
+- The team applies only while the gameweek it is read by exists. That is the next one while the sign-in works (stored, not lapsed, and a vault that is ready), and otherwise the current one, for its public picks.
+
+The points follow the matches of their gameweek:
+
+- A match is in play from its kick-off time until it is provisionally finished.
+- Once FPL has checked the gameweek's data, the points are collected once more, whatever their age, and then no more: their row has no expiry.
+- Points fetched before the current gameweek's deadline are an earlier gameweek's, so a new current gameweek's points are collected at once.
+
+`GET /api/sync/collectors` lists what became of each collection:
+
+- One that succeeds clears its earlier failure and records when its data expires, if it does.
+- Where FPL's 404 only says that it has nothing yet or any more, the collection succeeds: an entry that joined after the current gameweek's deadline, by the `started_event` of its page, has no public picks and keeps its last stored team, if any; a deleted league has no standings; and a rival without a history keeps the chips stored for them. Any other 404 is a failure.
+- One that fails keeps what is stored, is recorded as failed, is logged at `error` with its traceback by the `app.sync.runner` logger, and is tried again at the next check. It does not stop the collections after it, although neither the fixtures nor the notes can be stored until the clubs are.
+- Neither a failure nor a pause is recorded on one of the entry's four collections if the entry is disconnected or replaced before it is written, nor on the standings or the chips if another league is selected by then.
+
+### Pausing while FPL updates the game
+
+When FPL answers that it is updating the game, syncing pauses for 5 minutes from that answer. No sync requests anything from FPL then: what it was to collect, the collection that got the answer included, keeps its data and is recorded as paused, and is collected at the first check after the pause, whatever its age. The pause is logged once, at `warning`, and is forgotten at a restart.
+
+### Collecting everything
+
+Two things collect all that applies, whatever its age, the final points included:
+
+- A second job, at 09:01 UK time on the morning after the last match of the current gameweek, by the stored kick-off times. It runs every day, and on other mornings it does nothing. A collection that fails in this run is recorded and logged in the same way, and the first job tries it again at each check until it succeeds, although its data is young, after a restart too. One that a pause held back is collected at the first check after the pause.
+- `POST /api/sync`, on request. It answers with the collections as `GET /api/sync/collectors` lists them.
+
+### One sync at a time
+
+No two syncs run at once:
+
+- A scheduled one that falls due while another is running is skipped, without requesting or recording anything. When the 09:01 run is skipped on a morning on which it had everything to collect, the next check collects all of it instead, once; a restart forgets this.
+- A request made while another sync is running waits for it to finish, requesting nothing meanwhile, then collects everything, and is answered when that is done.
+
+### Keeping the FPL sign-in
+
+Another job runs every five minutes, first five minutes after the start, and refreshes the FPL sign-in's access token once it expires within ten minutes. Without a working sign-in (none stored, lapsed, or a vault that is not ready) it does nothing. `GET /api/auth/status` calls nobody signed in while the vault is not ready; the sign-in stays stored, and works again once the application is started with its key. A refresh that fails is logged at `warning` by the `app.auth.keep_alive` logger, leaves the stored sign-in as it is, and is tried again at the next run; one that FPL refuses with `invalid_grant` lapses the sign-in instead.
 
 ### Adding a job
 
-Add the job and its schedule to `backend/app/scheduler/jobs.py`:
+Write the job in the package of its feature, and schedule it in `register_jobs` in `backend/app/scheduler/jobs.py`:
 
 ```python
 from sqlalchemy.orm import Session, sessionmaker
@@ -299,9 +359,9 @@ def register_jobs(scheduler: SchedulerDep, session_factory: SessionFactoryDep) -
 
 `add_job` is APScheduler's own: its [user guide](https://apscheduler.readthedocs.io/en/3.x/userguide.html) describes the triggers and options. For this application:
 
-- Put database work in a plain `def` job. It runs in a worker thread, while an `async def` job runs on the event loop, which the synchronous sessions would block.
+- Put database work in a plain `def` job. It runs in a worker thread, while an `async def` job runs on the event loop, which the synchronous sessions would block. A job that also makes outbound calls is `async def`, and does each piece of database work through `run_in_threadpool` in its own short transaction, never holding one across an `await`.
 - What a job uses is a parameter of `register_jobs`, a [lifespan dependency](https://fastapi.tiangolo.com/advanced/lifespan/), so it closes only after [the wait for the runs in progress](#stopping).
-- An `async def` job can make outbound calls with the shared client, `HttpClientDep`.
+- An `async def` job can ask FPL and its login server through `FplClientDep`, and make any other outbound call with the shared client, `HttpClientDep`.
 - Open the job's own session with `session_factory.begin()`: committed on success, rolled back on error, always closed. Never hand a request's session to a job. The job's transaction holds SQLite's write lock from its first statement until it ends; other writes, and reads outside `ReadSessionDep`, wait for it at most five seconds and then fail with "database is locked", so keep the transaction short.
 - A trigger's times are in UTC unless it names a `timezone`.
 - A run may start up to 60 seconds late; a later one is skipped. Set `misfire_grace_time` on a job to change that.

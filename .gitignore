@@ -10,3 +10,6 @@ CLAUDE.local.md
 docs/PRD.md
 docs/PLAYBOOK.md
 .claude/rules/fpl-domain.md
+docs/PRD.md.*.bkp
+docs/PLAYBOOK.md.*.bkp
+.claude/rules/fpl-domain.md.*.bkp

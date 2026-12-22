@@ -9,6 +9,7 @@ import app.automation.models
 import app.calibration.models
 import app.execution.models
 import app.fpl.models
+import app.leagues.models
 import app.notifications.models
 import app.projections.models
 import app.solver.models

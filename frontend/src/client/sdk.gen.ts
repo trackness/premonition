@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { AuthStatusData, AuthStatusErrors, AuthStatusResponses, DashboardSummaryData, DashboardSummaryErrors, DashboardSummaryResponses, DemoSeasonData, DemoSeasonErrors, HealthzData, HealthzErrors, HealthzResponses, ListCalibrationLedgerData, ListCalibrationLedgerErrors, ListCalibrationLedgerResponses, ListCollectorSnapshotsData, ListCollectorSnapshotsErrors, ListCollectorSnapshotsResponses, ListExecutionAuditData, ListExecutionAuditErrors, ListExecutionAuditResponses, ListGameweeksData, ListGameweeksErrors, ListGameweeksResponses, ListNotificationSinksData, ListNotificationSinksErrors, ListNotificationSinksResponses, ListProjectionsData, ListProjectionsErrors, ListProjectionsResponses, ListScheduledRulesData, ListScheduledRulesErrors, ListScheduledRulesResponses, ListSolveRunsData, ListSolveRunsErrors, ListSolveRunsResponses } from './types.gen';
+import type { AuthStatusData, AuthStatusErrors, AuthStatusResponses, ConnectEntryData, ConnectEntryErrors, ConnectEntryResponses, DashboardSummaryData, DashboardSummaryErrors, DashboardSummaryResponses, DemoSeasonData, DemoSeasonErrors, DisconnectEntryData, DisconnectEntryErrors, DisconnectEntryResponses, HealthzData, HealthzErrors, HealthzResponses, ImportSignInData, ImportSignInErrors, ImportSignInResponses, ListCalibrationLedgerData, ListCalibrationLedgerErrors, ListCalibrationLedgerResponses, ListCollectorSnapshotsData, ListCollectorSnapshotsErrors, ListCollectorSnapshotsResponses, ListCurrentAndNextGameweeksData, ListCurrentAndNextGameweeksErrors, ListCurrentAndNextGameweeksResponses, ListExecutionAuditData, ListExecutionAuditErrors, ListExecutionAuditResponses, ListGameweeksData, ListGameweeksErrors, ListGameweeksResponses, ListLeaguesData, ListLeaguesErrors, ListLeaguesResponses, ListNotificationSinksData, ListNotificationSinksErrors, ListNotificationSinksResponses, ListProjectionsData, ListProjectionsErrors, ListProjectionsResponses, ListScheduledRulesData, ListScheduledRulesErrors, ListScheduledRulesResponses, ListSolveRunsData, ListSolveRunsErrors, ListSolveRunsResponses, RefreshTokensData, RefreshTokensErrors, RefreshTokensResponses, SelectLeagueData, SelectLeagueErrors, SelectLeagueResponses, SyncNowData, SyncNowErrors, SyncNowResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -22,6 +22,40 @@ export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends 
  * Auth Status
  */
 export const authStatus = <ThrowOnError extends boolean = false>(options?: Options<AuthStatusData, ThrowOnError>): RequestResult<AuthStatusResponses, AuthStatusErrors, ThrowOnError> => (options?.client ?? client).get<AuthStatusResponses, AuthStatusErrors, ThrowOnError>({ url: '/api/auth/status', ...options });
+
+/**
+ * Import Sign In
+ */
+export const importSignIn = <ThrowOnError extends boolean = false>(options: Options<ImportSignInData, ThrowOnError>): RequestResult<ImportSignInResponses, ImportSignInErrors, ThrowOnError> => (options.client ?? client).post<ImportSignInResponses, ImportSignInErrors, ThrowOnError>({
+    url: '/api/auth/import',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Connect Entry
+ */
+export const connectEntry = <ThrowOnError extends boolean = false>(options: Options<ConnectEntryData, ThrowOnError>): RequestResult<ConnectEntryResponses, ConnectEntryErrors, ThrowOnError> => (options.client ?? client).post<ConnectEntryResponses, ConnectEntryErrors, ThrowOnError>({
+    url: '/api/auth/connect',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Disconnect Entry
+ */
+export const disconnectEntry = <ThrowOnError extends boolean = false>(options?: Options<DisconnectEntryData, ThrowOnError>): RequestResult<DisconnectEntryResponses, DisconnectEntryErrors, ThrowOnError> => (options?.client ?? client).post<DisconnectEntryResponses, DisconnectEntryErrors, ThrowOnError>({ url: '/api/auth/disconnect', ...options });
+
+/**
+ * Refresh Tokens
+ */
+export const refreshTokens = <ThrowOnError extends boolean = false>(options?: Options<RefreshTokensData, ThrowOnError>): RequestResult<RefreshTokensResponses, RefreshTokensErrors, ThrowOnError> => (options?.client ?? client).post<RefreshTokensResponses, RefreshTokensErrors, ThrowOnError>({ url: '/api/auth/refresh', ...options });
 
 /**
  * List Scheduled Rules
@@ -54,6 +88,21 @@ export const demoSeason = <ThrowOnError extends boolean = false>(options?: Optio
 export const listGameweeks = <ThrowOnError extends boolean = false>(options?: Options<ListGameweeksData, ThrowOnError>): RequestResult<ListGameweeksResponses, ListGameweeksErrors, ThrowOnError> => (options?.client ?? client).get<ListGameweeksResponses, ListGameweeksErrors, ThrowOnError>({ url: '/api/fpl/gameweeks', ...options });
 
 /**
+ * List Current And Next Gameweeks
+ */
+export const listCurrentAndNextGameweeks = <ThrowOnError extends boolean = false>(options?: Options<ListCurrentAndNextGameweeksData, ThrowOnError>): RequestResult<ListCurrentAndNextGameweeksResponses, ListCurrentAndNextGameweeksErrors, ThrowOnError> => (options?.client ?? client).get<ListCurrentAndNextGameweeksResponses, ListCurrentAndNextGameweeksErrors, ThrowOnError>({ url: '/api/fpl/gameweeks/current-and-next', ...options });
+
+/**
+ * List Leagues
+ */
+export const listLeagues = <ThrowOnError extends boolean = false>(options?: Options<ListLeaguesData, ThrowOnError>): RequestResult<ListLeaguesResponses, ListLeaguesErrors, ThrowOnError> => (options?.client ?? client).get<ListLeaguesResponses, ListLeaguesErrors, ThrowOnError>({ url: '/api/fpl/leagues', ...options });
+
+/**
+ * Select League
+ */
+export const selectLeague = <ThrowOnError extends boolean = false>(options: Options<SelectLeagueData, ThrowOnError>): RequestResult<SelectLeagueResponses, SelectLeagueErrors, ThrowOnError> => (options.client ?? client).put<SelectLeagueResponses, SelectLeagueErrors, ThrowOnError>({ url: '/api/fpl/leagues/{league_id}/selected', ...options });
+
+/**
  * Healthz
  */
 export const healthz = <ThrowOnError extends boolean = false>(options?: Options<HealthzData, ThrowOnError>): RequestResult<HealthzResponses, HealthzErrors, ThrowOnError> => (options?.client ?? client).get<HealthzResponses, HealthzErrors, ThrowOnError>({ url: '/healthz', ...options });
@@ -72,6 +121,11 @@ export const listProjections = <ThrowOnError extends boolean = false>(options: O
  * List Solve Runs
  */
 export const listSolveRuns = <ThrowOnError extends boolean = false>(options?: Options<ListSolveRunsData, ThrowOnError>): RequestResult<ListSolveRunsResponses, ListSolveRunsErrors, ThrowOnError> => (options?.client ?? client).get<ListSolveRunsResponses, ListSolveRunsErrors, ThrowOnError>({ url: '/api/solver/runs', ...options });
+
+/**
+ * Sync Now
+ */
+export const syncNow = <ThrowOnError extends boolean = false>(options?: Options<SyncNowData, ThrowOnError>): RequestResult<SyncNowResponses, SyncNowErrors, ThrowOnError> => (options?.client ?? client).post<SyncNowResponses, SyncNowErrors, ThrowOnError>({ url: '/api/sync', ...options });
 
 /**
  * List Collector Snapshots

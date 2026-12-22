@@ -1,19 +1,31 @@
-from datetime import UTC, datetime
+import asyncio
+from concurrent.futures import Future, ThreadPoolExecutor, wait
+from datetime import UTC, datetime, timedelta
+from urllib.parse import parse_qs
 
+import httpx2
+import jwt
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
+from sqlalchemy import select, text
 
+from app.auth.keep_alive import get_refresh_lock
 from app.auth.models import FplCredential, VaultKey
-from app.auth.vault import key_fingerprint
-
-KEY = "k" * 32
-
-
-@pytest.fixture
-def master_key(monkeypatch, request):
-    """The app starts under the parametrized key, if any: request this before `client`."""
-    if request.param is not None:
-        monkeypatch.setenv("PREMONITION_MASTER_KEY", request.param)
+from app.auth.router import StoredUser
+from app.auth.vault import Vault, key_fingerprint
+from app.fpl.freshness import current_time
+from app.leagues.models import League
+from tests.auth.sign_ins import (
+    AUTHORITY,
+    FPL_API,
+    ISSUER,
+    KEY,
+    WatchedLock,
+    made_up_jwt,
+    sign_in_payload,
+    stored_row,
+)
 
 
 @pytest.mark.parametrize(
@@ -31,6 +43,8 @@ def test_auth_status_reports_the_vault(master_key, client, status, fingerprint):
         "vault_status": status,
         "key_fingerprint": fingerprint,
         "entry_id": None,
+        "sign_in_status": "NOT_SIGNED_IN",
+        "lapsed_at": None,
     }
 
 
@@ -38,6 +52,50 @@ def test_auth_status_names_the_fpl_entry(client, session_factory):
     with session_factory.begin() as session:
         session.add(FplCredential(id=1, entry_id=1234, updated_at=datetime.now(UTC)))
     assert client.get("/api/auth/status").json()["entry_id"] == 1234
+
+
+# The access token's expiry says nothing about the sign-in: it runs out between refreshes.
+PAST = datetime(2020, 3, 13, 15, 0, tzinfo=UTC)
+FUTURE = datetime(2099, 3, 13, 15, 0, tzinfo=UTC)
+LAPSED = datetime(2026, 3, 13, 14, 50, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+@pytest.mark.parametrize(
+    ("tokens", "expires_at", "lapsed_at", "sign_in_status"),
+    [
+        (False, None, None, "NOT_SIGNED_IN"),
+        (True, PAST, None, "SIGNED_IN"),
+        (True, FUTURE, LAPSED, "EXPIRED"),
+    ],
+    ids=["without-tokens", "with-tokens", "lapsed"],
+)
+def test_auth_status_reports_the_stored_sign_in(
+    master_key, client, session_factory, tokens, expires_at, lapsed_at, sign_in_status
+):
+    vault = Vault.from_secrets([KEY])
+    with session_factory.begin() as session:
+        session.add(
+            FplCredential(
+                id=1,
+                entry_id=1234,
+                access_token=vault.encrypt("made-up-access-token") if tokens else None,
+                refresh_token=vault.encrypt("made-up-refresh-token")
+                if tokens
+                else None,
+                expires_at=expires_at,
+                lapsed_at=lapsed_at,
+                updated_at=datetime.now(UTC),
+            )
+        )
+
+    body = client.get("/api/auth/status").json()
+
+    assert body["entry_id"] == 1234
+    assert body["sign_in_status"] == sign_in_status
+    assert (
+        body["lapsed_at"] and datetime.fromisoformat(body["lapsed_at"])
+    ) == lapsed_at
 
 
 @pytest.mark.parametrize("master_key", ["b" * 32], indirect=True)
@@ -56,3 +114,609 @@ def test_auth_status_reports_the_stored_fingerprint_on_a_key_mismatch(
         body = client.get("/api/auth/status").json()
     assert body["vault_status"] == "KEY_MISMATCH"
     assert body["key_fingerprint"] == key_fingerprint("a" * 32)
+
+
+@pytest.mark.parametrize(
+    "master_key", [None, "b" * 32], ids=["missing-key", "key-mismatch"], indirect=True
+)
+@pytest.mark.parametrize(
+    ("lapsed_at", "sign_in_status"),
+    [(None, "NOT_SIGNED_IN"), (LAPSED, "EXPIRED")],
+    ids=["with-tokens", "lapsed"],
+)
+def test_auth_status_calls_nobody_signed_in_without_the_key_of_the_sign_in(
+    master_key, app, session_factory, lapsed_at, sign_in_status
+):
+    vault = Vault.from_secrets([KEY])
+    with session_factory.begin() as session:
+        session.add(
+            VaultKey(
+                id=1,
+                key_fingerprint=key_fingerprint(KEY),
+                created_at=datetime.now(UTC),
+            )
+        )
+        session.add(
+            FplCredential(
+                id=1,
+                entry_id=1234,
+                access_token=vault.encrypt("made-up-access-token"),
+                refresh_token=vault.encrypt("made-up-refresh-token"),
+                expires_at=FUTURE,
+                lapsed_at=lapsed_at,
+                updated_at=datetime.now(UTC),
+            )
+        )
+    before = stored_row(session_factory)
+
+    with TestClient(app) as client:
+        body = client.get("/api/auth/status").json()
+
+    # The application then works from public data only. FPL's refusal stays one.
+    assert body["sign_in_status"] == sign_in_status
+    assert body["entry_id"] == 1234
+    # It works again under its own key.
+    assert stored_row(session_factory) == before
+
+
+def with_key(key):
+    return lambda payload: payload.update(key=key)
+
+
+def with_value(**fields):
+    return lambda payload: payload["value"].update(fields)
+
+
+def without(field):
+    return lambda payload: payload["value"].pop(field)
+
+
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+@pytest.mark.parametrize(
+    ("spoil", "pointer", "fpl_stays_unasked"),
+    [
+        (with_key(f"oidc.other:{ISSUER}:made-up-client"), "#/key", False),
+        (with_key(f"oidc.user:{ISSUER}"), "#/key", False),
+        (with_key(f"oidc.user:{ISSUER}:"), "#/key", False),
+        (with_key("oidc.user:made-up-client"), "#/key", False),
+        (without("access_token"), None, False),
+        (without("refresh_token"), None, False),
+        (without("expires_at"), None, False),
+        (with_value(access_token=[made_up_jwt()]), None, False),
+        (with_value(refresh_token=["leaked-refresh-token"]), None, False),
+        (with_value(expires_at="leaked-expiry"), None, False),
+        (with_value(access_token=made_up_jwt() + "\n"), None, True),
+        (with_value(access_token="leaked-not-a-jwt"), None, True),
+    ],
+    ids=[
+        "key-of-another-kind",
+        "key-without-a-client-id",
+        "key-with-an-empty-client-id",
+        "key-without-an-authority",
+        "no-access-token",
+        "no-refresh-token",
+        "no-expiry",
+        "access-token-not-a-string",
+        "refresh-token-not-a-string",
+        "expiry-not-a-number",
+        "access-token-ending-in-a-line-break",
+        "access-token-not-a-jwt",
+    ],
+)
+def test_a_refused_import_is_a_validation_error_that_leaks_no_token(
+    master_key, app, offline_fpl, fpl, logs, spoil, pointer, fpl_stays_unasked
+):
+    access_token = made_up_jwt()
+    payload = sign_in_payload(access_token)
+    spoil(payload)
+    offline_fpl.answer(f"{FPL_API}me/", httpx2.Response(200, json=fpl("me")))
+
+    # An unhandled exception is then answered and logged, as a server does it.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/api/auth/import", json=payload)
+
+    assert response.status_code == 422
+    assert response.headers["content-type"] == "application/problem+json"
+    if pointer:
+        assert pointer in [error["pointer"] for error in response.json()["errors"]]
+    if fpl_stays_unasked:
+        assert offline_fpl.requests == []
+    shown = response.text + str(logs())
+    for part in ["leaked-", *access_token.split(".")]:
+        assert part not in shown
+
+
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+@pytest.mark.parametrize(
+    "authority",
+    [
+        "https://login.example.test/as",
+        "https://account.premierleague.com.example.test/as",
+        "http://account.premierleague.com/as",
+        "https://account.premierleague.com/other-as",
+        "https://account.premierleague.com/as/",
+        # A host that the application knows, but not to sign in at.
+        "https://fantasy.premierleague.com/as",
+    ],
+)
+def test_an_import_from_another_login_server_than_fpls_is_refused(
+    master_key, client, session_factory, offline_fpl, fpl, authority
+):
+    offline_fpl.answer(f"{FPL_API}me/", httpx2.Response(200, json=fpl("me")))
+    payload = sign_in_payload(made_up_jwt())
+    with_key(f"oidc.user:{authority}:made-up-client")(payload)
+
+    response = client.post("/api/auth/import", json=payload)
+
+    # Its refresh token would be sent to that server, which could never renew it.
+    assert response.status_code == 422
+    assert [error["pointer"] for error in response.json()["errors"]] == ["#/key"]
+    assert offline_fpl.requests == []
+    assert stored_row(session_factory) is None
+
+
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+def test_the_refusal_of_an_access_token_that_is_no_jwt_says_why(master_key, client):
+    response = client.post("/api/auth/import", json=sign_in_payload("leaked-not-a-jwt"))
+
+    [error] = response.json()["errors"]
+    assert error["pointer"] == "#/value/access_token"
+    # What the user reads, so whole: it names the value and repeats nothing of it.
+    assert error["detail"] == "The access token is not a JSON Web Token (JWT)."
+
+
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+@pytest.mark.parametrize(
+    ("sub", "aud", "refused"),
+    [
+        ("leaked-client", "leaked-client", True),
+        ("leaked-client", ["leaked-client"], True),
+        ("leaked-client", ["made-up-audience", "leaked-client"], True),
+        ("made-up-user", "made-up-user-audience", False),
+        ("made-up-user", ["made-up-user-audience", "made-up-audience"], False),
+        # Both claims are optional: without them, `me/` is left to decide.
+        (None, None, False),
+        ("made-up-user", None, False),
+        (None, "made-up-audience", False),
+    ],
+    ids=[
+        "audience-is-the-subject",
+        "only-audience-is-the-subject",
+        "one-audience-is-the-subject",
+        "subject-within-the-audience",
+        "subject-within-one-audience",
+        "neither-subject-nor-audience",
+        "no-audience",
+        "no-subject",
+    ],
+)
+def test_an_import_of_a_token_issued_to_its_own_audience_is_refused(
+    master_key, client, session_factory, offline_fpl, fpl, logs, sub, aud, refused
+):
+    # A claim given as `None` is left out of the token.
+    named = {"sub": sub, "aud": aud}
+    claims = {"client_id": "made-up-client"}
+    claims |= {name: value for name, value in named.items() if value is not None}
+    access_token = jwt.encode(claims, "made-up-signing-key-" * 2, algorithm="HS256")
+    offline_fpl.answer(f"{FPL_API}me/", httpx2.Response(200, json=fpl("me")))
+
+    response = client.post("/api/auth/import", json=sign_in_payload(access_token))
+
+    assert response.status_code == (422 if refused else 200)
+    if refused:
+        [error] = response.json()["errors"]
+        assert error["pointer"] == "#/value/access_token"
+        assert (
+            error["detail"] == "The access token does not belong to a signed-in user."
+        )
+        assert offline_fpl.requests == []
+        with session_factory() as session:
+            assert session.get(FplCredential, 1) is None
+        shown = response.text + str(logs())
+        for part in ["leaked-", *access_token.split(".")]:
+            assert part not in shown
+
+
+@pytest.mark.parametrize(
+    ("claims", "rule"),
+    [(None, "jwt"), ({"sub": "made-up", "aud": "made-up"}, "client_token")],
+    ids=["no-jwt", "issued-to-its-own-audience"],
+)
+def test_a_refused_access_token_names_the_rule_it_breaks(claims, rule):
+    key = "made-up-signing-key-" * 2
+    token = jwt.encode(claims, key, algorithm="HS256") if claims else "not-a-jwt"
+
+    with pytest.raises(ValidationError) as refused:
+        StoredUser.model_validate(sign_in_payload(token)["value"])
+
+    [error] = refused.value.errors()
+    assert error["type"] == rule
+
+
+@pytest.mark.parametrize(
+    "master_key", [None, "b" * 32], ids=["missing-key", "key-mismatch"], indirect=True
+)
+def test_an_import_without_a_ready_vault_answers_a_problem_and_stores_nothing(
+    master_key, app, session_factory, offline_fpl, fpl
+):
+    with session_factory.begin() as session:
+        session.add(
+            VaultKey(
+                id=1,
+                key_fingerprint=key_fingerprint(KEY),
+                created_at=datetime.now(UTC),
+            )
+        )
+    offline_fpl.answer(f"{FPL_API}me/", httpx2.Response(200, json=fpl("me")))
+
+    # An unhandled exception is then answered, as a server does it.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/api/auth/import", json=sign_in_payload(made_up_jwt()))
+
+    # The vault is locked until the server is started with its key.
+    assert response.status_code == 503
+    assert response.headers["content-type"] == "application/problem+json"
+    with session_factory() as session:
+        assert session.get(FplCredential, 1) is None
+
+
+@pytest.mark.parametrize(
+    ("entry_id", "status"),
+    # 1 is the lowest ID FPL can be asked for; it answers here that it has no such entry.
+    [(1, 404), (0, 422), (-1, 422), (1.5, 422), ("made-up", 422)],
+    ids=["unknown-to-fpl", "zero", "negative", "fraction", "text"],
+)
+def test_an_entry_id_that_names_no_entry_is_refused_and_stores_nothing(
+    app, session_factory, offline_fpl, entry_id, status
+):
+    offline_fpl.answer(
+        f"{FPL_API}entry/1/",
+        httpx2.Response(404, json={"detail": "No Entry matches the given query."}),
+    )
+
+    # An unhandled exception is then answered, as a server does it.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/api/auth/connect", json={"entry_id": entry_id})
+
+    assert response.status_code == status
+    assert response.headers["content-type"] == "application/problem+json"
+    if status == 404:
+        assert response.json()["detail"] == "ENTRY_NOT_FOUND"
+        assert "404" in app.openapi()["paths"]["/api/auth/connect"]["post"]["responses"]
+    else:
+        pointers = [error["pointer"] for error in response.json()["errors"]]
+        assert pointers == ["#/entry_id"]
+        assert offline_fpl.requests == []
+    with session_factory() as session:
+        assert session.get(FplCredential, 1) is None
+        assert session.scalars(select(League)).all() == []
+
+
+@pytest.mark.parametrize("status", [400, 403, 405])
+def test_another_error_status_while_connecting_a_public_entry_is_fpls_failure(
+    app, session_factory, offline_fpl, status
+):
+    offline_fpl.answer(
+        f"{FPL_API}entry/90000001/",
+        httpx2.Response(status, json={"detail": "Made-up failure"}),
+    )
+
+    # An unhandled exception is then answered, as a server does it.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/api/auth/connect", json={"entry_id": 90000001})
+
+    assert response.status_code == 502
+    assert response.headers["content-type"] == "application/problem+json"
+    with session_factory() as session:
+        assert session.get(FplCredential, 1) is None
+        assert session.scalars(select(League)).all() == []
+
+
+class HandingOverLock(WatchedLock):
+    """Holds up its first holder, after the release, until `next_holder` is done."""
+
+    next_holder: Future
+
+    def __init__(self):
+        super().__init__()
+        self.handed_over = False
+
+    async def __aexit__(self, exc_type, exc, tb):
+        await super().__aexit__(exc_type, exc, tb)
+        if not self.handed_over:
+            self.handed_over = True
+            await asyncio.wait([asyncio.wrap_future(self.next_holder)], timeout=5)
+
+
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+def test_a_refresh_that_a_disconnect_overtakes_answers_that_nobody_is_signed_in(
+    master_key, app, session_factory, offline_fpl
+):
+    due = datetime(2027, 3, 13, 15, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: due
+    lock = HandingOverLock()
+
+    async def handing_over_lock():
+        yield lock
+
+    app.dependency_overrides[get_refresh_lock] = handing_over_lock
+    vault = Vault.from_secrets([KEY])
+    with session_factory.begin() as session:
+        session.add(
+            FplCredential(
+                id=1,
+                entry_id=90000001,
+                oidc_authority=AUTHORITY,
+                oidc_client_id="made-up-client",
+                access_token=vault.encrypt("made-up-access-token"),
+                refresh_token=vault.encrypt("made-up-refresh-token"),
+                expires_at=due,
+                updated_at=due - timedelta(hours=8),
+            )
+        )
+    offline_fpl.answer(
+        f"{AUTHORITY}/token",
+        httpx2.Response(
+            200,
+            json={
+                "access_token": "made-up-next-access-token",
+                "expires_in": 28800,
+                "refresh_token": "made-up-next-refresh-token",
+            },
+        ),
+        method="POST",
+    )
+    hold = offline_fpl.hold(f"{AUTHORITY}/token", "POST")
+
+    # An unhandled exception is then answered, as a server does it.
+    with (
+        TestClient(app, raise_server_exceptions=False) as client,
+        ThreadPoolExecutor() as threads,
+    ):
+        try:
+            refresh = threads.submit(client.post, "/api/auth/refresh")
+            assert hold.arrived.wait(5)
+            lock.next_holder = threads.submit(client.post, "/api/auth/disconnect")
+            assert wait([lock.waited_for], timeout=5).done
+        finally:
+            hold.release()
+        response = refresh.result(10)
+        disconnected = lock.next_holder.result(5)
+
+    assert disconnected.status_code == 204
+    assert stored_row(session_factory) is None
+    assert response.status_code == 409
+    assert response.json()["detail"] == "NOT_SIGNED_IN"
+
+
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+@pytest.mark.parametrize(
+    ("before_expiry", "due"),
+    [(timedelta(minutes=10), True), (timedelta(minutes=10, seconds=1), False)],
+    ids=["due", "not-yet-due"],
+)
+def test_a_manual_refresh_rotates_the_tokens_once_the_access_token_is_due(
+    master_key, app, client, session_factory, offline_fpl, before_expiry, due
+):
+    expiry = datetime(2027, 3, 13, 15, 0, tzinfo=UTC)
+    now = expiry - before_expiry
+    app.dependency_overrides[current_time] = lambda: now
+    vault = Vault.from_secrets([KEY])
+    with session_factory.begin() as session:
+        session.add(
+            FplCredential(
+                id=1,
+                oidc_authority=AUTHORITY,
+                oidc_client_id="made-up-client",
+                access_token=vault.encrypt("made-up-access-token"),
+                refresh_token=vault.encrypt("made-up-refresh-token"),
+                expires_at=expiry,
+                updated_at=expiry - timedelta(hours=8),
+            )
+        )
+        # Refuses a write that stores one of the three without the others.
+        session.execute(
+            text(
+                "CREATE TRIGGER rotated_together BEFORE UPDATE ON fpl_credential "
+                "WHEN (NEW.access_token IS NOT OLD.access_token) "
+                "+ (NEW.refresh_token IS NOT OLD.refresh_token) "
+                "+ (NEW.expires_at IS NOT OLD.expires_at) NOT IN (0, 3) "
+                "BEGIN SELECT RAISE(ABORT, 'rotated apart'); END"
+            )
+        )
+        # Notes a write that moves the time of the update without the tokens, or them without it.
+        session.execute(text("CREATE TABLE dated_apart (credential INTEGER)"))
+        session.execute(
+            text(
+                "CREATE TRIGGER dated_together AFTER UPDATE ON fpl_credential "
+                "WHEN (NEW.updated_at IS NOT OLD.updated_at) "
+                "<> (NEW.refresh_token IS NOT OLD.refresh_token) "
+                "BEGIN INSERT INTO dated_apart VALUES (NEW.id); END"
+            )
+        )
+    offline_fpl.answer(
+        f"{AUTHORITY}/token",
+        httpx2.Response(
+            200,
+            json={
+                "access_token": "made-up-next-access-token",
+                "token_type": "Bearer",
+                "expires_in": 28800,
+                "refresh_token": "made-up-next-refresh-token",
+            },
+        ),
+        method="POST",
+    )
+
+    response = client.post("/api/auth/refresh")
+
+    new_expiry = now + timedelta(seconds=28800) if due else expiry
+    assert response.status_code == 200
+    assert response.json() is not None
+    assert datetime.fromisoformat(response.json()["expires_at"]) == new_expiry
+    grant = {
+        "grant_type": ["refresh_token"],
+        "refresh_token": ["made-up-refresh-token"],
+        "client_id": ["made-up-client"],
+    }
+    assert [parse_qs(r.content.decode()) for r in offline_fpl.requests] == (
+        [grant] if due else []
+    )
+    with session_factory() as session:
+        credential = session.get_one(FplCredential, 1)
+        dated_apart = session.scalar(text("SELECT count(*) FROM dated_apart"))
+    kept = "made-up-next" if due else "made-up"
+    assert vault.decrypt(credential.access_token) == f"{kept}-access-token"
+    assert vault.decrypt(credential.refresh_token) == f"{kept}-refresh-token"
+    assert credential.expires_at == new_expiry
+    assert credential.updated_at == (now if due else expiry - timedelta(hours=8))
+    assert dated_apart == 0
+
+
+@pytest.mark.parametrize(
+    "master_key", [None, "b" * 32], ids=["missing-key", "key-mismatch"], indirect=True
+)
+def test_a_manual_refresh_without_a_ready_vault_answers_a_declared_problem(
+    master_key, app, session_factory
+):
+    expiry = datetime(2027, 3, 13, 15, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: expiry
+    vault = Vault.from_secrets([KEY])
+    with session_factory.begin() as session:
+        session.add(
+            VaultKey(id=1, key_fingerprint=key_fingerprint(KEY), created_at=expiry)
+        )
+        session.add(
+            FplCredential(
+                id=1,
+                oidc_authority=AUTHORITY,
+                oidc_client_id="made-up-client",
+                access_token=vault.encrypt("made-up-access-token"),
+                refresh_token=vault.encrypt("made-up-refresh-token"),
+                expires_at=expiry,
+                updated_at=expiry - timedelta(hours=8),
+            )
+        )
+
+    # An unhandled exception is then answered, as a server does it.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/api/auth/refresh")
+
+    # The vault is locked until the server is started with its key: unavailable, not a bad answer.
+    assert response.status_code == 503
+    assert response.headers["content-type"] == "application/problem+json"
+    declared = app.openapi()["paths"]["/api/auth/refresh"]["post"]["responses"]
+    assert "503" in declared
+
+
+@pytest.mark.parametrize(
+    "master_key", [None, "b" * 32], ids=["missing-key", "key-mismatch"], indirect=True
+)
+@pytest.mark.parametrize(
+    ("stored", "detail"),
+    [
+        (None, "NOT_SIGNED_IN"),
+        ("entry", "NOT_SIGNED_IN"),
+        ("lapsed", "SIGN_IN_EXPIRED"),
+    ],
+    ids=["no-row", "entry-without-tokens", "lapsed"],
+)
+def test_a_manual_refresh_with_nothing_to_refresh_says_why_without_a_ready_vault(
+    master_key, app, session_factory, offline_fpl, stored, detail
+):
+    vault = Vault.from_secrets([KEY])
+    with session_factory.begin() as session:
+        # An installation that has never had a key has no fingerprint of one.
+        if master_key or stored == "lapsed":
+            session.add(
+                VaultKey(id=1, key_fingerprint=key_fingerprint(KEY), created_at=LAPSED)
+            )
+        if stored == "entry":
+            # Connected by its public ID only.
+            session.add(FplCredential(id=1, entry_id=1234, updated_at=LAPSED))
+        if stored == "lapsed":
+            session.add(
+                FplCredential(
+                    id=1,
+                    entry_id=1234,
+                    oidc_authority=AUTHORITY,
+                    oidc_client_id="made-up-client",
+                    access_token=vault.encrypt("made-up-access-token"),
+                    refresh_token=vault.encrypt("made-up-refresh-token"),
+                    expires_at=LAPSED + timedelta(minutes=10),
+                    lapsed_at=LAPSED,
+                    updated_at=LAPSED,
+                )
+            )
+
+    # An unhandled exception is then answered, as a server does it.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/api/auth/refresh")
+
+    assert response.status_code == 409
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["detail"] == detail
+    declared = app.openapi()["paths"]["/api/auth/refresh"]["post"]["responses"]
+    assert "409" in declared
+    assert not offline_fpl.requests
+
+
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+def test_a_token_answer_that_fails_validation_leaks_none_of_its_values(
+    master_key, app, session_factory, offline_fpl, logs
+):
+    expiry = datetime(2027, 3, 13, 15, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: expiry
+    vault = Vault.from_secrets([KEY])
+    with session_factory.begin() as session:
+        session.add(
+            FplCredential(
+                id=1,
+                oidc_authority=AUTHORITY,
+                oidc_client_id="made-up-client",
+                access_token=vault.encrypt("made-up-access-token"),
+                refresh_token=vault.encrypt("made-up-refresh-token"),
+                expires_at=expiry,
+                updated_at=expiry - timedelta(hours=8),
+            )
+        )
+    # Every value is of the wrong type, so that a validation error would show each.
+    offline_fpl.answer(
+        f"{AUTHORITY}/token",
+        httpx2.Response(
+            200,
+            json={
+                "access_token": ["leaked-access"],
+                "token_type": "Bearer",
+                "expires_in": "leaked-expiry",
+                "refresh_token": ["leaked-refresh"],
+            },
+        ),
+        method="POST",
+    )
+
+    # An unhandled exception is then answered and logged, as a server does it.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/api/auth/refresh")
+
+    assert offline_fpl.requests
+    assert "leaked-" not in response.text + str(logs())
+    # A bad answer from FPL, as `app.http_client` answers one.
+    assert response.status_code == 502
+    # The logged error's own message, at the end of its traceback: not that of a cause.
+    messages = [
+        record["exception"].splitlines()[-1].partition(": ")[2]
+        for record in logs()
+        if "exception" in record
+    ]
+    assert "the token answer failed validation" in messages
+    with session_factory() as session:
+        credential = session.get_one(FplCredential, 1)
+    assert vault.decrypt(credential.refresh_token) == "made-up-refresh-token"
+
+
+@pytest.mark.parametrize("route", ["import", "connect", "refresh"])
+def test_a_route_that_asks_fpl_documents_fpls_failures(app, route):
+    declared = app.openapi()["paths"][f"/api/auth/{route}"]["post"]["responses"]
+    # FPL's failure, FPL updating the game, and no answer in time.
+    assert {"502", "503", "504"} <= declared.keys()
