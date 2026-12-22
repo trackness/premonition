@@ -50,7 +50,7 @@ An invalid value in this table stops startup with an error, except in `FORWARDED
 | `DATABASE_PATH` | `data/app.db` | The SQLite file, relative to the working directory, which is `backend/` for every task; its directory is created if missing. |
 | `UVICORN_HOST` | `127.0.0.1` | The address the server listens on. The image always listens on `0.0.0.0`. |
 | `UVICORN_PORT` | `8000` | The port the server listens on. |
-| `LOG_LEVEL` | `INFO` | The log level, applied to every logger, except the reloader's own lines in development. |
+| `LOG_LEVEL` | `INFO` | The log level, applied to every logger, except the reloader's own lines in development, and `httpcore2.http11` and `httpcore2.http2`, which stay at `INFO` because their debug records hold headers as text, credentials included. |
 | `UVICORN_TIMEOUT_GRACEFUL_SHUTDOWN` | `10` | Seconds to wait for in-flight requests after a stop signal; see [Shutdown budget](#shutdown-budget). |
 | `SHUTDOWN_CLEANUP_TIMEOUT` | `15` | Seconds that scheduled jobs get to finish after in-flight requests drain; see [Shutdown budget](#shutdown-budget). |
 | `FORWARDED_ALLOW_IPS` | see [Reverse proxy](#reverse-proxy) | The proxies whose forwarded headers are trusted. |

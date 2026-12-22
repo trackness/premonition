@@ -167,3 +167,6 @@ def configure_logging(level: str, stream: TextIO | None = None) -> None:
     # Uvicorn logs the URLs of WebSockets on uvicorn.error.
     for name in ("uvicorn.access", "uvicorn.error", "httpx2"):
         logging.getLogger(name).addFilter(_redact_urls)
+    # Their debug records hold headers as text, credentials included, which redaction by name cannot reach.
+    for name in ("httpcore2.http11", "httpcore2.http2"):
+        logging.getLogger(name).setLevel(logging.INFO)
