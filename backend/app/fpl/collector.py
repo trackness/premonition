@@ -1,6 +1,6 @@
 import asyncio
 import json
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from datetime import datetime
 from functools import partial
 from hashlib import sha256
@@ -57,6 +57,15 @@ def _mark_collected(session: Session, collection: Collection, now: datetime) -> 
     )
 
 
+async def _read_json(
+    fpl: FplClient, url: str, headers: Mapping[str, str] | None = None
+) -> Any:
+    """The decoded answer of `url`, read with retries. An error status is raised."""
+    response = await fpl.get_with_retries(url, headers=headers)
+    response.raise_for_status()
+    return response.json()
+
+
 class _FplCollector:
     """The shared part of a collector of FPL data.
 
@@ -81,9 +90,8 @@ class _FplCollector:
 
         Any failure is raised, and leaves what is stored as it was.
         """
-        response = await self._fpl.get_with_retries(url)
-        response.raise_for_status()
-        await run_in_threadpool(self._store, rows(response.json()), now)
+        data = await _read_json(self._fpl, url)
+        await run_in_threadpool(self._store, rows(data), now)
 
     def _delete_replaced(self, session: Session) -> None:
         """Delete the stored rows that the new ones replace rather than update."""
@@ -322,11 +330,12 @@ class MyTeamCollector:
         gameweek = gameweeks.get(which)
         if entry_id is None or gameweek is None:
             return
-        response = await self._fpl.get_with_retries(
-            url.format(entry_id=entry_id, gameweek_id=gameweek.id), headers=headers
+        data = await _read_json(
+            self._fpl,
+            url.format(entry_id=entry_id, gameweek_id=gameweek.id),
+            headers,
         )
-        response.raise_for_status()
-        squad = squad_of(response.json())
+        squad = squad_of(data)
         squad.entry_id = entry_id
         squad.gameweek_id = gameweek.id
         squad.fetched_at = now
@@ -361,12 +370,9 @@ class LeagueStandingsCollector:
         league_id = await run_in_threadpool(self._selected_league)
         if league_id is None:
             return
-        response = await self._fpl.get_with_retries(
-            STANDINGS_URL.format(league_id=league_id)
-        )
-        response.raise_for_status()
+        data = await _read_json(self._fpl, STANDINGS_URL.format(league_id=league_id))
         # The first page of the standings.
-        results = response.json()["standings"]["results"][:50]
+        results = data["standings"]["results"][:50]
         await run_in_threadpool(self._store, league_id, results, now)
 
     def _selected_league(self) -> int | None:
