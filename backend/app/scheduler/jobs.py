@@ -1,4 +1,4 @@
-from app.auth.keep_alive import keep_signed_in
+from app.auth.keep_alive import RefreshLockDep, keep_signed_in
 from app.auth.vault import VaultDep
 from app.db import SessionFactoryDep
 from app.domain.rules.season_2026_27 import FINALIZATION_TIME, FINALIZATION_ZONE
@@ -14,6 +14,7 @@ def register_jobs(
     session_factory: SessionFactoryDep,
     clock: ClockDep,
     vault: VaultDep,
+    lock: RefreshLockDep,
     sync: SyncContextDep,
 ) -> None:
     """Add the application's jobs here with `scheduler.add_job`; this runs at every startup.
@@ -38,5 +39,6 @@ def register_jobs(
             "session_factory": session_factory,
             "clock": clock,
             "vault": vault,
+            "lock": lock,
         },
     )
