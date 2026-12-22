@@ -44,7 +44,7 @@ SENSITIVE_FIELDS = frozenset(
 )
 
 
-def _redact_fields(fields: Mapping[object, object]) -> dict[object, object]:
+def _redact_fields[Name](fields: Mapping[Name, object]) -> dict[Name, object]:
     return {
         name: _REDACTED
         if str(name).lower().replace("-", "_") in SENSITIVE_FIELDS
