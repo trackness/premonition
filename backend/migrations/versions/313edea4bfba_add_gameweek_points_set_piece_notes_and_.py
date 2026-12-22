@@ -1,4 +1,4 @@
-"""add gameweek points, set-piece notes and the squad source
+"""add gameweek points, set-piece notes, public squads, league standing and sign-in lapses
 
 Revision ID: 313edea4bfba
 Revises: 6f34827a8379
