@@ -118,9 +118,7 @@ async def connect_public_entry(
 
     def store() -> FplCredential:
         with session_factory.begin() as session:
-            credential = session.merge(
-                FplCredential(id=1, entry_id=entry_id, updated_at=now)
-            )
+            credential = session.merge(FplCredential(entry_id=entry_id, updated_at=now))
             store_entry_leagues(session, leagues, now)
             return credential
 
