@@ -142,8 +142,9 @@ async def keep_signed_in(
     with suppress(NotSignedIn, SignInExpired, VaultUnavailable):
         try:
             await get_access_token(fpl, session_factory, vault, lock, clock())
-        except httpx2.HTTPError, FplGameUpdating:
-            logger.warning("")
+        except (httpx2.HTTPError, FplGameUpdating) as error:
+            # The type only: an error's message could repeat what FPL sent.
+            logger.warning("sign-in refresh failed", error_type=type(error).__name__)
 
 
 async def _redeem(
