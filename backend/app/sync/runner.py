@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import structlog
 from fastapi.concurrency import run_in_threadpool
@@ -7,21 +7,35 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.fpl.client import FplClient
-from app.fpl.collector import BootstrapStaticCollector, FixturesCollector
-from app.fpl.freshness import GAMEWEEKS_TTL, Collection, is_stale
+from app.fpl.collector import (
+    BootstrapStaticCollector,
+    FixturesCollector,
+    SetPieceNotesCollector,
+)
+from app.fpl.freshness import (
+    GAMEWEEKS_TTL,
+    SET_PIECE_NOTES_TTL,
+    Collection,
+    is_stale,
+)
 from app.sync.models import CollectorSnapshot, CollectorStatus
 
 logger = structlog.get_logger(__name__)
 
-# In this order: fixtures refer to the gameweeks and clubs.
+# Each with its TTL. In this order: fixtures refer to the gameweeks and clubs, and
+# set-piece notes to the clubs.
 _COLLECTORS = (
-    (Collection.BOOTSTRAP_STATIC, BootstrapStaticCollector),
-    (Collection.FIXTURES, FixturesCollector),
+    (Collection.BOOTSTRAP_STATIC, BootstrapStaticCollector, GAMEWEEKS_TTL),
+    (Collection.FIXTURES, FixturesCollector, GAMEWEEKS_TTL),
+    (Collection.SET_PIECE_NOTES, SetPieceNotesCollector, SET_PIECE_NOTES_TTL),
 )
 
 
 def _is_due(
-    session_factory: sessionmaker[Session], collection: Collection, now: datetime
+    session_factory: sessionmaker[Session],
+    collection: Collection,
+    now: datetime,
+    ttl: timedelta,
 ) -> bool:
     with session_factory.begin() as session:
         fetched_at = session.scalar(
@@ -29,9 +43,7 @@ def _is_due(
                 CollectorSnapshot.name == collection
             )
         )
-    return fetched_at is None or is_stale(
-        fetched_at, now, (), GAMEWEEKS_TTL, GAMEWEEKS_TTL
-    )
+    return fetched_at is None or is_stale(fetched_at, now, (), ttl, ttl)
 
 
 def _record(session_factory: sessionmaker[Session], changes: CollectorSnapshot) -> None:
@@ -47,8 +59,8 @@ async def collect_due(
 ) -> None:
     """Collect whichever of FPL's public data is due."""
     now = clock()
-    for collection, collector in _COLLECTORS:
-        if await run_in_threadpool(_is_due, session_factory, collection, now):
+    for collection, collector, ttl in _COLLECTORS:
+        if await run_in_threadpool(_is_due, session_factory, collection, now, ttl):
             try:
                 await collector(fpl, session_factory).collect(now)
             except Exception:
@@ -63,6 +75,6 @@ async def collect_due(
                 await run_in_threadpool(_record, session_factory, failure)
             else:
                 success = CollectorSnapshot(
-                    name=collection, expires_at=now + GAMEWEEKS_TTL, detail=None
+                    name=collection, expires_at=now + ttl, detail=None
                 )
                 await run_in_threadpool(_record, session_factory, success)
