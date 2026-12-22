@@ -32,7 +32,7 @@ from app.auth.keep_alive import (
     stored_credential,
 )
 from app.auth.models import FplCredential, VaultKey
-from app.auth.vault import Vault, VaultDep, VaultStatus
+from app.auth.vault import Vault, VaultDep, VaultStatus, VaultUnavailable
 from app.db import ReadSessionDep, SessionFactoryDep
 from app.fpl.client import FplClientDep
 from app.fpl.freshness import NowDep
@@ -193,8 +193,6 @@ async def refresh_tokens(
     lock: RefreshLockDep,
     now: NowDep,
 ) -> Refreshed:
-    _require_ready(vault)
-
     def read() -> Refreshed:
         with session_factory.begin() as session:
             credential = stored_credential(session)
@@ -210,3 +208,5 @@ async def refresh_tokens(
         raise HTTPException(409, "SIGN_IN_EXPIRED") from None
     except NotSignedIn:
         raise HTTPException(409, "NOT_SIGNED_IN") from None
+    except VaultUnavailable:
+        raise HTTPException(503) from None
