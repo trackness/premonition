@@ -2,7 +2,7 @@ import asyncio
 from collections.abc import AsyncIterator, Generator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
-from typing import Annotated, cast
+from typing import Annotated, Literal, cast
 
 import httpx2
 from fastapi import Depends
@@ -24,6 +24,15 @@ class SignInExpired(Exception):
 
 class NotSignedIn(Exception):
     """No sign-in is stored."""
+
+
+SignInStatus = Literal["NOT_SIGNED_IN", "SIGNED_IN", "EXPIRED"]
+
+
+def sign_in_status(credential: FplCredential) -> SignInStatus:
+    if credential.lapsed_at:
+        return "EXPIRED"
+    return "SIGNED_IN" if credential.access_token else "NOT_SIGNED_IN"
 
 
 class TokenEndpointBody(BaseModel):
@@ -94,11 +103,13 @@ async def get_access_token(
 
     def read() -> FplCredential:
         with session_factory.begin() as session:
-            credential = session.get(FplCredential, 1)
-        if credential is None or credential.access_token is None:
-            raise NotSignedIn
-        if credential.lapsed_at:
-            raise SignInExpired
+            # An empty one stands for none stored.
+            credential = session.get(FplCredential, 1) or FplCredential()
+        match sign_in_status(credential):
+            case "NOT_SIGNED_IN":
+                raise NotSignedIn
+            case "EXPIRED":
+                raise SignInExpired
         return credential
 
     credential = await run_in_threadpool(read)

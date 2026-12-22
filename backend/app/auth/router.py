@@ -1,11 +1,15 @@
-from typing import Literal
-
 from fastapi import APIRouter, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 from sqlalchemy import select
 
-from app.auth.keep_alive import RefreshLockDep, SignInExpired, get_access_token
+from app.auth.keep_alive import (
+    RefreshLockDep,
+    SignInExpired,
+    SignInStatus,
+    get_access_token,
+    sign_in_status,
+)
 from app.auth.models import FplCredential, VaultKey
 from app.auth.vault import VaultDep, VaultStatus
 from app.db import ReadSessionDep, SessionFactoryDep
@@ -20,7 +24,7 @@ class AuthStatus(BaseModel):
     vault_status: VaultStatus
     key_fingerprint: str | None
     entry_id: int | None
-    sign_in_status: Literal["NOT_SIGNED_IN", "SIGNED_IN", "EXPIRED"]
+    sign_in_status: SignInStatus
     lapsed_at: AwareDatetime | None
 
 
@@ -33,11 +37,7 @@ def auth_status(vault: VaultDep, session: ReadSessionDep) -> AuthStatus:
         # The stored one: on a mismatch it names the key the data is encrypted under.
         key_fingerprint=session.scalar(select(VaultKey.key_fingerprint)),
         entry_id=credential.entry_id,
-        sign_in_status="EXPIRED"
-        if credential.lapsed_at
-        else "SIGNED_IN"
-        if credential.access_token
-        else "NOT_SIGNED_IN",
+        sign_in_status=sign_in_status(credential),
         lapsed_at=credential.lapsed_at,
     )
 
