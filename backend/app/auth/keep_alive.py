@@ -143,7 +143,7 @@ async def keep_signed_in(
         try:
             await get_access_token(fpl, session_factory, vault, lock, clock())
         except httpx2.HTTPError, FplGameUpdating:
-            logger.warning("sign-in refresh failed")
+            logger.warning("")
 
 
 async def _redeem(
