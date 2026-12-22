@@ -1695,6 +1695,36 @@ def test_the_top_50_of_the_selected_league_are_stored_as_rivals(
             assert stored() == before
 
 
+def test_a_selected_league_that_fpl_no_longer_has_is_collected_without_rivals(
+    app, offline_fpl, fpl, session_factory
+):
+    # Its administrator has deleted it, so the entry's leagues do not list it either.
+    offline_fpl.answer(
+        standings_url(80_000_099), httpx2.Response(404, json={"detail": "Not found."})
+    )
+    now = datetime(2026, 12, 22, 9, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: now
+    app.include_router(router)
+    with session_factory.begin() as session:
+        session.add(FplCredential(id=1, entry_id=90_000_001, updated_at=now))
+        session.add(
+            League(
+                id=80_000_099,
+                name="Made-up Deleted League",
+                league_type=LeagueType.CLASSIC,
+                selected=True,
+            )
+        )
+        session.add(stored_rival(80_000_099, 90_000_002))
+
+    # A failure of the collector is to show as the answer's status.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        assert client.post("/test/collect/league-standings").status_code == 200
+
+    assert rivals_in_database(session_factory) == {}
+    assert collected(session_factory, "league-standings") == (now, CollectorStatus.OK)
+
+
 def test_the_users_own_entry_is_stored_among_the_rivals_also_outside_the_top_50(
     app, offline_fpl, fpl, session_factory
 ):
