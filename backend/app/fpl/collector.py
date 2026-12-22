@@ -51,19 +51,17 @@ class SignalCollector(Protocol):
         """Fetch a signal and store it as collected at `now`."""
 
 
-def _mark_collected(session: Session, collection: Collection, now: datetime) -> None:
-    """Mark `collection` as collected at `now`, in the transaction of `session`."""
-    session.merge(
-        CollectorSnapshot(name=collection, fetched_at=now, status=CollectorStatus.OK)
-    )
-
-
 def _connected_entry_id(session: Session) -> int | None:
     return session.scalar(select(FplCredential.entry_id))
 
 
 class _FplCollector:
-    """The shared part of the collectors of FPL data."""
+    """The shared part of the collectors of FPL data.
+
+    A collector names the collection it marks in `_collection`.
+    """
+
+    _collection: ClassVar[Collection]
 
     def __init__(self, fpl: FplClient, session_factory: sessionmaker[Session]) -> None:
         self._fpl = fpl
@@ -77,19 +75,24 @@ class _FplCollector:
         response.raise_for_status()
         return response.json()
 
+    def _mark_collected(self, session: Session, now: datetime) -> None:
+        """Mark the collection as collected at `now`, in the transaction of `session`."""
+        session.merge(
+            CollectorSnapshot(
+                name=self._collection, fetched_at=now, status=CollectorStatus.OK
+            )
+        )
+
 
 class _RowsCollector(_FplCollector):
     """The shared part of the collectors that store one answer of FPL's as rows.
 
-    A collector names the collection it marks in `_collection`, and its `collect` calls
-    `_collect_from` with the URL to read and what makes rows of the decoded answer.
-    Each row is merged: it updates the stored row with its primary key, or is added.
-    Stored rows that the answer no longer has are kept. A collector whose rows have no
-    key of FPL's, or must go when FPL drops them, also overrides `_delete_replaced`,
-    which runs first, in the same transaction.
+    The `collect` of a collector calls `_collect_from` with the URL to read and what
+    makes rows of the decoded answer. Each row is merged: it updates the stored row
+    with its primary key, or is added. Stored rows that the answer no longer has are
+    kept. A collector whose rows have no key of FPL's, or must go when FPL drops them,
+    also overrides `_delete_replaced`, which runs first, in the same transaction.
     """
-
-    _collection: ClassVar[Collection]
 
     async def _collect_from(
         self, url: str, rows: Callable[[Any], Iterator[Base]], now: datetime
@@ -109,7 +112,7 @@ class _RowsCollector(_FplCollector):
             self._delete_replaced(session)
             for row in rows:
                 session.merge(row)
-            _mark_collected(session, self._collection, now)
+            self._mark_collected(session, now)
 
 
 def _stored_current_and_next(
@@ -333,6 +336,8 @@ class MyTeamCollector(_FplCollector):
     With an active Free Hit it also holds the squad that returns afterwards.
     """
 
+    _collection = Collection.MY_TEAM
+
     def __init__(
         self,
         fpl: FplClient,
@@ -403,7 +408,7 @@ class MyTeamCollector(_FplCollector):
                 squad.pre_fh_picks = _with_prices_paid(
                     session, squad.entry_id, squad.pre_fh_picks
                 )
-            _mark_collected(session, Collection.MY_TEAM, squad.fetched_at)
+            self._mark_collected(session, squad.fetched_at)
             session.add(squad)
 
 
@@ -436,6 +441,8 @@ def _results_from_entry(entry: dict[str, Any], league_id: int) -> list[dict[str,
 
 class LeagueStandingsCollector(_FplCollector):
     """Collects the top of the selected league, and the user's own entry, as rivals."""
+
+    _collection = Collection.LEAGUE_STANDINGS
 
     async def collect(self, now: datetime) -> None:
         league_id, entry_id = await run_in_threadpool(self._read_selection)
@@ -492,11 +499,13 @@ class LeagueStandingsCollector(_FplCollector):
                 rival.event_total = result["event_total"]
                 rival.fetched_at = now
                 session.add(rival)
-            _mark_collected(session, Collection.LEAGUE_STANDINGS, now)
+            self._mark_collected(session, now)
 
 
 class RivalChipsCollector(_FplCollector):
     """Collects the chips that the rivals of the selected league have played."""
+
+    _collection = Collection.RIVAL_CHIPS
 
     async def collect(self, now: datetime) -> None:
         league_id, entry_ids = await run_in_threadpool(self._read_rivals)
@@ -513,7 +522,7 @@ class RivalChipsCollector(_FplCollector):
                 self._store_chips, league_id, entry_id, chips
             ):
                 return
-        await run_in_threadpool(self._store_row, league_id, now)
+        await run_in_threadpool(self._mark_if_selected, league_id, now)
 
     def _read_rivals(self) -> tuple[int | None, list[int]]:
         """The selected league, and the entries of its rivals."""
@@ -541,11 +550,12 @@ class RivalChipsCollector(_FplCollector):
             )
         return True
 
-    def _store_row(self, league_id: int | None, now: datetime) -> None:
+    def _mark_if_selected(self, league_id: int | None, now: datetime) -> None:
+        """Mark the collection, unless league `league_id` is no longer selected."""
         with self._session_factory.begin() as session:
             if selected_league_id(session) != league_id:
                 return
-            _mark_collected(session, Collection.RIVAL_CHIPS, now)
+            self._mark_collected(session, now)
 
 
 class SetPieceNotesCollector(_RowsCollector):
