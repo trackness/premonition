@@ -45,7 +45,8 @@ async def send_all(client: FplClientDep) -> list[float]:
             # of turns of the loop runs all that can run before the next step.
             for _ in range(100):
                 await asyncio.sleep(0)
-            now += 0.01
+            # A power of two, so that the times add up without rounding.
+            now += 1 / 1024
         return await sends
 
 
@@ -58,11 +59,12 @@ def test_requests_beyond_a_hosts_rate_wait_and_another_host_does_not(app, offlin
     with TestClient(app) as client:
         seconds = client.get("/test/send").json()
 
-    # 5 a second for each host: five go at once and the sixth 0.2 s later.
+    # 5 a second for each host: five go at once and the sixth 0.2 s later, which
+    # is seen at the first step of the clock from then on.
     for host in (seconds[:6], seconds[6:]):
         *at_once, sixth = sorted(host)
         assert max(at_once) < 0.1
-        assert 0.19 <= sixth < 0.35
+        assert 0.2 <= sixth < 0.201
     assert sorted(
         (request.method, str(request.url)) for request in offline_fpl.requests
     ) == sorted(FPL_REQUESTS + TOKEN_REQUESTS)
