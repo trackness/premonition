@@ -164,7 +164,9 @@ async def connect_entry(
         credential = await connect_public_entry(
             fpl, session_factory, lock, now, entry.entry_id
         )
-    except httpx2.HTTPStatusError:
+    except httpx2.HTTPStatusError as error:
+        if error.response.status_code != 404:
+            raise
         raise HTTPException(404, "ENTRY_NOT_FOUND") from None
     return Connection(
         entry_id=credential.entry_id, sign_in_status=sign_in_status(credential)
