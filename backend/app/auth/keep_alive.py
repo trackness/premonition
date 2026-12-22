@@ -1,0 +1,68 @@
+from datetime import datetime, timedelta
+from typing import cast
+
+import httpx2
+from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel, ConfigDict, ValidationError
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.auth.models import FplCredential
+from app.auth.vault import Vault
+from app.fpl.client import FplClient
+
+# How long before it expires an access token is due for a refresh.
+DUE_BEFORE_EXPIRY = timedelta(minutes=10)
+
+
+class TokenAnswer(BaseModel):
+    # A validation error would otherwise show the tokens.
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+    access_token: str
+    refresh_token: str
+    expires_in: int
+
+
+async def refresh_if_due(
+    fpl: FplClient,
+    session_factory: sessionmaker[Session],
+    vault: Vault,
+    now: datetime,
+) -> datetime:
+    """Rotate the stored tokens if the access token is due, and return its expiry."""
+
+    def read() -> FplCredential:
+        with session_factory.begin() as session:
+            return session.get_one(FplCredential, 1)
+
+    credential = await run_in_threadpool(read)
+    # A connected credential has its tokens, their expiry and where to renew them.
+    expires_at = cast(datetime, credential.expires_at)
+    if now < expires_at - DUE_BEFORE_EXPIRY:
+        return expires_at
+
+    response = await fpl.request(
+        "POST",
+        f"{credential.oidc_authority}/token",
+        data={
+            "grant_type": "refresh_token",
+            "refresh_token": vault.decrypt(cast(bytes, credential.refresh_token)),
+            "client_id": cast(str, credential.oidc_client_id),
+        },
+    )
+    try:
+        answer = TokenAnswer.model_validate_json(response.content)
+    except ValidationError as error:
+        raise httpx2.DecodingError("the token answer failed validation") from error
+    new_expires_at = now + timedelta(seconds=answer.expires_in)
+
+    def store() -> None:
+        with session_factory.begin() as session:
+            stored = session.get_one(FplCredential, 1)
+            stored.access_token = vault.encrypt(answer.access_token)
+            stored.refresh_token = vault.encrypt(answer.refresh_token)
+            stored.expires_at = new_expires_at
+            stored.updated_at = now
+
+    await run_in_threadpool(store)
+    return new_expires_at

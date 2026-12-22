@@ -1,12 +1,18 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from urllib.parse import parse_qs
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 from app.auth.models import FplCredential, VaultKey
-from app.auth.vault import key_fingerprint
+from app.auth.vault import Vault, key_fingerprint
+from app.fpl.freshness import current_time
 
 KEY = "k" * 32
+# Not FPL's own, so that only the stored authority leads to it.
+AUTHORITY = "https://account.premierleague.com/made-up-as"
 
 
 @pytest.fixture
@@ -56,3 +62,177 @@ def test_auth_status_reports_the_stored_fingerprint_on_a_key_mismatch(
         body = client.get("/api/auth/status").json()
     assert body["vault_status"] == "KEY_MISMATCH"
     assert body["key_fingerprint"] == key_fingerprint("a" * 32)
+
+
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+@pytest.mark.parametrize(
+    ("before_expiry", "due"),
+    [(timedelta(minutes=10), True), (timedelta(minutes=10, seconds=1), False)],
+    ids=["due", "not-yet-due"],
+)
+def test_a_manual_refresh_rotates_the_tokens_once_the_access_token_is_due(
+    master_key, app, client, session_factory, offline_fpl, before_expiry, due
+):
+    expiry = datetime(2027, 3, 13, 15, 0, tzinfo=UTC)
+    now = expiry - before_expiry
+    app.dependency_overrides[current_time] = lambda: now
+    vault = Vault.from_secrets([KEY])
+    with session_factory.begin() as session:
+        session.add(
+            FplCredential(
+                id=1,
+                oidc_authority=AUTHORITY,
+                oidc_client_id="made-up-client",
+                access_token=vault.encrypt("made-up-access-token"),
+                refresh_token=vault.encrypt("made-up-refresh-token"),
+                expires_at=expiry,
+                updated_at=expiry - timedelta(hours=8),
+            )
+        )
+        # Refuses a write that stores one of the three without the others.
+        session.execute(
+            text(
+                "CREATE TRIGGER rotated_together BEFORE UPDATE ON fpl_credential "
+                "WHEN (NEW.access_token IS NOT OLD.access_token) "
+                "+ (NEW.refresh_token IS NOT OLD.refresh_token) "
+                "+ (NEW.expires_at IS NOT OLD.expires_at) NOT IN (0, 3) "
+                "BEGIN SELECT RAISE(ABORT, 'rotated apart'); END"
+            )
+        )
+        # Notes a write that moves the time of the update without the tokens, or them without it.
+        session.execute(text("CREATE TABLE dated_apart (credential INTEGER)"))
+        session.execute(
+            text(
+                "CREATE TRIGGER dated_together AFTER UPDATE ON fpl_credential "
+                "WHEN (NEW.updated_at IS NOT OLD.updated_at) "
+                "<> (NEW.refresh_token IS NOT OLD.refresh_token) "
+                "BEGIN INSERT INTO dated_apart VALUES (NEW.id); END"
+            )
+        )
+    offline_fpl.answer(
+        f"{AUTHORITY}/token",
+        httpx2.Response(
+            200,
+            json={
+                "access_token": "made-up-next-access-token",
+                "token_type": "Bearer",
+                "expires_in": 28800,
+                "refresh_token": "made-up-next-refresh-token",
+            },
+        ),
+        method="POST",
+    )
+
+    response = client.post("/api/auth/refresh")
+
+    new_expiry = now + timedelta(seconds=28800) if due else expiry
+    assert response.status_code == 200
+    assert response.json() is not None
+    assert datetime.fromisoformat(response.json()["expires_at"]) == new_expiry
+    grant = {
+        "grant_type": ["refresh_token"],
+        "refresh_token": ["made-up-refresh-token"],
+        "client_id": ["made-up-client"],
+    }
+    assert [parse_qs(r.content.decode()) for r in offline_fpl.requests] == (
+        [grant] if due else []
+    )
+    with session_factory() as session:
+        credential = session.get_one(FplCredential, 1)
+        dated_apart = session.scalar(text("SELECT count(*) FROM dated_apart"))
+    kept = "made-up-next" if due else "made-up"
+    assert vault.decrypt(credential.access_token) == f"{kept}-access-token"
+    assert vault.decrypt(credential.refresh_token) == f"{kept}-refresh-token"
+    assert credential.expires_at == new_expiry
+    assert credential.updated_at == (now if due else expiry - timedelta(hours=8))
+    assert dated_apart == 0
+
+
+@pytest.mark.parametrize(
+    "master_key", [None, "b" * 32], ids=["missing-key", "key-mismatch"], indirect=True
+)
+def test_a_manual_refresh_without_a_ready_vault_answers_a_declared_problem(
+    master_key, app, session_factory
+):
+    expiry = datetime(2027, 3, 13, 15, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: expiry
+    vault = Vault.from_secrets([KEY])
+    with session_factory.begin() as session:
+        session.add(
+            VaultKey(id=1, key_fingerprint=key_fingerprint(KEY), created_at=expiry)
+        )
+        session.add(
+            FplCredential(
+                id=1,
+                oidc_authority=AUTHORITY,
+                oidc_client_id="made-up-client",
+                access_token=vault.encrypt("made-up-access-token"),
+                refresh_token=vault.encrypt("made-up-refresh-token"),
+                expires_at=expiry,
+                updated_at=expiry - timedelta(hours=8),
+            )
+        )
+
+    # An unhandled exception is then answered, as a server does it.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/api/auth/refresh")
+
+    # The vault is locked until the server is started with its key: unavailable, not a bad answer.
+    assert response.status_code == 503
+    assert response.headers["content-type"] == "application/problem+json"
+    declared = app.openapi()["paths"]["/api/auth/refresh"]["post"]["responses"]
+    assert "503" in declared
+
+
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+def test_a_token_answer_that_fails_validation_leaks_none_of_its_values(
+    master_key, app, session_factory, offline_fpl, logs
+):
+    expiry = datetime(2027, 3, 13, 15, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: expiry
+    vault = Vault.from_secrets([KEY])
+    with session_factory.begin() as session:
+        session.add(
+            FplCredential(
+                id=1,
+                oidc_authority=AUTHORITY,
+                oidc_client_id="made-up-client",
+                access_token=vault.encrypt("made-up-access-token"),
+                refresh_token=vault.encrypt("made-up-refresh-token"),
+                expires_at=expiry,
+                updated_at=expiry - timedelta(hours=8),
+            )
+        )
+    # Every value is of the wrong type, so that a validation error would show each.
+    offline_fpl.answer(
+        f"{AUTHORITY}/token",
+        httpx2.Response(
+            200,
+            json={
+                "access_token": ["leaked-access"],
+                "token_type": "Bearer",
+                "expires_in": "leaked-expiry",
+                "refresh_token": ["leaked-refresh"],
+            },
+        ),
+        method="POST",
+    )
+
+    # An unhandled exception is then answered and logged, as a server does it.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/api/auth/refresh")
+
+    assert offline_fpl.requests
+    assert "leaked-" not in response.text + str(logs())
+    # A bad answer from FPL, as `app.http_client` answers one.
+    assert response.status_code == 502
+    # The logged error's own message, at the end of its traceback: not that of a cause.
+    messages = [
+        record["exception"].splitlines()[-1].partition(": ")[2]
+        for record in logs()
+        if "exception" in record
+    ]
+    assert "the token answer failed validation" in messages
+    with session_factory() as session:
+        credential = session.get_one(FplCredential, 1)
+    assert vault.decrypt(credential.refresh_token) == "made-up-refresh-token"
