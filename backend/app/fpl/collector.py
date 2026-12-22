@@ -68,7 +68,7 @@ class SignalCollector(Protocol):
 class _FplCollector:
     """The shared part of the collectors of FPL data.
 
-    A collector names the collection it marks in `_collection`.
+    A collector that calls `_mark_collected` names its collection in `_collection`.
     """
 
     _collection: ClassVar[Collection]
@@ -242,8 +242,6 @@ class LivePointsCollector(_RowsCollector):
 
 class EntryLeaguesCollector(_FplCollector):
     """Collects the private Classic leagues of the connected entry."""
-
-    _collection = Collection.ENTRY_LEAGUES
 
     async def collect(self, now: datetime, expires_at: datetime | None = None) -> None:
         entry_id = await run_in_threadpool(self._entry_id)
