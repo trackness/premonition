@@ -28,10 +28,10 @@ from app.fpl.collector import (
     has_my_team_gameweek,
 )
 from app.fpl.freshness import (
+    ENTRY_DEADLINE_TTL,
+    ENTRY_TTL,
     GAMEWEEKS_DEADLINE_TTL,
     GAMEWEEKS_TTL,
-    LEAGUES_DEADLINE_TTL,
-    LEAGUES_TTL,
     LIVE_POINTS_IDLE_TTL,
     LIVE_POINTS_TTL,
     SET_PIECE_NOTES_TTL,
@@ -95,8 +95,8 @@ def _of_the_entry(
     """A collection of the connected entry: all of them have the same age limits."""
     return _Source(
         build,
-        LEAGUES_TTL,
-        LEAGUES_DEADLINE_TTL,
+        ENTRY_TTL,
+        ENTRY_DEADLINE_TTL,
         of_the_entry=True,
         has_gameweek=has_gameweek,
     )

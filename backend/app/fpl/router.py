@@ -11,10 +11,10 @@ from app.auth.models import FplCredential
 from app.db import ReadSessionDep, SessionDep
 from app.domain.rules.season_2026_27 import GameweekStatus, gameweek_status
 from app.fpl.freshness import (
+    ENTRY_DEADLINE_TTL,
+    ENTRY_TTL,
     GAMEWEEKS_DEADLINE_TTL,
     GAMEWEEKS_TTL,
-    LEAGUES_DEADLINE_TTL,
-    LEAGUES_TTL,
     Collection,
     CurrentOrNext,
     NowDep,
@@ -163,7 +163,7 @@ def list_leagues(session: ReadSessionDep, now: NowDep) -> LeaguesOut:
             for league in session.scalars(select(League).order_by(League.id))
         ],
         now,
-        ttl_at(now, deadlines, LEAGUES_TTL, LEAGUES_DEADLINE_TTL),
+        ttl_at(now, deadlines, ENTRY_TTL, ENTRY_DEADLINE_TTL),
     )
     return LeaguesOut(
         **listed.model_dump(),

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.auth.models import FplCredential
 from app.fpl.client import FplClient
-from app.fpl.freshness import LEAGUES_TTL, Collection
+from app.fpl.freshness import ENTRY_TTL, Collection
 from app.fpl.models import League, LeagueType
 from app.sync.models import CollectorSnapshot, CollectorStatus
 
@@ -112,7 +112,7 @@ def store_entry_leagues(
 ) -> None:
     """Store `leagues`, collected at `now`, in the transaction of `session`.
 
-    They expire at `expires_at`, or `LEAGUES_TTL` after `now` if that is `None`.
+    They expire at `expires_at`, or `ENTRY_TTL` after `now` if that is `None`.
     """
     with selection_change(session):
         kept = [league["id"] for league in leagues]
@@ -134,7 +134,7 @@ def store_entry_leagues(
                     entry_rank=league["entry_rank"],
                 )
             )
-    expires_at = expires_at or now + LEAGUES_TTL
+    expires_at = expires_at or now + ENTRY_TTL
     mark_collected(session, Collection.ENTRY_LEAGUES, now, expires_at)
 
 
