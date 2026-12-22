@@ -4,7 +4,7 @@ import logging
 from typing import Annotated
 
 import structlog
-from fastapi import APIRouter, FastAPI, Header
+from fastapi import APIRouter, FastAPI, Header, Response
 from sqlalchemy import text
 
 from app.db import ReadSessionDep, SessionDep
@@ -24,6 +24,43 @@ def queries(session: SessionDep, read_session: ReadSessionDep) -> None:
 @router.get("/outbound")
 async def outbound(client: HttpClientDep, url: Annotated[str, Header()]) -> None:
     await client.get(url)
+
+
+@router.get("/send-credentials")
+async def send_credentials(
+    client: HttpClientDep, url: Annotated[str, Header()]
+) -> None:
+    await client.get(
+        url,
+        headers={
+            "Authorization": "Bearer SENTINEL",
+            "X-API-Authorization": "Bearer SENTINEL",
+            "Cookie": "session=SENTINEL",
+            "set_cookie": "session=SENTINEL",
+            "access_token": "SENTINEL",
+            "Refresh-Token": "SENTINEL",
+            "id_token": "SENTINEL",
+            "Cookie-Policy": "strict",
+            "X-Has-Cookie": "yes",
+        },
+    )
+
+
+@router.get("/issue-credentials")
+async def issue_credentials(response: Response) -> None:
+    for name, value in (
+        ("Set-Cookie", "session=SENTINEL"),
+        ("Set-Cookie", "csrf=SENTINEL"),
+        ("Authorization", "Bearer SENTINEL"),
+        ("X_API_Authorization", "Bearer SENTINEL"),
+        ("Cookie", "session=SENTINEL"),
+        ("Access-Token", "SENTINEL"),
+        ("refresh_token", "SENTINEL"),
+        ("Id-Token", "SENTINEL"),
+        ("Set-Cookie-Count", "2"),
+        ("X-Has-Cookie", "yes"),
+    ):
+        response.headers.append(name, value)
 
 
 @router.get("/log")

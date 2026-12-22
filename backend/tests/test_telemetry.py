@@ -155,6 +155,63 @@ def test_sign_in_parameters_never_leave_the_application(
     assert not [line for line in stdout if "SENTINEL" in str(line)]
 
 
+def test_captured_headers_of_outbound_requests_carry_no_credentials(
+    telemetry_app, otlp_receiver, monkeypatch
+):
+    monkeypatch.delenv(
+        "OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SANITIZE_FIELDS", raising=False
+    )
+    server = telemetry_app(
+        OTEL_EXPORTER_OTLP_ENDPOINT=otlp_receiver.url,
+        OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_CLIENT_REQUEST=".*",
+        OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_CLIENT_RESPONSE=".*",
+    )
+    httpx2.get(
+        f"{server.url}/api/test/send-credentials",
+        headers={"url": f"{server.url}/api/test/issue-credentials"},
+    )
+    stdout = server.stop()
+
+    (outbound,) = [
+        attributes
+        for span in otlp_receiver.spans()
+        if str(
+            (attributes := otlp_receiver.attributes(span.attributes)).get("url.full")
+        ).endswith("/api/test/issue-credentials")
+    ]
+    headers = {
+        name.removeprefix("http."): [item.string_value for item in value.values]
+        for name, value in outbound.items()
+        if name.startswith(("http.request.header.", "http.response.header."))
+    }
+    names = (
+        "authorization",
+        "x_api_authorization",
+        "cookie",
+        "set_cookie",
+        "access_token",
+        "refresh_token",
+        "id_token",
+    )
+    for header in [
+        f"{direction}.header.{name}"
+        for direction in ("request", "response")
+        for name in names
+    ]:
+        assert set(headers[header]) in ({"REDACTED"}, {"[REDACTED]"}), header
+    # Names that only contain one of those keep their values.
+    assert headers["request.header.cookie_policy"] == ["strict"]
+    assert headers["request.header.x_has_cookie"] == ["yes"]
+    assert headers["response.header.set_cookie_count"] == ["2"]
+    assert headers["response.header.x_has_cookie"] == ["yes"]
+    assert not [
+        request.path
+        for request in otlp_receiver.requests
+        if b"SENTINEL" in request.message.SerializeToString()
+    ]
+    assert not [line for line in stdout if "SENTINEL" in str(line)]
+
+
 def test_the_server_stops_when_nothing_listens_at_the_endpoint(telemetry_app):
     with socket.socket() as closed:
         closed.bind(("127.0.0.1", 0))
