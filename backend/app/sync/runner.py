@@ -6,6 +6,7 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.domain.rules.season_2026_27 import GameweekStatus, gameweek_status
 from app.fpl.client import FplClient
 from app.fpl.collector import (
     BootstrapStaticCollector,
@@ -15,6 +16,7 @@ from app.fpl.collector import (
 )
 from app.fpl.freshness import (
     GAMEWEEKS_TTL,
+    LIVE_POINTS_IDLE_TTL,
     LIVE_POINTS_TTL,
     SET_PIECE_NOTES_TTL,
     Collection,
@@ -33,39 +35,46 @@ _COLLECTORS = (
     (Collection.BOOTSTRAP_STATIC, BootstrapStaticCollector, GAMEWEEKS_TTL),
     (Collection.FIXTURES, FixturesCollector, GAMEWEEKS_TTL),
     (Collection.SET_PIECE_NOTES, SetPieceNotesCollector, SET_PIECE_NOTES_TTL),
-    (Collection.LIVE_POINTS, LivePointsCollector, LIVE_POINTS_TTL),
+    (Collection.LIVE_POINTS, LivePointsCollector, LIVE_POINTS_IDLE_TTL),
 )
 
 
-def _match_in_play(session: Session, now: datetime) -> bool:
-    """Whether a match of the current gameweek at `now` is in play."""
-    gameweeks = session.scalars(select(Gameweek)).all()
-    current = dict(current_and_next(gameweeks, now)).get("current")
-    if current is None:
-        return False
+def _match_in_play(session: Session, gameweek_id: int, now: datetime) -> bool:
     in_play = select(Fixture.id).where(
-        Fixture.gameweek_id == current.id,
+        Fixture.gameweek_id == gameweek_id,
         Fixture.kickoff_time <= now,
         Fixture.finished_provisional.is_(False),
     )
     return session.scalar(in_play) is not None
 
 
-def _is_due(
+def _plan(
     session_factory: sessionmaker[Session],
     collection: Collection,
     now: datetime,
     ttl: timedelta,
-) -> bool:
+) -> tuple[bool, datetime | None]:
+    """Whether `collection` is due at `now`, and when what is then collected expires.
+
+    The points of a finalized gameweek never expire, and are collected no more.
+    """
     with session_factory.begin() as session:
-        if collection is Collection.LIVE_POINTS and not _match_in_play(session, now):
-            return False
-        fetched_at = session.scalar(
-            select(CollectorSnapshot.fetched_at).where(
-                CollectorSnapshot.name == collection
-            )
-        )
-    return fetched_at is None or is_stale(fetched_at, now, (), ttl, ttl)
+        snapshot = session.get(CollectorSnapshot, collection)
+        if collection is Collection.LIVE_POINTS:
+            gameweeks = session.scalars(select(Gameweek)).all()
+            current = dict(current_and_next(gameweeks, now)).get("current")
+            if current is None:
+                return False, None
+            if gameweek_status(current.data_checked) is GameweekStatus.FINALIZED:
+                return snapshot is None or snapshot.expires_at is not None, None
+            if _match_in_play(session, current.id, now):
+                ttl = LIVE_POINTS_TTL
+    due = (
+        snapshot is None
+        or snapshot.fetched_at is None
+        or is_stale(snapshot.fetched_at, now, (), ttl, ttl)
+    )
+    return due, now + ttl
 
 
 def _record(session_factory: sessionmaker[Session], changes: CollectorSnapshot) -> None:
@@ -82,7 +91,10 @@ async def collect_due(
     """Collect whichever of FPL's public data is due."""
     now = clock()
     for collection, collector, ttl in _COLLECTORS:
-        if await run_in_threadpool(_is_due, session_factory, collection, now, ttl):
+        due, expires_at = await run_in_threadpool(
+            _plan, session_factory, collection, now, ttl
+        )
+        if due:
             try:
                 await collector(fpl, session_factory).collect(now)
             except Exception:
@@ -97,6 +109,6 @@ async def collect_due(
                 await run_in_threadpool(_record, session_factory, failure)
             else:
                 success = CollectorSnapshot(
-                    name=collection, expires_at=now + ttl, detail=None
+                    name=collection, expires_at=expires_at, detail=None
                 )
                 await run_in_threadpool(_record, session_factory, success)

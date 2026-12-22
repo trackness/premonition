@@ -13,8 +13,9 @@ GAMEWEEKS_DEADLINE_TTL = timedelta(minutes=5)
 LEAGUES_TTL = timedelta(hours=1)
 LEAGUES_DEADLINE_TTL = timedelta(minutes=5)
 SET_PIECE_NOTES_TTL = timedelta(hours=24)
-# While a match is in play; no live points are collected otherwise.
+# While a match is in play, and otherwise until the gameweek is finalized.
 LIVE_POINTS_TTL = timedelta(minutes=2)
+LIVE_POINTS_IDLE_TTL = timedelta(minutes=30)
 
 
 class Collection(StrEnum):
