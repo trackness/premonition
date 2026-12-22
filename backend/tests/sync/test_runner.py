@@ -687,6 +687,62 @@ def test_fpl_updating_the_game_pauses_the_sync_for_5_minutes_and_then_it_resumes
     assert "exception" not in record
 
 
+def test_a_collection_that_fails_in_the_full_sync_is_tried_again_at_each_check(
+    app, session_factory, offline_fpl, fpl
+):
+    # 09:01 UK on the morning after the last match of gameweek 16.
+    lockdown = datetime(2026, 12, 22, 9, 1, tzinfo=UTC)
+    minute = timedelta(minutes=1)
+    now = lockdown - minute
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+    fixtures = fpl("fixtures")
+    for fixture in fixtures:
+        if fixture["event"] == 16:
+            fixture.update(started=True, finished_provisional=True)
+    answers = {
+        "fixtures/": httpx2.Response(200, json=fixtures),
+        "team/set-piece-notes/": httpx2.Response(200, json=fpl("set-piece-notes")),
+    }
+
+    def fpl_answers_both(response: httpx2.Response | None = None) -> None:
+        for path, recorded in answers.items():
+            offline_fpl.answer(FPL_API + path, response or recorded)
+
+    paths = ("bootstrap-static/", "event/16/live/", *answers)
+
+    def requested_at(
+        time: datetime, run: Callable[..., None], *, at: datetime | None = None
+    ) -> set[str]:
+        nonlocal now
+        now = time
+        offline_fpl.requests.clear()
+        run(at=at)
+        requested = {
+            str(request.url).removeprefix(FPL_API) for request in offline_fpl.requests
+        }
+        return requested.intersection(paths)
+
+    fpl_answers_both()
+    with running(app) as run:
+        # Everything is collected a minute before the full sync.
+        requested_at(now, run)
+
+        fpl_answers_both(httpx2.Response(500))
+        assert requested_at(lockdown, run, at=lockdown) == set(paths)
+
+        assert requested_at(lockdown + minute, run) == set(answers)
+
+        fpl_answers_both()
+        assert requested_at(lockdown + 2 * minute, run) == set(answers)
+        with session_factory() as session:
+            for name in ("fixtures", "set-piece-notes"):
+                row = session.get_one(CollectorSnapshot, name)
+                assert (row.status, row.fetched_at) == ("ok", lockdown + 2 * minute)
+
+        # Once collected, they keep to their ages again.
+        assert requested_at(lockdown + 3 * minute, run) == set()
+
+
 def test_live_points_are_collected_every_2_minutes_from_kickoff_until_full_time(
     app, session_factory, offline_fpl, fpl
 ):
