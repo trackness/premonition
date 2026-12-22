@@ -64,8 +64,6 @@ _COLLECTORS = (
 
 # These apply only while an entry is connected.
 _OF_THE_ENTRY = {
-    Collection.ENTRY_LEAGUES,
-    Collection.MY_TEAM,
     Collection.LEAGUE_STANDINGS,
     Collection.RIVAL_CHIPS,
 }
