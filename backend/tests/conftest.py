@@ -389,9 +389,8 @@ def _make_up_bootstrap(data: Any) -> None:
         )
         if element["known_name"]:
             element["known_name"] = f"Known{number}"
-        for key, start in (("birth_date", 1990), ("team_join_date", 2020)):
-            if element[key]:
-                element[key] = (date(start, 1, 1) + timedelta(order)).isoformat()
+        if element["birth_date"]:
+            element["birth_date"] = (date(1990, 1, 1) + timedelta(order)).isoformat()
         element["news"] = re.sub(
             r"(?<=^Has joined ).+?(?= permanently$| on loan )",
             "Made-up Town",
