@@ -156,8 +156,17 @@ def running(app: FastAPI) -> Generator[Callable[[], None]]:
 
 
 def test_without_an_override_each_run_judges_the_age_of_the_data_by_the_present_time(
-    app, session_factory, offline_fpl
+    app, session_factory, offline_fpl, fpl
 ):
+    def every_deadline_in(time_left: timedelta) -> None:
+        """Have FPL put each gameweek's deadline `time_left` from the present time."""
+        bootstrap = fpl("bootstrap-static")
+        for event in bootstrap["events"]:
+            event["deadline_time"] = (datetime.now(UTC) + time_left).isoformat()
+        offline_fpl.answer(
+            FPL_API + "bootstrap-static/", httpx2.Response(200, json=bootstrap)
+        )
+
     def fetched_ago(name: str, age: timedelta) -> None:
         with session_factory.begin() as session:
             session.merge(
@@ -175,6 +184,7 @@ def test_without_an_override_each_run_judges_the_age_of_the_data_by_the_present_
     }
 
     # Each well clear of its TTL, so that a slow machine changes nothing.
+    every_deadline_in(timedelta(days=7))
     fetched_ago("fixtures", timedelta(minutes=29))
     with running(app) as run:
         # Twice, so that a time kept from the start or from an earlier run shows.
@@ -198,6 +208,26 @@ def test_without_an_override_each_run_judges_the_age_of_the_data_by_the_present_
                 for name in ("bootstrap-static", "set-piece-notes"):
                     snapshot = session.get_one(CollectorSnapshot, name)
                     assert before <= snapshot.fetched_at <= after
+
+        # With the next deadline an hour away, the age limit of these two is 5 minutes.
+        every_deadline_in(timedelta(hours=1))
+        fetched_ago("bootstrap-static", timedelta(minutes=31))
+        run()
+        for older, younger in (
+            ("bootstrap-static", "fixtures"),
+            ("fixtures", "bootstrap-static"),
+        ):
+            fetched_ago(older, timedelta(minutes=6))
+            fetched_ago(younger, timedelta(minutes=4))
+            offline_fpl.requests.clear()
+            run()
+            requested = [
+                str(request.url).removeprefix(FPL_API)
+                for request in offline_fpl.requests
+            ]
+            assert [path for path in requested if path in paths.values()] == [
+                paths[older]
+            ]
 
 
 FIVE_MINUTES = timedelta(minutes=5)
