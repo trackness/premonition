@@ -221,6 +221,13 @@ def _squad_picks(picks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     )
 
 
+def _state_hash(picks: list[dict[str, Any]]) -> str:
+    """A hash of stored `picks` that differs when the squad has changed."""
+    # FPL moves selling prices with the market, without the squad changing.
+    hashed = [{k: v for k, v in pick.items() if k != "selling_price"} for pick in picks]
+    return sha256(json.dumps(hashed).encode()).hexdigest()
+
+
 def _active_and_left(
     chips: list[dict[str, Any]],
 ) -> tuple[Chip | None, dict[str, list[str]]]:
@@ -298,16 +305,18 @@ class MyTeamCollector:
             )
         except NotSignedIn, SignInExpired, VaultUnavailable:
             token = None
+        which: CurrentOrNext
+        if token is None:
+            which, url, squad_of = "current", PUBLIC_PICKS_URL, _public_squad
+            headers = None
+        else:
+            which, url, squad_of = "next", MY_TEAM_URL, _my_team_squad
+            headers = {"X-Api-Authorization": f"Bearer {token}"}
         # Read after the token: the sign-in can be removed while it is fetched.
         entry_id, gameweeks = await run_in_threadpool(self._read_stored, now)
-        gameweek = gameweeks.get("current" if token is None else "next")
+        gameweek = gameweeks.get(which)
         if entry_id is None or gameweek is None:
             return
-        if token is None:
-            url, headers, squad_of = PUBLIC_PICKS_URL, None, _public_squad
-        else:
-            url, squad_of = MY_TEAM_URL, _my_team_squad
-            headers = {"X-Api-Authorization": f"Bearer {token}"}
         response = await self._fpl.get_with_retries(
             url.format(entry_id=entry_id, gameweek_id=gameweek.id), headers=headers
         )
@@ -316,6 +325,7 @@ class MyTeamCollector:
         squad.entry_id = entry_id
         squad.gameweek_id = gameweek.id
         squad.fetched_at = now
+        squad.state_hash = _state_hash(squad.picks)
         await run_in_threadpool(self._store, squad)
 
     def _read_stored(
@@ -327,12 +337,6 @@ class MyTeamCollector:
             return entry_id, _stored_current_and_next(session, now)
 
     def _store(self, squad: SquadSnapshot) -> None:
-        # FPL moves selling prices with the market, without the squad changing.
-        hashed = [
-            {k: v for k, v in pick.items() if k != "selling_price"}
-            for pick in squad.picks
-        ]
-        squad.state_hash = sha256(json.dumps(hashed).encode()).hexdigest()
         with self._session_factory.begin() as session:
             # The entry can be disconnected or replaced while FPL answers.
             if session.scalar(select(FplCredential.entry_id)) != squad.entry_id:
