@@ -338,3 +338,91 @@ def test_gameweeks_past_their_ttl_are_still_listed_marked_stale(
             ("2026-08-29T12:09:00Z", False),
         ]
     ]
+
+
+def test_gameweeks_keep_their_last_good_items_with_a_note_when_the_refresh_failed(
+    app, client, session_factory
+):
+    fetched_at = datetime(2026, 8, 23, 9, 30, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: fetched_at + timedelta(minutes=1)
+    with session_factory.begin() as session:
+        session.add_all(
+            Gameweek(
+                id=id,
+                name=f"Gameweek {id}",
+                deadline_time=datetime(2026, 8, day, 10, 0, tzinfo=UTC),
+                is_current=id == 1,
+                is_next=id == 2,
+                finished=id == 1,
+                data_checked=id == 1,
+            )
+            for id, day in [(1, 22), (2, 29)]
+        )
+
+    def answer_after(
+        status, detail=None, fixtures_status=CollectorStatus.OK, fixtures_detail=None
+    ):
+        with session_factory.begin() as session:
+            for name, row_status, row_detail in [
+                ("bootstrap-static", status, detail),
+                ("fixtures", fixtures_status, fixtures_detail),
+            ]:
+                session.merge(
+                    CollectorSnapshot(
+                        name=name,
+                        fetched_at=fetched_at,
+                        expires_at=fetched_at + timedelta(minutes=30),
+                        status=row_status,
+                        detail=row_detail,
+                    )
+                )
+        return client.get("/api/fpl/gameweeks").json()
+
+    url = "https://fantasy.premierleague.com/api/bootstrap-static/"
+    answers = [
+        answer_after(CollectorStatus.OK),
+        answer_after(CollectorStatus.STALE, "Older than its TTL"),
+        answer_after(
+            CollectorStatus.FAILED,
+            f"Client error '401 Unauthorized' for url '{url}?access_token=s3cr3t' "
+            "(Authorization: Bearer t0ken)",
+        ),
+        answer_after(
+            CollectorStatus.PAUSED,
+            f"Server error '503 Service Unavailable' for url '{url}'",
+        ),
+        # Another collection's failure is not the gameweeks'.
+        answer_after(
+            CollectorStatus.OK,
+            fixtures_status=CollectorStatus.FAILED,
+            fixtures_detail="Connection timed out",
+        ),
+    ]
+
+    items = [
+        {
+            "id": id,
+            "name": f"Gameweek {id}",
+            "deadline_time": deadline_time,
+            "finished": finished,
+            "data_checked": data_checked,
+            "status": status,
+        }
+        for id, deadline_time, finished, data_checked, status in [
+            (1, "2026-08-22T10:00:00Z", True, True, "FINALIZED"),
+            (2, "2026-08-29T10:00:00Z", False, False, "PROVISIONAL"),
+        ]
+    ]
+    assert answers == [
+        {
+            "state": "ok",
+            "items": items,
+            "fetched_at": "2026-08-23T09:30:00Z",
+            "stale": False,
+            "note": note,
+        }
+        for note in [None, None, SomeNote(), SomeNote(), None]
+    ]
+    for answer in answers[2:4]:
+        for secret in ("://", "premierleague.com", "s3cr3t", "t0ken"):
+            assert secret not in answer["note"]
