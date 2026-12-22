@@ -323,6 +323,73 @@ def test_set_piece_notes_are_collected_once_they_are_24_hours_old(
         assert notes_row() == ("ok", later, later + day, None)
 
 
+def test_from_2_hours_before_a_deadline_until_it_data_is_collected_once_5_minutes_old(
+    app, session_factory, offline_fpl, fpl
+):
+    # Of gameweek 18, while FPL's flags still name 17 as the next one.
+    deadline = datetime(2026, 12, 29, 18, tzinfo=UTC)
+    opens = deadline - timedelta(hours=2)
+    ttl = timedelta(minutes=5)
+    usual_ttl = timedelta(minutes=30)
+    moment = timedelta(microseconds=1)
+    now = opens - ttl - timedelta(minutes=1)
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+
+    # By then the matches of gameweek 17 are over, and its points keep for 30 minutes.
+    fixtures = fpl("fixtures")
+    for fixture in fixtures:
+        if fixture["event"] == 17:
+            fixture.update(started=True, finished_provisional=True, finished=True)
+    offline_fpl.answer(FPL_API + "fixtures/", httpx2.Response(200, json=fixtures))
+    offline_fpl.answer(
+        FPL_API + "event/17/live/", httpx2.Response(200, json=fpl("event-16-live"))
+    )
+
+    paths = (
+        "bootstrap-static/",
+        "fixtures/",
+        "team/set-piece-notes/",
+        "event/17/live/",
+    )
+    both = ["bootstrap-static/", "fixtures/"]
+
+    def requested_at(time: datetime, run: Callable[..., None]) -> list[str]:
+        nonlocal now
+        now = time
+        offline_fpl.requests.clear()
+        run()
+        requested = [
+            str(request.url).removeprefix(FPL_API) for request in offline_fpl.requests
+        ]
+        return sorted(path for path in requested if path in paths)
+
+    def rows() -> list[tuple[datetime | None, datetime | None]]:
+        with session_factory() as session:
+            return [
+                (row.fetched_at, row.expires_at)
+                for name in ("bootstrap-static", "fixtures")
+                for row in [session.get_one(CollectorSnapshot, name)]
+            ]
+
+    with running(app) as run:
+        run()
+        assert requested_at(opens - moment, run) == []
+        assert requested_at(opens, run) == both
+        assert rows() == [(opens, opens + ttl)] * 2
+        assert requested_at(opens + ttl, run) == []
+        assert requested_at(opens + ttl + moment, run) == both
+
+        requested_at(deadline - ttl - moment, run)
+        assert requested_at(deadline, run) == both
+        assert rows() == [(deadline, deadline + ttl)] * 2
+
+        assert requested_at(deadline + ttl + moment, run) == []
+        assert requested_at(deadline + usual_ttl, run) == []
+        later = deadline + usual_ttl + moment
+        assert requested_at(later, run) == both
+        assert rows() == [(later, later + usual_ttl)] * 2
+
+
 def test_live_points_are_collected_every_2_minutes_from_kickoff_until_full_time(
     app, session_factory, offline_fpl, fpl
 ):
