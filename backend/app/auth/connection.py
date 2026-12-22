@@ -41,7 +41,7 @@ async def _confirmed_entry(fpl: FplClient, access_token: str) -> int:
     try:
         player = Me.model_validate_json(response.content).player
     except ValidationError as error:
-        raise httpx2.DecodingError("the me answer failed validation") from error
+        raise httpx2.DecodingError("") from error
     if player is None or player.entry is None:
         raise SignInRefused
     return player.entry
