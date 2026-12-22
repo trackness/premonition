@@ -406,3 +406,60 @@ def test_live_points_are_collected_every_2_minutes_from_kickoff_until_full_time(
         assert live_requests_at(full_time, run) == []
         with session_factory() as session:
             assert session.get_one(Fixture, match_id).finished_provisional
+
+
+def test_only_a_match_of_the_current_gameweek_with_a_kickoff_time_is_in_play(
+    app, session_factory, offline_fpl, fpl, logs
+):
+    # In gameweek 16, while its last match is played.
+    kickoff = datetime(2026, 12, 21, 20, tzinfo=UTC)
+    before_the_season = datetime(2026, 8, 20, 12, tzinfo=UTC)
+    now = before_the_season
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+    last_match, earlier_match = 9155, 9145  # of gameweeks 16 and 15
+
+    def fpl_has_fixtures(changes: dict[int, dict[str, object]]) -> None:
+        fixtures = fpl("fixtures")
+        for fixture in fixtures:
+            fixture.update(changes.get(fixture["id"], {}))
+        offline_fpl.answer(FPL_API + "fixtures/", httpx2.Response(200, json=fixtures))
+
+    def live_requests_at(time: datetime, run: Callable[..., None]) -> int:
+        nonlocal now
+        now = time
+        offline_fpl.requests.clear()
+        run()
+        return sum(str(r.url).endswith("/live/") for r in offline_fpl.requests)
+
+    def live_row() -> CollectorSnapshot | None:
+        with session_factory() as session:
+            return session.get(CollectorSnapshot, "live-points")
+
+    # Kicked off and unfinished, but no deadline has passed: no gameweek is current.
+    fpl_has_fixtures({last_match: {"kickoff_time": "2026-08-15T14:00:00Z"}})
+    with running(app) as run:
+        assert live_requests_at(before_the_season, run) == 0
+        assert live_row() is None
+        assert [record for record in logs() if record["level"] == "error"] == []
+
+        # With no row yet, the run that collects the fixtures collects the points.
+        fpl_has_fixtures({})
+        assert live_requests_at(kickoff, run) == 1
+
+        # The current gameweek's match loses its kickoff time, and FPL has not yet
+        # called an earlier gameweek's match over.
+        fpl_has_fixtures(
+            {
+                last_match: {"kickoff_time": None, "started": None},
+                earlier_match: {"finished_provisional": False, "finished": False},
+            }
+        )
+        later = kickoff + timedelta(hours=1)
+        with session_factory.begin() as session:
+            session.get_one(CollectorSnapshot, "live-points").fetched_at = (
+                later - timedelta(minutes=2, microseconds=1)
+            )
+        assert live_requests_at(later, run) == 0
+        with session_factory() as session:
+            assert session.get_one(Fixture, last_match).kickoff_time is None
+            assert not session.get_one(Fixture, earlier_match).finished_provisional
