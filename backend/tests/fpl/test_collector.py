@@ -1085,6 +1085,48 @@ def test_my_team_without_a_working_sign_in_is_the_public_picks(
     assert not [url for url in requested() if "/my-team/" in url]
 
 
+def test_an_entry_without_public_picks_yet_is_collected_and_keeps_its_last_squad(
+    master_key, app, offline_fpl, fpl, session_factory
+):
+    not_found = httpx2.Response(404, json={"detail": "Not found."})
+    offline_fpl.answer(
+        MY_TEAM_URL, httpx2.Response(200, json=fpl("my-team-90000001")), not_found
+    )
+    # The entry joined after the deadline of gameweek 16, the current one.
+    offline_fpl.answer(
+        "https://fantasy.premierleague.com/api/entry/90000001/event/16/picks/",
+        not_found,
+    )
+    signed_in_at = datetime(2026, 12, 23, 9, 0, tzinfo=UTC)
+    now = signed_in_at
+    app.dependency_overrides[current_time] = lambda: now
+    app.include_router(router)
+    connect(session_factory, datetime(2028, 1, 1, tzinfo=UTC))
+
+    # A failure of the collector is to show as the answer's status.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        client.post("/test/collect/bootstrap-static").raise_for_status()
+        client.post("/test/collect/my-team").raise_for_status()
+
+        # Every signed-in entry has a team: that FPL has none is a failure.
+        now = datetime(2026, 12, 23, 10, 0, tzinfo=UTC)
+        assert client.post("/test/collect/my-team").status_code == 502
+        assert collected(session_factory, "my-team") == (
+            signed_in_at,
+            CollectorStatus.OK,
+        )
+
+        with session_factory.begin() as session:
+            session.get_one(FplCredential, 1).lapsed_at = now
+        now = datetime(2026, 12, 23, 11, 0, tzinfo=UTC)
+        assert client.post("/test/collect/my-team").status_code == 200
+
+    assert collected(session_factory, "my-team") == (now, CollectorStatus.OK)
+    squad = latest_squad(session_factory)
+    assert squad is not None
+    assert (squad.source, squad.fetched_at) == (SquadSource.MY_TEAM, signed_in_at)
+
+
 def test_a_squad_with_a_free_hit_also_holds_the_squad_that_returns(
     master_key, app, offline_fpl, fpl, session_factory
 ):
