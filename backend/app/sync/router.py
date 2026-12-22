@@ -8,7 +8,7 @@ from app.auth.keep_alive import RefreshLockDep
 from app.auth.vault import VaultDep
 from app.db import ReadSessionDep, SessionFactoryDep
 from app.fpl.client import FplClientDep
-from app.scheduler.jobs import ClockDep
+from app.fpl.freshness import ClockDep
 from app.sync.models import CollectorSnapshot, CollectorStatus
 from app.sync.runner import SyncGuardDep, collect_everything
 

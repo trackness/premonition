@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Annotated, Literal, Protocol
@@ -43,6 +43,17 @@ def current_time() -> datetime:
 
 
 NowDep = Annotated[datetime, Depends(current_time)]
+
+
+def get_clock() -> Callable[[], datetime]:
+    """What tells the time to whatever outlasts a request, such as a job or a sync.
+
+    It returns a function that gives the present time at each call.
+    """
+    return current_time
+
+
+ClockDep = Annotated[Callable[[], datetime], Depends(get_clock, scope="lifespan")]
 
 
 class HasDeadline(Protocol):
