@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
@@ -66,6 +67,16 @@ class SyncPause:
 
 
 SyncPauseDep = Annotated[SyncPause, Depends(scope="lifespan")]
+
+
+class SyncGuard(asyncio.Lock):
+    """Held by the sync of one application that is running: no other runs meanwhile."""
+
+    # Whether a sync of everything was skipped: the next sync to run is then one.
+    everything_skipped: bool = False
+
+
+SyncGuardDep = Annotated[SyncGuard, Depends(scope="lifespan")]
 
 
 def _current_gameweek(session: Session, now: datetime) -> Gameweek | None:
@@ -189,10 +200,30 @@ async def collect_due(
     session_factory: sessionmaker[Session],
     clock: Callable[[], datetime],
     pause: SyncPause,
+    guard: SyncGuard,
     *,
     everything: bool = False,
 ) -> None:
-    """Collect whichever of FPL's public data is due, or `everything` whatever its age."""
+    """Collect whichever of FPL's public data is due, or `everything` whatever its age.
+
+    Skipped while another sync runs.
+    """
+    if guard.locked():
+        guard.everything_skipped |= everything
+        return
+    async with guard:
+        everything = everything or guard.everything_skipped
+        guard.everything_skipped = False
+        await _collect(fpl, session_factory, clock, pause, everything)
+
+
+async def _collect(
+    fpl: FplClient,
+    session_factory: sessionmaker[Session],
+    clock: Callable[[], datetime],
+    pause: SyncPause,
+    everything: bool,
+) -> None:
     now = clock()
     for collection, collector, ttl in _COLLECTORS:
         due, expires_at = await run_in_threadpool(
@@ -245,7 +276,8 @@ async def collect_after_lockdown(
     session_factory: sessionmaker[Session],
     clock: Callable[[], datetime],
     pause: SyncPause,
+    guard: SyncGuard,
 ) -> None:
     """Collect everything on the morning the current gameweek is locked down."""
     if await run_in_threadpool(_locked_down_today, session_factory, clock()):
-        await collect_due(fpl, session_factory, clock, pause, everything=True)
+        await collect_due(fpl, session_factory, clock, pause, guard, everything=True)

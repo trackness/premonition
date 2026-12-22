@@ -11,7 +11,12 @@ from app.domain.rules.season_2026_27 import FINALIZATION_TIME, FINALIZATION_ZONE
 from app.fpl.client import FplClientDep
 from app.fpl.freshness import current_time
 from app.scheduler.lifespan import SchedulerDep
-from app.sync.runner import SyncPauseDep, collect_after_lockdown, collect_due
+from app.sync.runner import (
+    SyncGuardDep,
+    SyncPauseDep,
+    collect_after_lockdown,
+    collect_due,
+)
 
 
 def get_clock() -> Callable[[], datetime]:
@@ -30,6 +35,7 @@ def register_jobs(
     vault: VaultDep,
     lock: RefreshLockDep,
     pause: SyncPauseDep,
+    guard: SyncGuardDep,
 ) -> None:
     """Add the application's jobs here with `scheduler.add_job`; this runs at every startup.
 
@@ -40,6 +46,7 @@ def register_jobs(
         "session_factory": session_factory,
         "clock": clock,
         "pause": pause,
+        "guard": guard,
     }
     scheduler.add_job(collect_due, "interval", minutes=1, kwargs=sync)
     scheduler.add_job(
