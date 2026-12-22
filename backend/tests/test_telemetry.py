@@ -402,6 +402,42 @@ def test_credentials_in_an_event_that_is_a_mapping_are_redacted(
     assert not [line for line in stdout if "SENTINEL" in str(line)]
 
 
+def test_credentials_in_a_mappings_items_view_are_redacted_in_every_log(
+    telemetry_app, otlp_receiver
+):
+    server = telemetry_app(OTEL_EXPORTER_OTLP_ENDPOINT=otlp_receiver.url)
+    httpx2.get(f"{server.url}/api/test/log-items-views")
+    stdout = server.stop()
+
+    redacted = {
+        "headers": [
+            ["authorization", "REDACTED"],
+            ["set-cookie", "REDACTED"],
+            ["content-type", "application/json"],
+        ],
+        "responses": [
+            {"cookies": [["access_token", "REDACTED"], ["theme", "dark"]]},
+        ],
+        "replies": [["login", {"refresh_token": "REDACTED", "expires_in": 28800}]],
+    }
+    assert [
+        {item.key: plain(item.value) for item in record.attributes}
+        for record in otlp_receiver.log_records()
+        if record.body.string_value == "items listed"
+    ] == [redacted] * 2
+    assert [
+        {name: line.get(name) for name in redacted}
+        for line in stdout
+        if line["event"] == "items listed"
+    ] == [redacted] * 2
+    assert not [
+        request.path
+        for request in otlp_receiver.requests
+        if b"SENTINEL" in request.message.SerializeToString()
+    ]
+    assert not [line for line in stdout if "SENTINEL" in str(line)]
+
+
 def test_the_server_stops_when_nothing_listens_at_the_endpoint(telemetry_app):
     with socket.socket() as closed:
         closed.bind(("127.0.0.1", 0))

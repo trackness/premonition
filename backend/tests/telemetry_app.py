@@ -124,6 +124,35 @@ async def log_byte_names() -> None:
     logging.getLogger("library").info("headers read", extra=fields)
 
 
+@router.get("/log-items-views")
+async def log_items_views() -> None:
+    fields = {
+        # As `response.headers.items()` of the shared client gives them.
+        "headers": httpx2.Headers(
+            [
+                ("Authorization", "Bearer SENTINEL"),
+                ("Set-Cookie", "session=SENTINEL"),
+                ("Set-Cookie", "csrf=SENTINEL"),
+                ("Content-Type", "application/json"),
+            ]
+        ).items(),
+        # A view that is not a `dict`'s, deeper down.
+        "responses": [
+            {
+                "cookies": httpx2.Cookies(
+                    {"access_token": "SENTINEL", "theme": "dark"}
+                ).items()
+            }
+        ],
+        # A credential inside a value of a view.
+        "replies": {
+            "login": {"refresh_token": "SENTINEL", "expires_in": 28800}
+        }.items(),
+    }
+    log.info("items listed", **fields)
+    logging.getLogger("library").info("items listed", extra=fields)
+
+
 @router.get("/log-mapping-event")
 async def log_mapping_event() -> None:
     log.info(
