@@ -20,6 +20,11 @@ class LeagueType(StrEnum):
     H2H = "h2h"
 
 
+class SquadSource(StrEnum):
+    MY_TEAM = "my_team"
+    PUBLIC = "public"
+
+
 class Team(Base):
     __tablename__ = "team"
 
@@ -83,9 +88,10 @@ class SquadSnapshot(Base):
     entry_id: Mapped[int] = mapped_column(index=True)
     gameweek_id: Mapped[int] = mapped_column(ForeignKey("gameweek.id"))
     fetched_at: Mapped[datetime]
-    # Tenths of a million.
-    bank: Mapped[int]
-    free_transfers: Mapped[int]
+    # Tenths of a million. A public squad has no bank or free transfers, and free
+    # transfers can be unknown on a signed-in one too.
+    bank: Mapped[int | None]
+    free_transfers: Mapped[int | None]
     active_chip: Mapped[Chip | None] = mapped_column(enum_type(Chip, "active_chip"))
     # Per pick: element, slot, purchase_price, selling_price, is_captain, is_vice_captain.
     picks: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
@@ -93,21 +99,29 @@ class SquadSnapshot(Base):
         JSON(none_as_null=True)
     )
     # Chip inventory per half of the season.
-    chips: Mapped[dict[str, Any]] = mapped_column(JSON)
+    chips: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
     state_hash: Mapped[str] = mapped_column(String(64))
-    source: Mapped[str | None]
+    source: Mapped[SquadSource] = mapped_column(enum_type(SquadSource, "source"))
 
 
 class PlayerPoints(Base):
     __tablename__ = "player_points"
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    player_id: Mapped[int] = mapped_column(ForeignKey("player.id"), primary_key=True)
+    gameweek_id: Mapped[int] = mapped_column(
+        ForeignKey("gameweek.id"), primary_key=True
+    )
+    total_points: Mapped[int]
 
 
 class SetPieceNote(Base):
     __tablename__ = "set_piece_note"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    team_id: Mapped[int] = mapped_column(ForeignKey("team.id"))
+    info_message: Mapped[str]
+    source_link: Mapped[str]
+    external_link: Mapped[bool]
 
 
 class League(Base):
@@ -119,6 +133,9 @@ class League(Base):
         enum_type(LeagueType, "league_type")
     )
     selected: Mapped[bool]
+    member_count: Mapped[int | None]
+    # The rank of the user's entry.
+    entry_rank: Mapped[int | None]
 
 
 class Rival(Base):
