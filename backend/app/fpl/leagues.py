@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any
 
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.auth.models import FplCredential
@@ -48,12 +48,31 @@ def selection_change(session: Session) -> Generator[None]:
         )
 
 
+def choose_league(session: Session, league_id: int) -> bool:
+    """Make league `league_id` the only selected one, in the transaction of `session`.
+
+    This is the user's choice, so no left league is named afterwards. Return
+    whether the league is listed: if it is not, nothing changes.
+    """
+    with selection_change(session):
+        if session.get(League, league_id) is None:
+            return False
+        session.execute(update(League).values(selected=League.id == league_id))
+        session.execute(update(FplCredential).values(cleared_league_name=None))
+    return True
+
+
 def store_entry_leagues(
     session: Session, leagues: list[dict[str, Any]], now: datetime
 ) -> None:
     """Store `leagues`, collected at `now`, in the transaction of `session`."""
     with selection_change(session):
         kept = [league["id"] for league in leagues]
+        left_name = session.scalar(
+            select(League.name).where(League.selected, League.id.not_in(kept))
+        )
+        if left_name is not None:
+            session.execute(update(FplCredential).values(cleared_league_name=left_name))
         session.execute(delete(League).where(League.id.not_in(kept)))
         selected_id = session.scalar(SELECTED_LEAGUE_ID)
         for league in leagues:

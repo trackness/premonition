@@ -89,9 +89,16 @@ def test_the_leagues_are_the_private_classic_leagues_of_the_connected_entry(
             "fetched_at": fetched_at,
             "stale": stale,
             "note": note,
+            "cleared_league_name": None,
         }
 
-    nothing = {"items": [], "fetched_at": None, "stale": False, "note": None}
+    nothing = {
+        "items": [],
+        "fetched_at": None,
+        "stale": False,
+        "note": None,
+        "cleared_league_name": None,
+    }
 
     with TestClient(app) as client:
         assert answer() == {"state": "not_synced", **nothing}
@@ -450,3 +457,110 @@ def test_collecting_the_same_entry_again_keeps_the_selection_and_updates_the_lea
         assert collect_and_look() == (leagues_at(3, 80_000_011), set(Collection))
         with session_factory() as session:
             assert session.scalars(select(Rival.league_id)).all() == [80_000_011]
+
+
+def test_leaving_the_selected_league_clears_the_selection_and_names_it_until_a_choice(
+    app, offline_fpl, fpl, session_factory
+):
+    names = {
+        league["id"]: league["name"]
+        for league in fpl("entry-90000001")["leagues"]["classic"]
+    }
+
+    def entry_with_private(*ids):
+        entry = fpl("entry-90000001")
+        entry["leagues"]["classic"] = [
+            league
+            for league in entry["leagues"]["classic"]
+            if league["league_type"] == "s" or league["id"] in ids
+        ]
+        return httpx2.Response(200, json=entry)
+
+    offline_fpl.answer(
+        ENTRY_URL,
+        *(
+            entry_with_private(*ids)
+            for ids in [
+                (80_000_003, 80_000_005, 80_000_011),
+                (80_000_003, 80_000_005),
+                (80_000_003, 80_000_011),
+                (80_000_003, 80_000_009),
+                (80_000_003,),
+                (80_000_011,),
+                (80_000_009,),
+                (80_000_003, 80_000_009),
+                (),
+            ]
+        ),
+    )
+    with session_factory.begin() as session:
+        session.add(
+            FplCredential(
+                id=1,
+                entry_id=90_000_001,
+                updated_at=datetime(2026, 12, 20, 9, 0, tzinfo=UTC),
+            )
+        )
+    app.include_router(router)
+
+    every_row = set(Collection)
+    # The standings and rival chips are those of the selected league: there are none
+    # while no league is selected.
+    other_rows = every_row - {Collection.LEAGUE_STANDINGS, Collection.RIVAL_CHIPS}
+
+    def after(method, url):
+        """Send over the rows there can be, and say what is selected, named and left."""
+        with session_factory.begin() as session:
+            selected = session.scalar(select(League.id).where(League.selected))
+            for name in every_row if selected else other_rows:
+                session.merge(
+                    CollectorSnapshot(
+                        name=name,
+                        fetched_at=datetime(2026, 12, 23, 9, 0, tzinfo=UTC),
+                        expires_at=None,
+                        status=CollectorStatus.OK,
+                        detail=None,
+                    )
+                )
+        status = client.request(method, url).status_code
+        answer = client.get("/api/fpl/leagues").json()
+        with session_factory() as session:
+            rows = set(session.scalars(select(CollectorSnapshot.name)))
+        return (
+            status == 404,
+            sorted(item["id"] for item in answer["items"] if item["selected"]),
+            answer.get("cleared_league_name", "no such field"),
+            rows,
+        )
+
+    def collect():
+        return after("POST", "/test/collect/entry-leagues")
+
+    def choose(league_id):
+        return after("PUT", f"/api/fpl/leagues/{league_id}/selected")
+
+    with TestClient(app) as client:
+        collect()
+        choose(80_000_005)
+        # A league that was not selected is left: there is nothing to tell.
+        assert collect() == (False, [80_000_005], None, every_row)
+        # The selected one is left and two remain.
+        left = names[80_000_005]
+        assert collect() == (False, [], left, other_rows)
+        # Further collections keep the name, also when another league is left.
+        assert collect() == (False, [], left, other_rows)
+        # The only one left is selected without a choice, which keeps the name.
+        assert collect() == (False, [80_000_003], left, other_rows)
+        # A league that is not listed is no choice.
+        assert choose(80_000_017) == (True, [80_000_003], left, every_row)
+        # Choosing the league that is selected already clears the name.
+        assert choose(80_000_003) == (False, [80_000_003], None, every_row)
+        # The selected one is left and one remains.
+        assert collect() == (False, [80_000_011], names[80_000_003], other_rows)
+        # So is that one, before the user has chosen: the later one is named.
+        assert collect() == (False, [80_000_009], names[80_000_011], other_rows)
+        # Another is selected, and the name stays until the user's choice.
+        assert collect() == (False, [80_000_009], names[80_000_011], every_row)
+        assert choose(80_000_003) == (False, [80_000_003], None, other_rows)
+        # The selected one is left and none remains.
+        assert collect() == (False, [], names[80_000_003], other_rows)

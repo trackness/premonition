@@ -4,9 +4,10 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import AwareDatetime, BaseModel, ConfigDict, computed_field
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.auth.models import FplCredential
 from app.db import ReadSessionDep, SessionDep
 from app.domain.rules.season_2026_27 import GameweekStatus, gameweek_status
 from app.fpl.freshness import (
@@ -16,7 +17,7 @@ from app.fpl.freshness import (
     current_time,
     is_stale,
 )
-from app.fpl.leagues import selection_change
+from app.fpl.leagues import choose_league
 from app.fpl.models import Gameweek, League
 from app.problems import error_responses
 from app.sync.models import CollectorSnapshot, CollectorStatus
@@ -157,9 +158,14 @@ class LeagueOut(BaseModel):
     selected: bool
 
 
+class LeaguesOut(CollectedOut[LeagueOut]):
+    # The selected league the entry has left, until the user chooses one.
+    cleared_league_name: str | None
+
+
 @router.get("/leagues")
-def list_leagues(session: ReadSessionDep, now: NowDep) -> CollectedOut[LeagueOut]:
-    return collected_out(
+def list_leagues(session: ReadSessionDep, now: NowDep) -> LeaguesOut:
+    listed = collected_out(
         session,
         session.get(CollectorSnapshot, Collection.ENTRY_LEAGUES),
         [
@@ -171,11 +177,14 @@ def list_leagues(session: ReadSessionDep, now: NowDep) -> CollectedOut[LeagueOut
         LEAGUES_TTL,
         LEAGUES_DEADLINE_TTL,
     )
+    return LeaguesOut(
+        **listed.model_dump(),
+        cleared_league_name=session.scalar(select(FplCredential.cleared_league_name)),
+    )
 
 
 @router.put("/leagues/{league_id}/selected", responses=error_responses(404, 422))
 def select_league(league_id: int, session: SessionDep) -> None:
-    with session.begin(), selection_change(session):
-        if session.get(League, league_id) is None:
+    with session.begin():
+        if not choose_league(session, league_id):
             raise HTTPException(404)
-        session.execute(update(League).values(selected=League.id == league_id))
