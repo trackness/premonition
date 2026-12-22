@@ -411,35 +411,52 @@ def test_from_2_hours_before_a_deadline_until_it_data_is_collected_once_5_minute
 
 
 @pytest.mark.parametrize(
-    ("gameweek_id", "moved_by", "lockdown"),
+    ("gameweek_id", "moved_by", "lockdown", "checked"),
     [
         # 09:01 UK on the morning after the gameweek's last match.
         pytest.param(
-            16, timedelta(), datetime(2026, 12, 22, 9, 1, tzinfo=UTC), id="winter"
+            16,
+            timedelta(),
+            datetime(2026, 12, 22, 9, 1, tzinfo=UTC),
+            False,
+            id="winter",
         ),
         # The recorded matches of gameweek 16, played as those of gameweek 3.
         pytest.param(
             3,
             timedelta(days=-105),
             datetime(2026, 9, 8, 8, 1, tzinfo=UTC),
+            False,
             id="summer",
+        ),
+        # FPL has checked the gameweek's data by then: its points are final.
+        pytest.param(
+            16,
+            timedelta(),
+            datetime(2026, 12, 22, 9, 1, tzinfo=UTC),
+            True,
+            id="final-points",
         ),
     ],
 )
 def test_on_the_morning_after_a_gameweeks_last_match_everything_is_collected(
-    app, offline_fpl, fpl, gameweek_id, moved_by, lockdown
+    app, session_factory, offline_fpl, fpl, gameweek_id, moved_by, lockdown, checked
 ):
     day = timedelta(days=1)
     now = lockdown
     app.dependency_overrides[get_clock] = lambda: lambda: now
 
     bootstrap = fpl("bootstrap-static")
-    for event in bootstrap["events"]:
-        if event["id"] == gameweek_id:
-            event.update(finished=False, data_checked=False)
-    offline_fpl.answer(
-        FPL_API + "bootstrap-static/", httpx2.Response(200, json=bootstrap)
-    )
+
+    def fpl_has_checked_the_gameweek(done: bool) -> None:
+        for event in bootstrap["events"]:
+            if event["id"] == gameweek_id:
+                event.update(finished=done, data_checked=done)
+        offline_fpl.answer(
+            FPL_API + "bootstrap-static/", httpx2.Response(200, json=bootstrap)
+        )
+
+    fpl_has_checked_the_gameweek(False)
     live_path = f"event/{gameweek_id}/live/"
     offline_fpl.answer(
         FPL_API + live_path, httpx2.Response(200, json=fpl("event-16-live"))
@@ -451,6 +468,11 @@ def test_on_the_morning_after_a_gameweeks_last_match_everything_is_collected(
         kickoff = datetime.fromisoformat(match["kickoff_time"]) + moved_by
         match.update(event=gameweek_id, kickoff_time=kickoff.isoformat())
     last_match = max(matches, key=lambda match: match["kickoff_time"])
+    # One match of the gameweek is postponed, with no new date yet.
+    postponed = next(match for match in matches if match is not last_match)
+    postponed.update(
+        kickoff_time=None, started=None, finished=False, finished_provisional=False
+    )
 
     def fpl_has_the_last_match(*, over: bool) -> None:
         last_match.update(started=over, finished_provisional=over)
@@ -482,8 +504,20 @@ def test_on_the_morning_after_a_gameweeks_last_match_everything_is_collected(
         assert requested_at(between, run, at=between) == []
 
         fpl_has_the_last_match(over=True)
+        fpl_has_checked_the_gameweek(checked)
         requested_at(lockdown, run)
-        assert requested_at(lockdown, run, at=lockdown) == sorted(paths)
+        # On that day it happens at 09:01 UK, and at no other time.
+        midnight = lockdown - timedelta(hours=9, minutes=1)
+        collected = {}
+        for minute in range(24 * 60):
+            time = midnight + timedelta(minutes=minute)
+            if requested := requested_at(time, run, at=time):
+                collected[time] = requested
+        assert collected == {lockdown: sorted(paths)}
+        with session_factory() as session:
+            points = session.get_one(CollectorSnapshot, "live-points")
+        expires_at = None if checked else lockdown + timedelta(minutes=30)
+        assert (points.fetched_at, points.expires_at) == (lockdown, expires_at)
 
         following = lockdown + day
         requested_at(following, run)
