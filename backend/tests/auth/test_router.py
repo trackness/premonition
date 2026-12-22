@@ -213,6 +213,13 @@ def test_a_token_answer_that_fails_validation_leaks_none_of_its_values(
     assert "leaked-" not in response.text + str(logs())
     # A bad answer from FPL, as `app.http_client` answers one.
     assert response.status_code == 502
+    # The logged error's own message, at the end of its traceback: not that of a cause.
+    messages = [
+        record["exception"].splitlines()[-1].partition(": ")[2]
+        for record in logs()
+        if "exception" in record
+    ]
+    assert "the token answer failed validation" in messages
     with session_factory() as session:
         credential = session.get_one(FplCredential, 1)
     assert vault.decrypt(credential.refresh_token) == "made-up-refresh-token"
