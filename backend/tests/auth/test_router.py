@@ -274,6 +274,16 @@ def test_a_refused_import_is_a_validation_error_that_leaks_no_token(
         assert part not in shown
 
 
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+def test_the_refusal_of_an_access_token_that_is_no_jwt_says_why(master_key, client):
+    response = client.post("/api/auth/import", json=sign_in_payload("leaked-not-a-jwt"))
+
+    [error] = response.json()["errors"]
+    assert error["pointer"] == "#/value/access_token"
+    assert "JWT" in error["detail"]
+    assert "leaked" not in error["detail"]
+
+
 @pytest.mark.parametrize(
     "master_key", [None, "b" * 32], ids=["missing-key", "key-mismatch"], indirect=True
 )
