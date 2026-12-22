@@ -55,8 +55,9 @@ class FplClient:
             response = await self._client.request(
                 method, url, data=data, headers=headers
             )
-        content_type = response.headers.get("content-type", "")
-        if response.status_code == 503 or content_type.startswith("text/html"):
+        types = response.headers.get_list("content-type")
+        is_page = any(type_.startswith("text/html") for type_ in types)
+        if response.status_code == 503 or is_page:
             raise FplGameUpdating
         return response
 
