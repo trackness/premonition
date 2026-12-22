@@ -168,7 +168,7 @@ def _is_due(snapshot: CollectorSnapshot | None, now: datetime, ttl: timedelta) -
         snapshot is None
         or snapshot.fetched_at is None
         or snapshot.status is not CollectorStatus.OK
-        or is_stale(snapshot.fetched_at, now, (), ttl, ttl)
+        or is_stale(snapshot.fetched_at, now, ttl)
     )
 
 

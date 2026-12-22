@@ -1,4 +1,4 @@
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Literal
 
@@ -20,6 +20,7 @@ from app.fpl.freshness import (
     NowDep,
     current_and_next,
     is_stale,
+    ttl_at,
 )
 from app.fpl.leagues import choose_league
 from app.fpl.models import Gameweek, League
@@ -81,21 +82,18 @@ def collected_out[Item](
     snapshot: CollectorSnapshot | None,
     items: list[Item],
     now: datetime,
-    deadlines: Iterable[datetime],
     ttl: timedelta,
-    deadline_ttl: timedelta,
 ) -> CollectedOut[Item]:
     """The answer with the `items` of the collection whose row is `snapshot`.
 
-    `deadlines`, `ttl` and `deadline_ttl` decide its staleness, as for `is_stale`.
+    They are stale once they have outlived `ttl`.
     """
     fetched_at = snapshot.fetched_at if snapshot else None
     return CollectedOut(
         state=collection_state(session, fetched_at),
         items=items,
         fetched_at=fetched_at,
-        stale=fetched_at is not None
-        and is_stale(fetched_at, now, deadlines, ttl, deadline_ttl),
+        stale=fetched_at is not None and is_stale(fetched_at, now, ttl),
         note=refresh_note(snapshot),
     )
 
@@ -115,15 +113,9 @@ def gameweeks_out[Item](
         if snapshot and snapshot.fetched_at is not None
         else []
     )
-    return collected_out(
-        session,
-        snapshot,
-        items_of(gameweeks),
-        now,
-        [gameweek.deadline_time for gameweek in gameweeks],
-        GAMEWEEKS_TTL,
-        GAMEWEEKS_DEADLINE_TTL,
-    )
+    deadlines = [gameweek.deadline_time for gameweek in gameweeks]
+    ttl = ttl_at(now, deadlines, GAMEWEEKS_TTL, GAMEWEEKS_DEADLINE_TTL)
+    return collected_out(session, snapshot, items_of(gameweeks), now, ttl)
 
 
 @router.get("/gameweeks")
@@ -162,6 +154,7 @@ class LeaguesOut(CollectedOut[LeagueOut]):
 
 @router.get("/leagues")
 def list_leagues(session: ReadSessionDep, now: NowDep) -> LeaguesOut:
+    deadlines = session.scalars(select(Gameweek.deadline_time))
     listed = collected_out(
         session,
         session.get(CollectorSnapshot, Collection.ENTRY_LEAGUES),
@@ -170,9 +163,7 @@ def list_leagues(session: ReadSessionDep, now: NowDep) -> LeaguesOut:
             for league in session.scalars(select(League).order_by(League.id))
         ],
         now,
-        session.scalars(select(Gameweek.deadline_time)),
-        LEAGUES_TTL,
-        LEAGUES_DEADLINE_TTL,
+        ttl_at(now, deadlines, LEAGUES_TTL, LEAGUES_DEADLINE_TTL),
     )
     return LeaguesOut(
         **listed.model_dump(),

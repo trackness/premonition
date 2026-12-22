@@ -89,12 +89,6 @@ def ttl_at(
     return ttl
 
 
-def is_stale(
-    fetched_at: datetime,
-    now: datetime,
-    deadlines: Iterable[datetime],
-    ttl: timedelta,
-    deadline_ttl: timedelta,
-) -> bool:
-    """Whether data fetched at `fetched_at` has outlived its TTL at `now`, as `ttl_at`."""
-    return now - fetched_at > ttl_at(now, deadlines, ttl, deadline_ttl)
+def is_stale(fetched_at: datetime, now: datetime, ttl: timedelta) -> bool:
+    """Whether data fetched at `fetched_at` has outlived `ttl` at `now`."""
+    return now - fetched_at > ttl
