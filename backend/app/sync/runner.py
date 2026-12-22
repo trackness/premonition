@@ -9,7 +9,8 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.auth.vault import Vault
+from app.auth.keep_alive import sign_in_status, stored_credential
+from app.auth.vault import Vault, VaultStatus
 from app.domain.rules.season_2026_27 import (
     GameweekStatus,
     finalization_time,
@@ -25,6 +26,7 @@ from app.fpl.collector import (
     RivalChipsCollector,
     SetPieceNotesCollector,
     SignalCollector,
+    my_team_gameweek,
     stored_current_and_next,
 )
 from app.fpl.freshness import (
@@ -153,7 +155,7 @@ def _plan_live_points(
     snapshot: CollectorSnapshot | None,
     now: datetime,
     idle_ttl: timedelta,
-) -> tuple[bool, datetime | None]:
+) -> tuple[bool, datetime | None] | None:
     """As `_plan`, for the points of the current gameweek at `now`.
 
     The points of a finalized gameweek never expire: they are due until a collection
@@ -161,7 +163,7 @@ def _plan_live_points(
     """
     current = stored_current_and_next(session, now).get("current")
     if current is None:
-        return False, None
+        return None
     if snapshot and snapshot.fetched_at and snapshot.fetched_at < current.deadline_time:
         snapshot = None  # The row holds an earlier gameweek's points.
     if gameweek_status(current.data_checked) is GameweekStatus.FINALIZED:
@@ -195,6 +197,7 @@ def _plan(
     session_factory: sessionmaker[Session],
     collection: Collection,
     now: datetime,
+    vault: Vault,
 ) -> tuple[tuple[int | None, ...], bool, datetime | None] | None:
     """Whose `collection` is, whether it is due at `now`, and when it then expires.
 
@@ -208,7 +211,16 @@ def _plan(
             return None
         snapshot = session.get(CollectorSnapshot, collection)
         if collection is Collection.LIVE_POINTS:
-            return owner, *_plan_live_points(session, snapshot, now, ttl)
+            plan = _plan_live_points(session, snapshot, now, ttl)
+            return None if plan is None else (owner, *plan)
+        if collection is Collection.MY_TEAM:
+            # Without a refresh: nothing may be requested during a pause.
+            signed_in = (
+                vault.status is VaultStatus.READY
+                and sign_in_status(stored_credential(session)) == "SIGNED_IN"
+            )
+            if my_team_gameweek(session, now, signed_in) is None:
+                return None
         deadlines = session.scalars(select(Gameweek.deadline_time))
         ttl = ttl_at(now, deadlines, ttl, source.deadline_ttl or ttl)
     return owner, _is_due(snapshot, now, ttl), now + ttl
@@ -275,7 +287,7 @@ async def _collect(
 ) -> None:
     now = clock()
     for collection, source in _SOURCES.items():
-        plan = await run_in_threadpool(_plan, session_factory, collection, now)
+        plan = await run_in_threadpool(_plan, session_factory, collection, now, vault)
         if plan is None:
             continue
         owner, due, expires_at = plan

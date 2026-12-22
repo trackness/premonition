@@ -130,6 +130,16 @@ def stored_current_and_next(
     return dict(current_and_next(gameweeks, now))
 
 
+def my_team_gameweek(
+    session: Session, now: datetime, signed_in: bool
+) -> Gameweek | None:
+    """The gameweek that the team is read by at `now`, if there is one.
+
+    Signed in, it is the next one, and otherwise the current one.
+    """
+    return stored_current_and_next(session, now).get("next" if signed_in else "current")
+
+
 def _optional_time(text: str | None) -> datetime | None:
     return None if text is None else datetime.fromisoformat(text)
 
@@ -364,16 +374,16 @@ class MyTeamCollector(_FplCollector):
             )
         except NotSignedIn, SignInExpired, VaultUnavailable:
             token = None
-        which: CurrentOrNext
         if token is None:
-            which, url, squad_of = "current", PUBLIC_PICKS_URL, _public_squad
+            url, squad_of = PUBLIC_PICKS_URL, _public_squad
             headers = None
         else:
-            which, url, squad_of = "next", MY_TEAM_URL, _my_team_squad
+            url, squad_of = MY_TEAM_URL, _my_team_squad
             headers = {"X-Api-Authorization": f"Bearer {token}"}
         # Read after the token: the sign-in can be removed while it is fetched.
-        entry_id, gameweeks = await run_in_threadpool(self._read_stored, now)
-        gameweek = gameweeks.get(which)
+        entry_id, gameweek = await run_in_threadpool(
+            self._read_stored, now, token is not None
+        )
         if entry_id is None or gameweek is None:
             return
         data = await self._read_json(
@@ -400,12 +410,12 @@ class MyTeamCollector(_FplCollector):
         return _squad_picks(data["picks"])
 
     def _read_stored(
-        self, now: datetime
-    ) -> tuple[int | None, dict[CurrentOrNext, Gameweek]]:
-        """The connected entry, and the current and next gameweeks at `now`."""
+        self, now: datetime, signed_in: bool
+    ) -> tuple[int | None, Gameweek | None]:
+        """The connected entry, and the gameweek that its team is read by at `now`."""
         with self._session_factory() as session:
             entry_id = connected_entry_id(session)
-            return entry_id, stored_current_and_next(session, now)
+            return entry_id, my_team_gameweek(session, now, signed_in)
 
     def _store(self, squad: SquadSnapshot, expires_at: datetime | None) -> None:
         with self._session_factory.begin() as session:
