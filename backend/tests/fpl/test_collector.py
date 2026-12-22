@@ -1098,7 +1098,7 @@ def test_a_squad_with_a_free_hit_also_holds_the_squad_that_returns(
         offline_fpl.answer(
             url,
             *(
-                httpx2.Response(404, json={"detail": "Not found."})
+                httpx2.Response(403, json={"detail": "Forbidden."})
                 if data is None
                 else httpx2.Response(200, json=data)
                 for data in answers
@@ -1516,7 +1516,7 @@ def test_the_top_50_of_the_selected_league_are_stored_as_rivals(
         standings_url(80_000_001),
         httpx2.Response(200, json=first),
         httpx2.Response(200, json=second),
-        httpx2.Response(404, json={"detail": "Not found."}),
+        httpx2.Response(403, json={"detail": "Forbidden."}),
         httpx2.Response(503),
         httpx2.Response(200, json=first),
     )
@@ -1997,7 +1997,7 @@ def test_the_chips_played_by_the_rivals_of_the_selected_league_are_stored(
         second = {entry: [("bboost", 6 + place)] for place, entry in enumerate(rivals)}
         for entry, chips in second.items():
             answer(entry, chips)
-        offline_fpl.answer(order[-1], httpx2.Response(404, json={"detail": "Gone."}))
+        offline_fpl.answer(order[-1], httpx2.Response(403, json={"detail": "No."}))
         before_row, sent = row(), len(offline_fpl.requests)
         now = datetime(2027, 1, 12, 9, 0, tzinfo=UTC)
         assert client.post("/test/collect/rival-chips").status_code == 502

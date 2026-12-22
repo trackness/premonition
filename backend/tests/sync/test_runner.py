@@ -1765,7 +1765,7 @@ def test_the_entrys_data_that_applies_takes_part_in_every_sync_like_all_other(
     [
         pytest.param(None, "ok", id="200"),
         pytest.param(
-            httpx2.Response(404, json={"detail": "Not found."}), "failed", id="404"
+            httpx2.Response(403, json={"detail": "Forbidden."}), "failed", id="403"
         ),
         pytest.param(
             httpx2.Response(503, json="The game is being updated."), "paused", id="503"
