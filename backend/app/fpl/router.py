@@ -29,7 +29,7 @@ class GameweekOut(BaseModel):
 
 
 class CollectedOut[Item](BaseModel):
-    state: Literal["not_synced", "ok"]
+    state: Literal["not_synced", "not_collected", "ok"]
     items: list[Item]
     fetched_at: AwareDatetime | None
     stale: bool
@@ -42,8 +42,15 @@ def list_gameweeks(session: ReadSessionDep) -> CollectedOut[GameweekOut]:
     gameweeks = (
         session.scalars(select(Gameweek).order_by(Gameweek.id)) if fetched_at else []
     )
+    any_fetched = select(CollectorSnapshot).where(
+        CollectorSnapshot.fetched_at.is_not(None)
+    )
     return CollectedOut(
-        state="ok" if fetched_at else "not_synced",
+        state="ok"
+        if fetched_at
+        else "not_collected"
+        if session.scalar(any_fetched)
+        else "not_synced",
         items=[GameweekOut.model_validate(gameweek) for gameweek in gameweeks],
         fetched_at=fetched_at,
         stale=False,
