@@ -98,3 +98,34 @@ def test_an_import_that_fpl_answers_with_another_client_error_fails_as_fpls(
     shown = response.text + str(logs())
     for part in ["leaked-", *access_token.split(".")]:
         assert part not in shown
+
+
+@pytest.mark.usefixtures("master_key")
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+@pytest.mark.parametrize(
+    "me_answer",
+    [
+        # Not HTML, which would say that the game is being updated.
+        httpx2.Response(200, text="Made-up text"),
+        httpx2.Response(200, json={"watched": []}),
+        httpx2.Response(200, json={"player": {"entry": "made-up"}, "watched": []}),
+    ],
+    ids=["not-json", "no-player-field", "entry-not-a-number"],
+)
+def test_an_import_that_fpl_answers_in_an_unexpected_shape_fails_as_fpls(
+    app, session_factory, offline_fpl, logs, me_answer
+):
+    access_token = made_up_jwt()
+    offline_fpl.answer(f"{FPL_API}me/", me_answer)
+
+    # An unhandled exception is then answered and logged, as a server does it.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/api/auth/import", json=sign_in_payload(access_token))
+
+    assert response.status_code == 502
+    assert response.headers["content-type"] == "application/problem+json"
+    with session_factory() as session:
+        assert session.get(FplCredential, 1) is None
+    shown = response.text + str(logs())
+    for part in ["leaked-", *access_token.split(".")]:
+        assert part not in shown
