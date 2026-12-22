@@ -264,6 +264,63 @@ def test_the_operators_header_expressions_stay_in_force_beside_the_credentials(
         assert headers[f"{direction}.header.x_has_cookie"] == ["yes"]
 
 
+def plain(value):
+    """An OTLP value as Python data, with either redaction marker read as `REDACTED`."""
+    match value.WhichOneof("value"):
+        case "kvlist_value":
+            return {item.key: plain(item.value) for item in value.kvlist_value.values}
+        case "array_value":
+            return [plain(item) for item in value.array_value.values]
+        case "string_value" if value.string_value == "[REDACTED]":
+            return "REDACTED"
+        case kind:
+            return getattr(value, kind)
+
+
+def test_exported_log_records_carry_no_credentials(telemetry_app, otlp_receiver):
+    server = telemetry_app(OTEL_EXPORTER_OTLP_ENDPOINT=otlp_receiver.url)
+    httpx2.get(f"{server.url}/api/test/log-credentials")
+    stdout = server.stop()
+
+    ours, library = [
+        {item.key: plain(item.value) for item in record.attributes}
+        for record in otlp_receiver.log_records()
+        if record.body.string_value == "token refused"
+    ]
+    redacted = {
+        "set_cookie": "REDACTED",
+        "authorization": "REDACTED",
+        "COOKIE": "REDACTED",
+        "x_api_authorization": "REDACTED",
+        "headers": {
+            "set-cookie": "REDACTED",
+            "x-api-authorization": "REDACTED",
+            "content-type": "application/json",
+        },
+        "responses": [
+            {
+                "body": {
+                    "access_token": "REDACTED",
+                    "Refresh-Token": "REDACTED",
+                    "id_token": "REDACTED",
+                    "access_token_expires_in": 28800,
+                    "detail": "no authorization header",
+                }
+            }
+        ],
+        "pairs": [["Authorization", "REDACTED"], ["Accept", "text/html"]],
+        "raw": [[b"cookie", "REDACTED"], [b"host", b"app.test"]],
+    }
+    assert ours == {**redacted, "Id_Token": "REDACTED"}
+    assert library == redacted
+    assert not [
+        request.path
+        for request in otlp_receiver.requests
+        if b"SENTINEL" in request.message.SerializeToString()
+    ]
+    assert not [line for line in stdout if "SENTINEL" in str(line)]
+
+
 def test_the_server_stops_when_nothing_listens_at_the_endpoint(telemetry_app):
     with socket.socket() as closed:
         closed.bind(("127.0.0.1", 0))

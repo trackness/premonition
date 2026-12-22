@@ -3,6 +3,7 @@
 import logging
 from typing import Annotated
 
+import httpx2
 import structlog
 from fastapi import APIRouter, FastAPI, Header, Response
 from sqlalchemy import text
@@ -66,6 +67,40 @@ async def issue_credentials(response: Response) -> None:
         ("X-Debug-Dump", "operator-secret"),
     ):
         response.headers.append(name, value)
+
+
+@router.get("/log-credentials")
+async def log_credentials() -> None:
+    structlog.contextvars.bind_contextvars(set_cookie="session=SENTINEL")
+    fields = {
+        "authorization": "Bearer SENTINEL",
+        "COOKIE": "session=SENTINEL",
+        "x_api_authorization": "Bearer SENTINEL",
+        "headers": httpx2.Headers(
+            [
+                ("Set-Cookie", "session=SENTINEL"),
+                ("Set-Cookie", "csrf=SENTINEL"),
+                ("X-API-Authorization", "Bearer SENTINEL"),
+                ("Content-Type", "application/json"),
+            ]
+        ),
+        "responses": [
+            {
+                "body": {
+                    "access_token": {"value": "SENTINEL"},
+                    "Refresh-Token": "SENTINEL",
+                    "id_token": "SENTINEL",
+                    "access_token_expires_in": 28800,
+                    "detail": "no authorization header",
+                }
+            }
+        ],
+        # Headers as name and value pairs, as httpx2 and ASGI list them.
+        "pairs": [("Authorization", "Bearer SENTINEL"), ("Accept", "text/html")],
+        "raw": [(b"cookie", b"session=SENTINEL"), (b"host", b"app.test")],
+    }
+    log.bind(Id_Token="SENTINEL").info("token refused", **fields)
+    logging.getLogger("library").info("token refused", extra=fields)
 
 
 @router.get("/log")
