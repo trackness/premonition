@@ -682,6 +682,13 @@ def test_my_team_is_stored_as_the_pending_squad_of_the_next_gameweek(
         httpx2.Response(401, json={"detail": "Invalid token."}),
         httpx2.Response(200, json=base),
     )
+    # The squad that returns after that free hit is the one of gameweek 17.
+    before_free_hit = fpl("entry-90000001-event-15-picks")
+    before_free_hit["entry_history"]["event"] = 17
+    offline_fpl.answer(
+        "https://fantasy.premierleague.com/api/entry/90000001/event/17/picks/",
+        httpx2.Response(200, json=before_free_hit),
+    )
     offline_fpl.answer(
         f"{AUTHORITY}/token",
         httpx2.Response(
@@ -772,6 +779,14 @@ def test_my_team_is_stored_as_the_pending_squad_of_the_next_gameweek(
         assert hit.free_transfers == 0
         assert hit.active_chip == Chip.FREE_HIT
         assert chips_left(hit) == {"1": ["bboost"], "2": second_half}
+        assert hit.pre_fh_picks is not None
+        assert [
+            (p["element"], p["slot"], p["is_captain"], p["is_vice_captain"])
+            for p in sorted(hit.pre_fh_picks, key=lambda pick: pick["slot"])
+        ] == [
+            (p["element"], p["position"], p["is_captain"], p["is_vice_captain"])
+            for p in before_free_hit["picks"]
+        ]
 
         def stored() -> tuple[Any, ...]:
             with session_factory() as session:
