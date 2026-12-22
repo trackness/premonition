@@ -178,6 +178,13 @@ ROWS: dict[str, dict[str, Any]] = {
         "recorded_at": T,
     },
     "collector_snapshot": {"name": "fpl", "status": "ok"},
+    "player_points": {"player_id": 1, "gameweek_id": 1, "total_points": 2},
+    "set_piece_note": {
+        "team_id": 1,
+        "info_message": "Check back for additional notes soon",
+        "source_link": "",
+        "external_link": 1,
+    },
 }
 
 
@@ -451,13 +458,17 @@ def test_natural_keys_are_unique(model_engine, parents):
         ("leak_override", "player_id"),
         ("notification_delivery", "sink_id"),
         ("player", "team_id"),
+        ("player_points", "gameweek_id"),
+        ("player_points", "player_id"),
         ("player_projection", "gameweek_id"),
         ("player_projection", "player_id"),
         ("rival", "league_id"),
+        ("set_piece_note", "team_id"),
         ("squad_snapshot", "gameweek_id"),
     ],
 )
 def test_a_reference_to_a_missing_row_is_refused(model_engine, parents, table, column):
+    assert inspect(model_engine).has_table(table)
     with (
         pytest.raises(IntegrityError, match="FOREIGN KEY constraint failed"),
         model_engine.begin() as connection,
