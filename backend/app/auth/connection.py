@@ -3,7 +3,7 @@ from datetime import datetime
 
 import httpx2
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ValidationError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.auth.models import FplCredential
@@ -22,9 +22,6 @@ class Player(BaseModel):
 
 
 class Me(BaseModel):
-    # A validation error would otherwise show what FPL says about the user.
-    model_config = ConfigDict(hide_input_in_errors=True)
-
     player: Player | None
 
 
