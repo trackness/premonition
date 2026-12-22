@@ -99,30 +99,43 @@ def test_a_sync_clears_the_earlier_failure_and_says_when_the_data_expires(
 
 @pytest.mark.parametrize("collection", ["bootstrap-static", "fixtures"])
 @pytest.mark.parametrize(
-    "failure",
+    ("failure", "recorded", "wait"),
     [
         pytest.param(
-            httpx2.ConnectError("[Errno 111] Connection refused"), id="network-error"
+            httpx2.ConnectError("[Errno 111] Connection refused"),
+            "failed",
+            timedelta(),
+            id="network-error",
         ),
-        pytest.param(httpx2.Response(500), id="server-error"),
+        pytest.param(httpx2.Response(500), "failed", timedelta(), id="server-error"),
         # The client hands back a 4xx without raising.
         pytest.param(
-            httpx2.Response(404, json={"detail": "Not found."}), id="not-found"
+            httpx2.Response(404, json={"detail": "Not found."}),
+            "failed",
+            timedelta(),
+            id="not-found",
         ),
+        # FPL updating the game pauses the sync for a time.
         pytest.param(
-            httpx2.Response(503, json="The game is being updated."), id="updating-503"
+            httpx2.Response(503, json="The game is being updated."),
+            "paused",
+            timedelta(minutes=5),
+            id="updating-503",
         ),
         pytest.param(
             httpx2.Response(200, html="<html>The game is being updated.</html>"),
+            "paused",
+            timedelta(minutes=5),
             id="updating-page",
         ),
     ],
 )
 def test_a_failed_fetch_is_recorded_keeps_what_is_stored_and_is_tried_again(
-    app, session_factory, offline_fpl, fpl, collection, failure
+    app, session_factory, offline_fpl, fpl, collection, failure, recorded, wait
 ):
     collected_at = datetime(2026, 9, 1, 12, tzinfo=UTC)
-    later = collected_at + timedelta(minutes=31)
+    resumed_at = collected_at + wait
+    later = resumed_at + timedelta(minutes=31)
     now = collected_at
     app.dependency_overrides[get_clock] = lambda: lambda: now
     url = f"{FPL_API}{collection}/"
@@ -157,25 +170,27 @@ def test_a_failed_fetch_is_recorded_keeps_what_is_stored_and_is_tried_again(
     with running(app) as run:
         # Nothing has ever been fetched.
         run(may_raise=True)
-        assert row() == ("failed", None)
+        assert row() == (recorded, None)
         assert_detail_says_nothing_of_the_url()
 
         fpl_recovers()
+        now = resumed_at
         run()
-        assert row() == ("ok", collected_at)
+        assert row() == ("ok", resumed_at)
         collected = stored()
         assert all(collected)
 
         fpl_fails()
         now = later
         run(may_raise=True)
-        assert row() == ("failed", collected_at)
+        assert row() == (recorded, resumed_at)
         assert_detail_says_nothing_of_the_url()
         assert stored() == collected
 
         fpl_recovers()
+        now = later + wait
         run()
-        assert row() == ("ok", later)
+        assert row() == ("ok", later + wait)
 
 
 def test_a_failed_bootstrap_static_lets_due_fixtures_be_stored_only_when_clubs_are_stored(
@@ -524,6 +539,281 @@ def test_on_the_morning_after_a_gameweeks_last_match_everything_is_collected(
         assert requested_at(following, run, at=following) == []
 
 
+@pytest.mark.parametrize(
+    "answered_in_the_full_sync",
+    [True, False],
+    ids=["during-the-09:01-sync", "during-the-check-before-it"],
+)
+def test_fpl_updating_the_game_pauses_the_sync_for_5_minutes_and_then_it_resumes(
+    app, session_factory, offline_fpl, fpl, logs, answered_in_the_full_sync
+):
+    # 09:01 UK on the morning after gameweek 16, which FPL has checked: its points
+    # are final.
+    lockdown = datetime(2026, 12, 22, 9, 1, tzinfo=UTC)
+    updating_at = lockdown
+    if not answered_in_the_full_sync:
+        updating_at -= timedelta(minutes=1)
+    # FPL takes a while to answer.
+    answered_at = updating_at + timedelta(seconds=40)
+    pause_ends = answered_at + timedelta(minutes=5)
+    now = lockdown - timedelta(minutes=2)
+    updating = False
+
+    def clock() -> datetime:
+        if updating and any(
+            str(request.url) == FPL_API + "fixtures/"
+            for request in offline_fpl.requests
+        ):
+            return max(now, answered_at)
+        return now
+
+    app.dependency_overrides[get_clock] = lambda: clock
+
+    bootstrap = fpl("bootstrap-static")
+    for event in bootstrap["events"]:
+        if event["id"] == 16:
+            event.update(finished=True, data_checked=True)
+    fixtures = fpl("fixtures")
+    for fixture in fixtures:
+        if fixture["event"] == 16:
+            fixture.update(started=True, finished_provisional=True)
+    offline_fpl.answer(
+        FPL_API + "bootstrap-static/", httpx2.Response(200, json=bootstrap)
+    )
+
+    def fpl_has_fixtures() -> None:
+        offline_fpl.answer(FPL_API + "fixtures/", httpx2.Response(200, json=fixtures))
+
+    paths = (
+        "bootstrap-static/",
+        "fixtures/",
+        "team/set-piece-notes/",
+        "event/16/live/",
+    )
+    names = ("bootstrap-static", "fixtures", "set-piece-notes", "live-points")
+    not_collected = ("fixtures", "set-piece-notes", "live-points")
+
+    def requested_at(
+        time: datetime, run: Callable[..., None], *, at: datetime | None = None
+    ) -> list[str]:
+        nonlocal now
+        now = time
+        offline_fpl.requests.clear()
+        run(at=at, may_raise=True)
+        return [
+            str(request.url).removeprefix(FPL_API) for request in offline_fpl.requests
+        ]
+
+    def rows() -> dict[str, tuple[str, datetime | None]]:
+        with session_factory() as session:
+            return {
+                row.name: (row.status, row.fetched_at)
+                for row in session.scalars(select(CollectorSnapshot))
+                if row.name in names
+            }
+
+    fpl_has_fixtures()
+    with running(app) as run:
+        collected_at = now
+        requested_at(collected_at, run)
+        assert rows() == dict.fromkeys(names, ("ok", collected_at))
+
+        offline_fpl.answer(
+            FPL_API + "fixtures/",
+            httpx2.Response(503, json="The game is being updated."),
+        )
+        if answered_in_the_full_sync:
+            updating = True
+            requested = requested_at(lockdown, run, at=lockdown)
+            updating = False
+            # The run ends with the answer.
+            assert [path for path in requested if path in paths] == [
+                "bootstrap-static/",
+                "fixtures/",
+            ]
+            paused = dict.fromkeys(not_collected, ("paused", collected_at))
+            assert rows() == {"bootstrap-static": ("ok", lockdown), **paused}
+            fpl_has_fixtures()
+        else:
+            # Only the fixtures are due at this check.
+            fixtures_at = updating_at - timedelta(minutes=31)
+            with session_factory.begin() as session:
+                session.get_one(CollectorSnapshot, "fixtures").fetched_at = fixtures_at
+            updating = True
+            requested = requested_at(updating_at, run)
+            updating = False
+            assert [path for path in requested if path in paths] == ["fixtures/"]
+            # What was not due stays as it was.
+            assert rows() == {
+                **dict.fromkeys(names, ("ok", collected_at)),
+                "fixtures": ("paused", fixtures_at),
+            }
+            fpl_has_fixtures()
+            # The full sync falls into the pause.
+            assert requested_at(lockdown, run, at=lockdown) == []
+            paused = {
+                **dict.fromkeys(names, ("paused", collected_at)),
+                "fixtures": ("paused", fixtures_at),
+            }
+            assert rows() == paused
+        with session_factory() as session:
+            for name in paused:
+                detail = session.get_one(CollectorSnapshot, name).detail
+                assert detail == "Syncing is paused while FPL updates the game."
+
+        assert requested_at(pause_ends - timedelta(microseconds=1), run) == []
+
+        # However young their data, and though the points were final.
+        requested = requested_at(pause_ends, run)
+        assert sorted(path for path in requested if path in paths) == sorted(
+            path for name, path in zip(names, paths, strict=True) if name in paused
+        )
+        assert rows() == {
+            "bootstrap-static": ("ok", lockdown),
+            **dict.fromkeys(paused, ("ok", pause_ends)),
+        }
+        with session_factory() as session:
+            assert session.get_one(CollectorSnapshot, "live-points").expires_at is None
+
+    # An expected state, said once.
+    (record,) = [
+        record
+        for record in logs()
+        if record["logger"] == "app.sync.runner"
+        and record["level"] in ("warning", "error")
+    ]
+    assert record["level"] == "warning"
+    assert record["event"] == "sync paused: FPL is updating the game"
+    assert "exception" not in record
+
+
+def test_a_collection_that_fails_in_the_full_sync_is_tried_again_at_each_check(
+    app, session_factory, offline_fpl, fpl
+):
+    # 09:01 UK on the morning after the last match of gameweek 16.
+    lockdown = datetime(2026, 12, 22, 9, 1, tzinfo=UTC)
+    minute = timedelta(minutes=1)
+    now = lockdown - minute
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+    fixtures = fpl("fixtures")
+    for fixture in fixtures:
+        if fixture["event"] == 16:
+            fixture.update(started=True, finished_provisional=True)
+    answers = {
+        "fixtures/": httpx2.Response(200, json=fixtures),
+        "team/set-piece-notes/": httpx2.Response(200, json=fpl("set-piece-notes")),
+    }
+
+    def fpl_answers_both(response: httpx2.Response | None = None) -> None:
+        for path, recorded in answers.items():
+            offline_fpl.answer(FPL_API + path, response or recorded)
+
+    paths = ("bootstrap-static/", "event/16/live/", *answers)
+
+    def requested_at(
+        time: datetime, run: Callable[..., None], *, at: datetime | None = None
+    ) -> set[str]:
+        nonlocal now
+        now = time
+        offline_fpl.requests.clear()
+        run(at=at)
+        requested = {
+            str(request.url).removeprefix(FPL_API) for request in offline_fpl.requests
+        }
+        return requested.intersection(paths)
+
+    fpl_answers_both()
+    with running(app) as run:
+        # Everything is collected a minute before the full sync.
+        requested_at(now, run)
+
+        fpl_answers_both(httpx2.Response(500))
+        assert requested_at(lockdown, run, at=lockdown) == set(paths)
+
+        assert requested_at(lockdown + minute, run) == set(answers)
+
+        fpl_answers_both()
+        assert requested_at(lockdown + 2 * minute, run) == set(answers)
+        with session_factory() as session:
+            for name in ("fixtures", "set-piece-notes"):
+                row = session.get_one(CollectorSnapshot, name)
+                assert (row.status, row.fetched_at) == ("ok", lockdown + 2 * minute)
+
+        # Once collected, they keep to their ages again.
+        assert requested_at(lockdown + 3 * minute, run) == set()
+
+
+@pytest.mark.parametrize(
+    "failing",
+    [
+        pytest.param(
+            {"bootstrap-static/", "team/set-piece-notes/"},
+            id="gameweeks-and-set-piece-notes",
+        ),
+        pytest.param({"fixtures/", "event/16/live/"}, id="fixtures-and-live-points"),
+    ],
+)
+def test_a_collection_that_failed_before_a_restart_is_tried_again_at_the_first_check(
+    app, session_factory, offline_fpl, fpl, failing
+):
+    # 09:01 UK on the morning after the last match of gameweek 16.
+    lockdown = datetime(2026, 12, 22, 9, 1, tzinfo=UTC)
+    minute = timedelta(minutes=1)
+    now = lockdown - minute
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+    fixtures = fpl("fixtures")
+    for fixture in fixtures:
+        if fixture["event"] == 16:
+            fixture.update(started=True, finished_provisional=True)
+    answers = {
+        "bootstrap-static/": httpx2.Response(200, json=fpl("bootstrap-static")),
+        "fixtures/": httpx2.Response(200, json=fixtures),
+        "team/set-piece-notes/": httpx2.Response(200, json=fpl("set-piece-notes")),
+        "event/16/live/": httpx2.Response(200, json=fpl("event-16-live")),
+    }
+    names = {
+        "bootstrap-static/": "bootstrap-static",
+        "fixtures/": "fixtures",
+        "team/set-piece-notes/": "set-piece-notes",
+        "event/16/live/": "live-points",
+    }
+
+    def fpl_answers(failed: set[str]) -> None:
+        for path, recorded in answers.items():
+            response = httpx2.Response(500) if path in failed else recorded
+            offline_fpl.answer(FPL_API + path, response)
+
+    def requested_at(
+        time: datetime, run: Callable[..., None], *, at: datetime | None = None
+    ) -> set[str]:
+        nonlocal now
+        now = time
+        offline_fpl.requests.clear()
+        run(at=at)
+        requested = {
+            str(request.url).removeprefix(FPL_API) for request in offline_fpl.requests
+        }
+        return requested.intersection(answers)
+
+    fpl_answers(set())
+    with running(app) as run:
+        # Everything is collected a minute before the full sync.
+        requested_at(now, run)
+        fpl_answers(failing)
+        assert requested_at(lockdown, run, at=lockdown) == set(answers)
+
+    fpl_answers(set())
+    with running(app) as run:
+        # The data of the collections that failed is 2 minutes old.
+        assert requested_at(lockdown + minute, run) == failing
+        with session_factory() as session:
+            for path in failing:
+                row = session.get_one(CollectorSnapshot, names[path])
+                assert (row.status, row.fetched_at) == ("ok", lockdown + minute)
+
+        assert requested_at(lockdown + 2 * minute, run) == set()
+
+
 def test_live_points_are_collected_every_2_minutes_from_kickoff_until_full_time(
     app, session_factory, offline_fpl, fpl
 ):
@@ -544,14 +834,13 @@ def test_live_points_are_collected_every_2_minutes_from_kickoff_until_full_time(
         FPL_API + "bootstrap-static/", httpx2.Response(200, json=bootstrap)
     )
 
-    def age_live_points(fetched_at: datetime) -> None:
+    def age_live_points(
+        fetched_at: datetime, status: CollectorStatus = CollectorStatus.OK
+    ) -> None:
         with session_factory.begin() as session:
             session.merge(
                 CollectorSnapshot(
-                    name="live-points",
-                    fetched_at=fetched_at,
-                    status=CollectorStatus.FAILED,
-                    detail="refused",
+                    name="live-points", fetched_at=fetched_at, status=status
                 )
             )
 
@@ -607,6 +896,10 @@ def test_live_points_are_collected_every_2_minutes_from_kickoff_until_full_time(
         assert live_requests_at(full_time, run) == []
         with session_factory() as session:
             assert session.get_one(Fixture, match_id).finished_provisional
+
+        # After a failed attempt the age of the data does not matter.
+        age_live_points(full_time, CollectorStatus.FAILED)
+        assert live_requests_at(full_time + moment, run) == ["event/16/live/"]
 
 
 def test_only_a_match_of_the_current_gameweek_with_a_kickoff_time_is_in_play(

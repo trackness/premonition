@@ -1,7 +1,9 @@
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from typing import Annotated
 
 import structlog
+from fastapi import Depends
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session, sessionmaker
@@ -24,12 +26,14 @@ from app.fpl.freshness import (
     LIVE_POINTS_IDLE_TTL,
     LIVE_POINTS_TTL,
     SET_PIECE_NOTES_TTL,
+    UPDATING_PAUSE,
     Collection,
     current_and_next,
     is_stale,
     ttl_at,
 )
 from app.fpl.models import Fixture, Gameweek
+from app.http_client import FplGameUpdating
 from app.sync.models import CollectorSnapshot, CollectorStatus
 
 logger = structlog.get_logger(__name__)
@@ -51,6 +55,19 @@ _DEADLINE_TTLS = {
 }
 
 
+_NO_PAUSE = datetime.min.replace(tzinfo=UTC)
+
+
+class SyncPause:
+    """The pause that all syncs of one application observe, kept between their runs."""
+
+    # Until when no sync asks FPL for anything.
+    until: datetime = _NO_PAUSE
+
+
+SyncPauseDep = Annotated[SyncPause, Depends(scope="lifespan")]
+
+
 def _current_gameweek(session: Session, now: datetime) -> Gameweek | None:
     """The current one of the stored gameweeks at `now`."""
     gameweeks = session.scalars(select(Gameweek)).all()
@@ -66,13 +83,16 @@ def _match_in_play(session: Session, gameweek_id: int, now: datetime) -> bool:
     return session.scalar(in_play) is not None
 
 
-def _outlived(
-    snapshot: CollectorSnapshot | None, now: datetime, ttl: timedelta
-) -> bool:
-    """Whether the data of `snapshot` was never fetched or has outlived `ttl` at `now`."""
+def _is_due(snapshot: CollectorSnapshot | None, now: datetime, ttl: timedelta) -> bool:
+    """Whether the data of `snapshot` is to be collected at `now`.
+
+    It is if it was never fetched, has outlived `ttl`, or the last sync of it failed or
+    was held back by a pause.
+    """
     return (
         snapshot is None
         or snapshot.fetched_at is None
+        or snapshot.status is not CollectorStatus.OK
         or is_stale(snapshot.fetched_at, now, (), ttl, ttl)
     )
 
@@ -101,7 +121,7 @@ def _plan_live_points(
         )
         return not is_final, None
     ttl = LIVE_POINTS_TTL if _match_in_play(session, current.id, now) else idle_ttl
-    return _outlived(snapshot, now, ttl), now + ttl
+    return _is_due(snapshot, now, ttl), now + ttl
 
 
 def _plan(
@@ -117,7 +137,7 @@ def _plan(
             return _plan_live_points(session, snapshot, now, ttl)
         deadlines = session.scalars(select(Gameweek.deadline_time))
         ttl = ttl_at(now, deadlines, ttl, _DEADLINE_TTLS.get(collection, ttl))
-    return _outlived(snapshot, now, ttl), now + ttl
+    return _is_due(snapshot, now, ttl), now + ttl
 
 
 def _record(session_factory: sessionmaker[Session], changes: CollectorSnapshot) -> None:
@@ -153,10 +173,22 @@ def _completing(
     )
 
 
+def _record_paused(
+    session_factory: sessionmaker[Session], collection: Collection
+) -> None:
+    paused = CollectorSnapshot(
+        name=collection,
+        status=CollectorStatus.PAUSED,
+        detail="Syncing is paused while FPL updates the game.",
+    )
+    _record(session_factory, paused)
+
+
 async def collect_due(
     fpl: FplClient,
     session_factory: sessionmaker[Session],
     clock: Callable[[], datetime],
+    pause: SyncPause,
     *,
     everything: bool = False,
 ) -> None:
@@ -167,9 +199,16 @@ async def collect_due(
             _plan, session_factory, collection, now, ttl
         )
         if due or everything:
+            if now < pause.until:
+                await run_in_threadpool(_record_paused, session_factory, collection)
+                continue
             try:
                 factory = _completing(session_factory, expires_at)
                 await collector(fpl, factory).collect(now)
+            except FplGameUpdating:
+                pause.until = clock() + UPDATING_PAUSE
+                logger.warning("sync paused: FPL is updating the game")
+                await run_in_threadpool(_record_paused, session_factory, collection)
             except Exception:
                 # Not raised, so that the run goes on to the next collection.
                 logger.exception("collection failed", collection=collection.value)
@@ -205,7 +244,8 @@ async def collect_after_lockdown(
     fpl: FplClient,
     session_factory: sessionmaker[Session],
     clock: Callable[[], datetime],
+    pause: SyncPause,
 ) -> None:
     """Collect everything on the morning the current gameweek is locked down."""
     if await run_in_threadpool(_locked_down_today, session_factory, clock()):
-        await collect_due(fpl, session_factory, clock, everything=True)
+        await collect_due(fpl, session_factory, clock, pause, everything=True)
