@@ -2,6 +2,7 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs
 
 import httpx2
+import jwt
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
@@ -108,6 +109,81 @@ def test_auth_status_reports_the_stored_fingerprint_on_a_key_mismatch(
         body = client.get("/api/auth/status").json()
     assert body["vault_status"] == "KEY_MISMATCH"
     assert body["key_fingerprint"] == key_fingerprint("a" * 32)
+
+
+FPL_API = "https://fantasy.premierleague.com/api/"
+
+
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+@pytest.mark.parametrize("lapsed", [False, True], ids=["first-import", "after-a-lapse"])
+def test_importing_a_sign_in_that_fpl_confirms_connects_the_entry(
+    master_key, client, session_factory, offline_fpl, fpl, lapsed
+):
+    vault = Vault.from_secrets([KEY])
+    if lapsed:
+        with session_factory.begin() as session:
+            session.add(
+                FplCredential(
+                    id=1,
+                    entry_id=1234,
+                    oidc_authority="https://account.premierleague.com/earlier-as",
+                    oidc_client_id="earlier-client",
+                    access_token=vault.encrypt("earlier-access-token"),
+                    refresh_token=vault.encrypt("earlier-refresh-token"),
+                    expires_at=PAST,
+                    lapsed_at=LAPSED,
+                    updated_at=LAPSED,
+                )
+            )
+    expires_at = datetime(2027, 3, 13, 23, 0, tzinfo=UTC)
+    claims = {
+        "iss": AUTHORITY,
+        "sub": "made-up-user",
+        "aud": "made-up-audience",
+        "client_id": "made-up-client",
+        "exp": int(expires_at.timestamp()),
+    }
+    access_token = jwt.encode(claims, "made-up-signing-key-" * 2, algorithm="HS256")
+    offline_fpl.answer(f"{FPL_API}me/", httpx2.Response(200, json=fpl("me")))
+
+    # As `oidc-client-ts` keeps a signed-in user in the browser's storage.
+    response = client.post(
+        "/api/auth/import",
+        json={
+            "key": f"oidc.user:{AUTHORITY}:made-up-client",
+            "value": {
+                "id_token": "made-up-id-token",
+                "session_state": None,
+                "access_token": access_token,
+                "refresh_token": "made-up-refresh-token",
+                "token_type": "Bearer",
+                "scope": "openid profile email offline_access",
+                "profile": {"sub": "made-up-user"},
+                "expires_at": int(expires_at.timestamp()),
+            },
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["entry_id"] == 90000001
+    assert response.json()["sign_in_status"] == "SIGNED_IN"
+    status = client.get("/api/auth/status").json()
+    assert status["entry_id"] == 90000001
+    assert status["sign_in_status"] == "SIGNED_IN"
+    # FPL was asked who holds this token: without it, `me/` names no entry.
+    assert any(
+        f"Bearer {access_token}"
+        in (r.headers.get("authorization"), r.headers.get("x-api-authorization"))
+        for r in offline_fpl.requests
+        if str(r.url) == f"{FPL_API}me/"
+    )
+    with session_factory() as session:
+        credential = session.get_one(FplCredential, 1)
+    assert credential.oidc_authority == AUTHORITY
+    assert credential.oidc_client_id == "made-up-client"
+    assert vault.decrypt(credential.access_token) == access_token
+    assert vault.decrypt(credential.refresh_token) == "made-up-refresh-token"
+    assert credential.expires_at == expires_at
 
 
 @pytest.mark.parametrize("master_key", [KEY], indirect=True)
