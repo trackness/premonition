@@ -42,6 +42,13 @@ class SignalCollector(Protocol):
         """Fetch a signal and store it as collected at `now`."""
 
 
+def _mark_collected(session: Session, collection: Collection, now: datetime) -> None:
+    """Mark `collection` as collected at `now`, in the transaction of `session`."""
+    session.merge(
+        CollectorSnapshot(name=collection, fetched_at=now, status=CollectorStatus.OK)
+    )
+
+
 class _FplCollector:
     """The shared part of a collector of FPL data.
 
@@ -78,11 +85,7 @@ class _FplCollector:
             self._delete_replaced(session)
             for row in rows:
                 session.merge(row)
-            session.merge(
-                CollectorSnapshot(
-                    name=self._collection, fetched_at=now, status=CollectorStatus.OK
-                )
-            )
+            _mark_collected(session, self._collection, now)
 
 
 def _optional_time(text: str | None) -> datetime | None:
@@ -183,6 +186,47 @@ class LivePointsCollector(_FplCollector):
         return dict(current_and_next(gameweeks, now)).get("current"), player_ids
 
 
+def _squad_picks(picks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """What is stored of `picks`, as `my-team/{id}/` lists them, in slot order."""
+    return sorted(
+        (
+            {
+                "element": pick["element"],
+                "slot": pick["position"],
+                "purchase_price": pick["purchase_price"],
+                "selling_price": pick["selling_price"],
+                "is_captain": pick["is_captain"],
+                "is_vice_captain": pick["is_vice_captain"],
+            }
+            for pick in picks
+        ),
+        key=itemgetter("slot"),
+    )
+
+
+def _active_and_left(
+    chips: list[dict[str, Any]],
+) -> tuple[Chip | None, dict[str, list[str]]]:
+    """The active chip of `chips`, and those left to play in each half of the season.
+
+    `chips` is as `my-team/{id}/` lists them. Chips of an unknown kind are ignored.
+    """
+    active = None
+    left: dict[str, list[str]] = {"1": [], "2": []}
+    for chip in chips:
+        if chip.get("name") not in Chip:
+            continue
+        if chip.get("is_pending") or chip.get("status_for_entry") == "active":
+            active = Chip(chip["name"])
+        elif (
+            chip.get("status_for_entry") != "played"
+            and "start_event" in chip
+            and "stop_event" in chip
+        ):
+            left[str(chip_half(chip["stop_event"]))].append(chip["name"])
+    return active, left
+
+
 class MyTeamCollector:
     """Collects the connected entry's pending squad from `my-team/{id}/`."""
 
@@ -216,35 +260,10 @@ class MyTeamCollector:
             return cast(int, session.scalar(select(FplCredential.entry_id)))
 
     def _store(self, entry_id: int, data: dict[str, Any], now: datetime) -> None:
-        picks = sorted(
-            (
-                {
-                    "element": pick["element"],
-                    "slot": pick["position"],
-                    "purchase_price": pick["purchase_price"],
-                    "selling_price": pick["selling_price"],
-                    "is_captain": pick["is_captain"],
-                    "is_vice_captain": pick["is_vice_captain"],
-                }
-                for pick in data["picks"]
-            ),
-            key=itemgetter("slot"),
-        )
+        picks = _squad_picks(data["picks"])
         transfers = data["transfers"]
         limit = transfers["limit"]
-        active_chip = None
-        chips_left: dict[str, list[str]] = {"1": [], "2": []}
-        for chip in data["chips"]:
-            if chip.get("name") not in Chip:
-                continue
-            if chip.get("is_pending") or chip.get("status_for_entry") == "active":
-                active_chip = Chip(chip["name"])
-            elif (
-                chip.get("status_for_entry") != "played"
-                and "start_event" in chip
-                and "stop_event" in chip
-            ):
-                chips_left[str(chip_half(chip["stop_event"]))].append(chip["name"])
+        active_chip, chips_left = _active_and_left(data["chips"])
         with self._session_factory.begin() as session:
             # The entry can be disconnected or replaced while FPL answers.
             if session.scalar(select(FplCredential.entry_id)) != entry_id:
@@ -266,13 +285,7 @@ class MyTeamCollector:
                     source=SquadSource.MY_TEAM,
                 )
             )
-            session.merge(
-                CollectorSnapshot(
-                    name=Collection.MY_TEAM,
-                    fetched_at=now,
-                    status=CollectorStatus.OK,
-                )
-            )
+            _mark_collected(session, Collection.MY_TEAM, now)
 
 
 class SetPieceNotesCollector(_FplCollector):
