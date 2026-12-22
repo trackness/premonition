@@ -1,26 +1,109 @@
+from collections.abc import Callable
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import UTC, datetime, timedelta
+from queue import Queue
 
 import httpx2
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from app.auth.models import FplCredential, VaultKey
 from app.auth.vault import key_fingerprint
 from app.fpl.freshness import current_time
+from app.fpl.leagues import choose_league, store_entry_leagues
 from app.fpl.models import League, LeagueType
 from app.scheduler.jobs import get_clock
 from app.sync.models import CollectorSnapshot, CollectorStatus
+from app.sync.runner import SyncGuard
+from tests.auth.test_router import WatchedLock
 from tests.fpl.test_collector import AUTHORITY, MASTER_KEY, connect
 from tests.sync.test_runner import running
 
 FPL_API = "https://fantasy.premierleague.com/api/"
 
 
+class WatchedGuard(SyncGuard, WatchedLock):
+    """Tells when a sync has to wait for the running one."""
+
+
+def watch_guard(app: FastAPI) -> WatchedGuard:
+    """The guard of the syncs of `app`, once it is started."""
+    guard = WatchedGuard()
+
+    async def watched_guard():
+        yield guard
+
+    app.dependency_overrides[SyncGuard] = watched_guard
+    return guard
+
+
+def pressed_during_a_check(
+    run: Callable[..., None],
+    finished: Queue,
+    client: TestClient,
+    guard: WatchedGuard,
+    offline_fpl,
+    url: str,
+) -> httpx2.Response:
+    """Sync Now's answer when pressed while a timed check waits for FPL to answer `url`.
+
+    It asserts that Sync Now waits for the check and requests nothing meanwhile.
+    `offline_fpl.requests` then holds what was requested once the check was answered.
+    """
+    held = offline_fpl.hold(url)
+    with ThreadPoolExecutor() as threads:
+        try:
+            run(until=held.arrived)
+            # FPL answers any later request at once.
+            offline_fpl.hold(url).release()
+            offline_fpl.requests.clear()
+            pressed = threads.submit(client.post, "/api/sync")
+            wait([guard.waited_for, pressed], timeout=10, return_when=FIRST_COMPLETED)
+            assert not pressed.done()
+            assert guard.waited_for.done()
+            assert offline_fpl.requests == []
+        finally:
+            held.release()
+        response = pressed.result(timeout=10)
+    assert finished.get(timeout=10).exception is None
+    return response
+
+
+def connect_leagues(session_factory, fpl, now: datetime) -> None:
+    """Store the leagues of entry 90000001 as connecting it at `now` does.
+
+    League 80000001 is selected.
+    """
+    leagues = fpl("entry-90000001")["leagues"]["classic"]
+    with session_factory.begin() as session:
+        private = [league for league in leagues if league["league_type"] == "x"]
+        store_entry_leagues(session, private, now)
+        assert choose_league(session, 80_000_001)
+
+
+def sync_once(app: FastAPI) -> None:
+    """Collect all that applies, as Sync Now does, and stop the application again."""
+    with TestClient(app) as client:
+        client.post("/api/sync").raise_for_status()
+
+
+def stored_rows(session_factory) -> dict[str, tuple[str, datetime | None]]:
+    """The status and the time of collection of each stored collection."""
+    with session_factory() as session:
+        return {
+            row.name: (row.status, row.fetched_at)
+            for row in session.scalars(select(CollectorSnapshot))
+        }
+
+
+@pytest.mark.parametrize("during_a_check", [False, True], ids=["alone", "during"])
 @pytest.mark.parametrize(
     "setup", ["working", "lapsed", "no-key", "wrong-key", "no-league", "no-entry"]
 )
 def test_sync_now_collects_everything_whatever_its_age_and_says_what_became_of_it(
-    request, monkeypatch, offline_fpl, fpl, setup
+    request, monkeypatch, offline_fpl, fpl, setup, during_a_check
 ):
     # Before `app`, whose settings are read once.
     if setup != "no-key":
@@ -41,7 +124,12 @@ def test_sync_now_collects_everything_whatever_its_age_and_says_what_became_of_i
     offline_fpl.answer(
         FPL_API + "bootstrap-static/", httpx2.Response(200, json=bootstrap)
     )
-    offline_fpl.answer(FPL_API + "team/set-piece-notes/", httpx2.Response(404))
+    # FPL serves the set-piece notes once, and no more after that.
+    offline_fpl.answer(
+        FPL_API + "team/set-piece-notes/",
+        httpx2.Response(200, json=fpl("set-piece-notes")),
+        httpx2.Response(404),
+    )
 
     # Whether the stored sign-in works.
     signed_in = setup in ("working", "no-league")
@@ -79,79 +167,90 @@ def test_sync_now_collects_everything_whatever_its_age_and_says_what_became_of_i
         # A token still good while the sign-in works, and otherwise one due for a
         # refresh.
         connect(session_factory, now + timedelta(days=1 if signed_in else -1))
-    # All that applies was collected a minute ago, the live points for good.
-    before = now - timedelta(minutes=1)
     with session_factory.begin() as session:
+        if setup != "no-entry":
+            # Connected days before the sign-in could lapse.
+            session.get_one(FplCredential, 1).updated_at = now - timedelta(days=2)
         if setup == "lapsed":
             session.get_one(FplCredential, 1).lapsed_at = now - timedelta(days=1)
-        if setup == "wrong-key":
+        if setup in ("no-key", "wrong-key"):
             # The key the stored tokens are encrypted under.
             session.add(
                 VaultKey(
                     id=1,
                     key_fingerprint=key_fingerprint(MASTER_KEY),
-                    created_at=datetime(2026, 8, 1, tzinfo=UTC),
+                    created_at=now - timedelta(days=2),
                 )
             )
-        if setup != "no-league":
-            session.add(
-                League(
-                    id=80_000_001,
-                    name="Made-up League",
-                    league_type=LeagueType.CLASSIC,
-                    selected=True,
-                    member_count=10,
-                    entry_rank=1,
-                )
+    # All that applies was collected a minute before, the live points for good.
+    asked_at = now
+    before = now = asked_at - timedelta(minutes=1)
+    if setup not in ("no-league", "no-entry"):
+        connect_leagues(session_factory, fpl, before)
+    sync_once(app)
+    now = asked_at
+    offline_fpl.requests.clear()
+    assert stored_rows(session_factory) == dict.fromkeys(applying, ("ok", before))
+
+    if during_a_check:
+        # A later try at the notes failed: a timed check tries again, and is held up.
+        with session_factory.begin() as session:
+            row = session.get_one(CollectorSnapshot, "set-piece-notes")
+            row.status = CollectorStatus.FAILED
+            row.detail = "The data could not be collected from FPL."
+
+    notes = FPL_API + "team/set-piece-notes/"
+    guard = watch_guard(app)
+    finished = Queue()
+    clients: list[TestClient] = []
+    with running(app, finished, clients) as run:
+        (client,) = clients
+        if during_a_check:
+            response = pressed_during_a_check(
+                run, finished, client, guard, offline_fpl, notes
             )
-        for name in applying:
-            session.add(
-                CollectorSnapshot(
-                    name=name,
-                    fetched_at=before,
-                    expires_at=(
-                        None if name == "live-points" else before + timedelta(hours=1)
-                    ),
-                    status=CollectorStatus.OK,
-                )
-            )
+        else:
+            response = client.post("/api/sync")
 
-    client = request.getfixturevalue("client")
-    response = client.post("/api/sync")
+        requested = {str(r.url).removeprefix(FPL_API) for r in offline_fpl.requests}
+        public = {
+            "bootstrap-static/",
+            "fixtures/",
+            "event/16/live/",
+            "team/set-piece-notes/",
+        }
+        squad, other = (my_team, picks) if signed_in else (picks, my_team)
+        if setup != "no-entry":
+            public |= {"entry/90000001/", squad}
+            if setup != "no-league":
+                public |= {"leagues-classic/80000001/standings/", *histories}
+        assert public <= requested
+        assert other not in requested
+        if setup == "no-entry":
+            assert not [u for u in requested if u.startswith(("entry/", "my-team/"))]
+        if setup in ("no-entry", "no-league"):
+            assert not [u for u in requested if u.startswith("leagues-classic/")]
+            assert not [u for u in requested if u.endswith("/history/")]
+        assert not [u for u in requested if u.startswith(AUTHORITY)]
 
-    requested = {str(r.url).removeprefix(FPL_API) for r in offline_fpl.requests}
-    public = {
-        "bootstrap-static/",
-        "fixtures/",
-        "event/16/live/",
-        "team/set-piece-notes/",
-    }
-    squad, other = (my_team, picks) if signed_in else (picks, my_team)
-    if setup != "no-entry":
-        public |= {"entry/90000001/", squad}
-        if setup != "no-league":
-            public |= {"leagues-classic/80000001/standings/", *histories}
-    assert public <= requested
-    assert other not in requested
-    if setup == "no-entry":
-        assert not [u for u in requested if u.startswith(("entry/", "my-team/"))]
-    if setup in ("no-entry", "no-league"):
-        assert not [u for u in requested if u.startswith("leagues-classic/")]
-        assert not [u for u in requested if u.endswith("/history/")]
-    assert not [u for u in requested if u.startswith(AUTHORITY)]
+        assert response.status_code == 200
+        answered = {row["name"]: row for row in response.json()}
+        outcomes = {
+            name: (row["status"], datetime.fromisoformat(row["fetched_at"]))
+            for name, row in answered.items()
+            if name in of_everyone + of_the_entry + of_the_league
+        }
+        collected = dict.fromkeys(applying, ("ok", now))
+        assert outcomes == collected | {"set-piece-notes": ("failed", before)}
+        assert answered["set-piece-notes"]["detail"]
+        # In the form, and with all the rows, of the list of collections.
+        assert response.json() == client.get("/api/sync/collectors").json()
 
-    assert response.status_code == 200
-    answered = {row["name"]: row for row in response.json()}
-    outcomes = {
-        name: (row["status"], datetime.fromisoformat(row["fetched_at"]))
-        for name, row in answered.items()
-        if name in of_everyone + of_the_entry + of_the_league
-    }
-    collected = dict.fromkeys(applying, ("ok", now))
-    assert outcomes == collected | {"set-piece-notes": ("failed", before)}
-    assert answered["set-piece-notes"]["detail"]
-    # In the form, and with all the rows, of the list of collections.
-    assert response.json() == client.get("/api/sync/collectors").json()
+        if during_a_check:
+            # The next check tries what failed, and nothing else.
+            offline_fpl.requests.clear()
+            run()
+            assert {str(r.url) for r in offline_fpl.requests} <= {notes}
 
 
 @pytest.mark.parametrize("collected_before", [False, True], ids=["new", "collected"])
