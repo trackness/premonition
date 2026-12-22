@@ -58,17 +58,20 @@ _DEADLINE_TTLS = {
 _NO_PAUSE = datetime.min.replace(tzinfo=UTC)
 
 
-class SyncPause:
-    """Until when no sync asks FPL for anything."""
+class SyncMemory:
+    """What the syncs of one application remember between their runs."""
 
-    until: datetime = _NO_PAUSE
+    # Until when no sync asks FPL for anything.
+    paused_until: datetime = _NO_PAUSE
+    # Whose last attempt failed: they are wanted again whatever their age.
+    failed: frozenset[Collection] = frozenset()
 
 
-def get_sync_pause() -> SyncPause:
-    return SyncPause()
+def get_sync_memory() -> SyncMemory:
+    return SyncMemory()
 
 
-SyncPauseDep = Annotated[SyncPause, Depends(get_sync_pause, scope="lifespan")]
+SyncMemoryDep = Annotated[SyncMemory, Depends(get_sync_memory, scope="lifespan")]
 
 
 def _current_gameweek(session: Session, now: datetime) -> Gameweek | None:
@@ -183,7 +186,7 @@ def _record_paused(
     paused = CollectorSnapshot(
         name=collection,
         status=CollectorStatus.PAUSED,
-        detail="-",
+        detail="Syncing is paused while FPL updates the game.",
     )
     _record(session_factory, paused)
 
@@ -192,7 +195,7 @@ async def collect_due(
     fpl: FplClient,
     session_factory: sessionmaker[Session],
     clock: Callable[[], datetime],
-    pause: SyncPause,
+    memory: SyncMemory,
     *,
     everything: bool = False,
 ) -> None:
@@ -202,16 +205,16 @@ async def collect_due(
         due, expires_at = await run_in_threadpool(
             _plan, session_factory, collection, now, ttl
         )
-        if due or everything:
-            if now < pause.until:
+        if due or everything or collection in memory.failed:
+            if now < memory.paused_until:
                 await run_in_threadpool(_record_paused, session_factory, collection)
                 continue
             try:
                 factory = _completing(session_factory, expires_at)
                 await collector(fpl, factory).collect(now)
             except FplGameUpdating:
-                pause.until = clock() + UPDATING_PAUSE
-                logger.warning()
+                memory.paused_until = clock() + UPDATING_PAUSE
+                logger.warning("sync paused: FPL is updating the game")
                 await run_in_threadpool(_record_paused, session_factory, collection)
             except Exception:
                 # Not raised, so that the run goes on to the next collection.
@@ -223,6 +226,9 @@ async def collect_due(
                     detail="The data could not be collected from FPL.",
                 )
                 await run_in_threadpool(_record, session_factory, failure)
+                memory.failed |= {collection}
+            else:
+                memory.failed -= {collection}
 
 
 def _locked_down_today(session_factory: sessionmaker[Session], now: datetime) -> bool:
@@ -248,8 +254,8 @@ async def collect_after_lockdown(
     fpl: FplClient,
     session_factory: sessionmaker[Session],
     clock: Callable[[], datetime],
-    pause: SyncPause,
+    memory: SyncMemory,
 ) -> None:
     """Collect everything on the morning the current gameweek is locked down."""
     if await run_in_threadpool(_locked_down_today, session_factory, clock()):
-        await collect_due(fpl, session_factory, clock, pause, everything=True)
+        await collect_due(fpl, session_factory, clock, memory, everything=True)
