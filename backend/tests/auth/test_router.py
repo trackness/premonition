@@ -293,6 +293,10 @@ def test_the_refusal_of_an_access_token_that_is_no_jwt_says_why(master_key, clie
         ("leaked-client", ["made-up-audience", "leaked-client"], True),
         ("made-up-user", "made-up-user-audience", False),
         ("made-up-user", ["made-up-user-audience", "made-up-audience"], False),
+        # Both claims are optional: without them, `me/` is left to decide.
+        (None, None, False),
+        ("made-up-user", None, False),
+        (None, "made-up-audience", False),
     ],
     ids=[
         "audience-is-the-subject",
@@ -300,12 +304,18 @@ def test_the_refusal_of_an_access_token_that_is_no_jwt_says_why(master_key, clie
         "one-audience-is-the-subject",
         "subject-within-the-audience",
         "subject-within-one-audience",
+        "neither-subject-nor-audience",
+        "no-audience",
+        "no-subject",
     ],
 )
 def test_an_import_of_a_token_issued_to_its_own_audience_is_refused(
     master_key, client, session_factory, offline_fpl, fpl, logs, sub, aud, refused
 ):
-    claims = {"sub": sub, "aud": aud}
+    # A claim given as `None` is left out of the token.
+    named = {"sub": sub, "aud": aud}
+    claims = {"client_id": "made-up-client"}
+    claims |= {name: value for name, value in named.items() if value is not None}
     access_token = jwt.encode(claims, "made-up-signing-key-" * 2, algorithm="HS256")
     offline_fpl.answer(f"{FPL_API}me/", httpx2.Response(200, json=fpl("me")))
 
