@@ -22,8 +22,9 @@ from app.fpl.freshness import (
     is_stale,
     ttl_at,
 )
-from app.fpl.leagues import choose_league
-from app.fpl.models import Gameweek, League
+from app.fpl.models import Gameweek
+from app.leagues.models import League
+from app.leagues.selection import choose_league
 from app.problems import error_responses
 from app.sync.models import CollectorSnapshot, CollectorStatus
 

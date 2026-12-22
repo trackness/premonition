@@ -14,7 +14,8 @@ from app.db import SessionFactoryDep
 from app.fpl.client import FplClientDep
 from app.fpl.collector import EntryLeaguesCollector, SignalCollector
 from app.fpl.freshness import Collection, current_time
-from app.fpl.models import Gameweek, League, Rival
+from app.fpl.models import Gameweek
+from app.leagues.models import League, Rival
 from app.sync.models import CollectorSnapshot, CollectorStatus
 
 ENTRY_URL = "https://fantasy.premierleague.com/api/entry/90000001/"

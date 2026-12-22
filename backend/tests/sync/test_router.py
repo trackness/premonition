@@ -12,7 +12,7 @@ from sqlalchemy import select
 from app.auth.models import FplCredential, VaultKey
 from app.auth.vault import Vault, get_vault, key_fingerprint
 from app.fpl.freshness import current_time
-from app.fpl.leagues import choose_league, store_entry_leagues
+from app.leagues.selection import choose_league, store_entry_leagues
 from app.scheduler.jobs import get_clock
 from app.sync.models import CollectorSnapshot, CollectorStatus
 from app.sync.runner import SyncGuard

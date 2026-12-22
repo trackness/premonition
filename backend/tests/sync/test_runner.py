@@ -14,17 +14,9 @@ from sqlalchemy import delete, select, text
 
 from app.auth.models import FplCredential
 from app.fpl.freshness import current_time
-from app.fpl.leagues import choose_league
-from app.fpl.models import (
-    Fixture,
-    Gameweek,
-    League,
-    LeagueType,
-    Player,
-    PlayerPoints,
-    Rival,
-    SetPieceNote,
-)
+from app.fpl.models import Fixture, Gameweek, Player, PlayerPoints, SetPieceNote
+from app.leagues.models import League, LeagueType, Rival
+from app.leagues.selection import choose_league
 from app.scheduler.jobs import get_clock
 from app.scheduler.lifespan import get_scheduler
 from app.sync.models import CollectorSnapshot, CollectorStatus

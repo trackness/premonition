@@ -7,7 +7,8 @@ from sqlalchemy import delete, event, select
 
 from app.db import get_read_engine
 from app.fpl.freshness import Collection, current_time
-from app.fpl.models import Gameweek, League, LeagueType
+from app.fpl.models import Gameweek
+from app.leagues.models import League, LeagueType
 from app.settings import SettingsDep
 from app.sync.models import CollectorSnapshot, CollectorStatus
 

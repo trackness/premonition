@@ -23,23 +23,23 @@ from app.db import Base
 from app.domain.rules.season_2026_27 import Chip, chip_half
 from app.fpl.client import ENTRY_URL, FplClient
 from app.fpl.freshness import Collection, mark_collected, stored_current_and_next
-from app.fpl.leagues import (
-    Selection,
-    connected_entry_id,
-    current_selection,
-    fetch_entry_leagues,
-    store_entry_leagues,
-)
 from app.fpl.models import (
     Fixture,
     Gameweek,
     Player,
     PlayerPoints,
-    Rival,
     SetPieceNote,
     SquadSnapshot,
     SquadSource,
     Team,
+)
+from app.leagues.models import Rival
+from app.leagues.selection import (
+    Selection,
+    connected_entry_id,
+    current_selection,
+    fetch_entry_leagues,
+    store_entry_leagues,
 )
 
 MY_TEAM_URL = "https://fantasy.premierleague.com/api/my-team/{entry_id}/"

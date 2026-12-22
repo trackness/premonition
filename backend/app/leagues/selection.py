@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.auth.models import FplCredential
 from app.fpl.client import ENTRY_URL, FplClient
 from app.fpl.freshness import ENTRY_TTL, Collection, mark_collected
-from app.fpl.models import League, LeagueType
+from app.leagues.models import League, LeagueType
 from app.sync.models import CollectorSnapshot
 
 # The collections that are of the selected league.

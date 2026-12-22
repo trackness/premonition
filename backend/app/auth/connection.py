@@ -13,12 +13,13 @@ from app.auth.models import FplCredential
 from app.auth.vault import Vault
 from app.fpl.client import FplClient
 from app.fpl.freshness import Collection
-from app.fpl.leagues import (
+from app.fpl.models import SquadSnapshot
+from app.leagues.models import League
+from app.leagues.selection import (
     SELECTED_LEAGUE_COLLECTIONS,
     fetch_entry_leagues,
     store_entry_leagues,
 )
-from app.fpl.models import League, SquadSnapshot
 from app.sync.models import CollectorSnapshot
 
 ME_URL = "https://fantasy.premierleague.com/api/me/"

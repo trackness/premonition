@@ -26,20 +26,18 @@ from app.fpl.collector import (
     SignalCollector,
 )
 from app.fpl.freshness import current_time
-from app.fpl.leagues import choose_league
 from app.fpl.models import (
     Fixture,
     Gameweek,
-    League,
-    LeagueType,
     Player,
     PlayerPoints,
-    Rival,
     SetPieceNote,
     SquadSnapshot,
     SquadSource,
     Team,
 )
+from app.leagues.models import League, LeagueType, Rival
+from app.leagues.selection import choose_league
 from app.sync.models import CollectorSnapshot, CollectorStatus
 
 BOOTSTRAP_URL = "https://fantasy.premierleague.com/api/bootstrap-static/"

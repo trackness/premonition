@@ -16,6 +16,7 @@ import app.automation.models
 import app.calibration.models
 import app.execution.models
 import app.fpl.models
+import app.leagues.models
 import app.notifications.models
 import app.projections.models
 import app.solver.models
@@ -28,13 +29,12 @@ from app.execution.models import ExecutionAudit, ExecutionOutcome
 from app.fpl.models import (
     Fixture,
     Gameweek,
-    League,
-    LeagueType,
     Player,
     SquadSnapshot,
     SquadSource,
     Team,
 )
+from app.leagues.models import League, LeagueType
 from app.notifications.models import Severity, SinkKind
 from app.projections.models import LeakKind, LeakSource, ProjectionSource
 from app.settings import Settings

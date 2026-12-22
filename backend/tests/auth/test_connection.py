@@ -10,14 +10,8 @@ from app.auth.keep_alive import get_refresh_lock
 from app.auth.models import FplCredential, VaultKey
 from app.auth.vault import Vault, key_fingerprint
 from app.fpl.freshness import Collection, current_time
-from app.fpl.models import (
-    Gameweek,
-    League,
-    LeagueType,
-    Rival,
-    SquadSnapshot,
-    SquadSource,
-)
+from app.fpl.models import Gameweek, SquadSnapshot, SquadSource
+from app.leagues.models import League, LeagueType, Rival
 from app.sync.models import CollectorSnapshot, CollectorStatus
 from tests.auth.test_router import (
     AUTHORITY,
