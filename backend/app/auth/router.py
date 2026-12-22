@@ -194,15 +194,19 @@ async def refresh_tokens(
     now: NowDep,
 ) -> Refreshed:
     _require_ready(vault)
+
+    def read() -> Refreshed:
+        with session_factory.begin() as session:
+            credential = stored_credential(session)
+        # A disconnect may have run since the refresh.
+        if sign_in_status(credential) == "NOT_SIGNED_IN":
+            raise NotSignedIn
+        return Refreshed.model_validate(credential)
+
     try:
         await get_access_token(fpl, session_factory, vault, lock, now)
+        return await run_in_threadpool(read)
     except SignInExpired:
         raise HTTPException(409, "SIGN_IN_EXPIRED") from None
     except NotSignedIn:
         raise HTTPException(409, "NOT_SIGNED_IN") from None
-
-    def read() -> Refreshed:
-        with session_factory.begin() as session:
-            return Refreshed.model_validate(session.get_one(FplCredential, 1))
-
-    return await run_in_threadpool(read)
