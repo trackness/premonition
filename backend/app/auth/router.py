@@ -156,7 +156,7 @@ class PublicEntry(BaseModel):
     entry_id: PositiveInt
 
 
-@router.post("/connect", responses=error_responses(404, 422, 502, 503, 504))
+@router.post("/connect", responses=error_responses(404, 409, 422, 502, 503, 504))
 async def connect_entry(
     entry: PublicEntry,
     fpl: FplClientDep,
@@ -172,6 +172,8 @@ async def connect_entry(
         if error.response.status_code != 404:
             raise
         raise HTTPException(404, "ENTRY_NOT_FOUND") from None
+    except AnotherEntryConnected:
+        raise HTTPException(409, "ANOTHER_ENTRY_CONNECTED") from None
     return _connection(credential)
 
 
