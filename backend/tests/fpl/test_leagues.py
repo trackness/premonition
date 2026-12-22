@@ -1,8 +1,10 @@
 import copy
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 import httpx2
+import pytest
 from fastapi import APIRouter, Depends
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -611,3 +613,142 @@ def test_an_answer_of_fpl_that_refuses_the_entry_fails_the_collection_with_its_s
             response = client.post("/test/collect/entry-leagues/refused")
             assert response.json() == status
             assert client.get("/api/fpl/leagues").json() == stored
+
+
+def connect_another_entry(session, credential):
+    credential.entry_id = 90_000_002
+
+
+def clear_the_entry(session, credential):
+    credential.entry_id = None
+
+
+def delete_the_credential(session, credential):
+    session.delete(credential)
+
+
+def connect_the_same_entry_again(session, credential):
+    credential.updated_at = datetime(2026, 12, 24, 8, 30, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("change", "while_fpl_answers", "stores"),
+    [
+        (connect_another_entry, True, False),
+        (clear_the_entry, True, False),
+        (delete_the_credential, True, False),
+        (connect_the_same_entry_again, True, True),
+        (clear_the_entry, False, False),
+        (delete_the_credential, False, False),
+    ],
+    ids=[
+        "replaced-during-the-answer",
+        "disconnected-during-the-answer",
+        "credential-gone-during-the-answer",
+        "same-entry-during-the-answer",
+        "no-entry",
+        "no-credential",
+    ],
+)
+def test_the_leagues_are_stored_only_for_the_entry_that_is_still_connected(
+    app, offline_fpl, fpl, session_factory, change, while_fpl_answers, stores
+):
+    # Since the last collection the entry has left league 80000002, the selected one,
+    # and the others have been renamed.
+    later = fpl("entry-90000001")
+    later["leagues"]["classic"] = [
+        dict(league, name=f"Renamed {league['id']}")
+        for league in later["leagues"]["classic"]
+        if league["id"] != 80_000_002
+    ]
+    offline_fpl.answer(
+        ENTRY_URL,
+        httpx2.Response(200, json=fpl("entry-90000001")),
+        httpx2.Response(200, json=later),
+    )
+    with session_factory.begin() as session:
+        session.add(
+            FplCredential(
+                id=1,
+                entry_id=90_000_001,
+                updated_at=datetime(2026, 12, 20, 9, 0, tzinfo=UTC),
+            )
+        )
+    now = datetime(2026, 12, 24, 8, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: now
+    app.include_router(router)
+
+    def change_the_connection():
+        with session_factory.begin() as session:
+            change(session, session.get_one(FplCredential, 1))
+
+    def stored():
+        """The leagues, the selection, the league named as left, and the rows."""
+        with session_factory() as session:
+            leagues = session.execute(
+                select(
+                    League.id,
+                    League.name,
+                    League.member_count,
+                    League.entry_rank,
+                    League.selected,
+                ).order_by(League.id)
+            ).all()
+            left = session.scalar(select(FplCredential.cleared_league_name))
+            rows = session.execute(
+                select(
+                    CollectorSnapshot.name,
+                    CollectorSnapshot.fetched_at,
+                    CollectorSnapshot.expires_at,
+                    CollectorSnapshot.status,
+                ).order_by(CollectorSnapshot.name)
+            ).all()
+        return leagues, left, rows
+
+    with TestClient(app) as client:
+        client.post("/test/collect/entry-leagues").raise_for_status()
+        client.put("/api/fpl/leagues/80000002/selected").raise_for_status()
+        # The selected league's standings, which leaving it would delete.
+        with session_factory.begin() as session:
+            session.add(
+                CollectorSnapshot(
+                    name=Collection.LEAGUE_STANDINGS,
+                    fetched_at=now,
+                    expires_at=None,
+                    status=CollectorStatus.OK,
+                    detail=None,
+                )
+            )
+
+        now = datetime(2026, 12, 24, 9, 0, tzinfo=UTC)
+        requested = len(offline_fpl.requests)
+        if while_fpl_answers:
+            hold = offline_fpl.hold(ENTRY_URL)
+            with ThreadPoolExecutor() as threads:
+                try:
+                    collecting = threads.submit(
+                        client.post, "/test/collect/entry-leagues"
+                    )
+                    assert hold.arrived.wait(5)
+                    # No transaction is held meanwhile: this one can write.
+                    change_the_connection()
+                    before = stored()
+                finally:
+                    hold.release()
+                collecting.result().raise_for_status()
+        else:
+            change_the_connection()
+            before = stored()
+            client.post("/test/collect/entry-leagues").raise_for_status()
+            assert offline_fpl.requests[requested:] == []
+
+        if stores:
+            answer = client.get("/api/fpl/leagues").json()
+            assert answer["fetched_at"] == "2026-12-24T09:00:00Z"
+            assert {item["name"] for item in answer["items"]} == {
+                f"Renamed {id}"
+                for id in range(80_000_001, 80_000_017)
+                if id != 80_000_002
+            }
+        else:
+            assert stored() == before
