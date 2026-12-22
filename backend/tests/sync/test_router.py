@@ -277,8 +277,8 @@ def test_sync_now_collects_everything_whatever_its_age_and_says_what_became_of_i
             ("at-last-deadline", "lapsed", set()),
         ]
         for collected in (False, True)
-        # A sync that has collected before has stored the gameweeks: FPL is then not
-        # asked for them first.
+        # An earlier sync has stored the gameweeks, so the live points and the team
+        # could be collected: this case does not apply.
         if not (collected and moment == "gameweeks-refused")
     ],
 )
