@@ -272,7 +272,9 @@ Keep `@opentelemetry/api` inside the range that the browser packages accept (1.1
 
 The application runs one APScheduler `AsyncIOScheduler` inside its single Uvicorn process, under `task dev` and in the container alike, whatever `WEB_CONCURRENCY` says. Do not add workers: each would run every scheduled job again.
 
-Schedules are declared in code, in `register_jobs` in `backend/app/scheduler/jobs.py`, and recreated in memory at every start, so a schedule added while the application runs is gone after a restart. The baseline declares no jobs.
+Schedules are declared in code, in `register_jobs` in `backend/app/scheduler/jobs.py`, and recreated in memory at every start, so a schedule added while the application runs is gone after a restart.
+
+One job checks every minute, first a minute after the start, and collects FPL's gameweeks, clubs and players, and then its fixtures, each when it was never collected or is more than 30 minutes old. A collection that succeeds clears its earlier failure and records when its data expires. One that fails keeps what is stored, is recorded as failed on its collection (`GET /api/sync/collectors`), is logged at `error` with its traceback by the `app.sync.runner` logger, and is tried again at the next check. It does not stop the collection after it, although the fixtures cannot be stored until the clubs are.
 
 ### Adding a job
 
@@ -303,7 +305,7 @@ def register_jobs(scheduler: SchedulerDep, session_factory: SessionFactoryDep) -
 
 `add_job` is APScheduler's own: its [user guide](https://apscheduler.readthedocs.io/en/3.x/userguide.html) describes the triggers and options. For this application:
 
-- Put database work in a plain `def` job. It runs in a worker thread, while an `async def` job runs on the event loop, which the synchronous sessions would block.
+- Put database work in a plain `def` job. It runs in a worker thread, while an `async def` job runs on the event loop, which the synchronous sessions would block. A job that also makes outbound calls is `async def`, and does each piece of database work through `run_in_threadpool` in its own short transaction, never holding one across an `await`.
 - What a job uses is a parameter of `register_jobs`, a [lifespan dependency](https://fastapi.tiangolo.com/advanced/lifespan/), so it closes only after [the wait for the runs in progress](#stopping).
 - An `async def` job can make outbound calls with the shared client, `HttpClientDep`.
 - Open the job's own session with `session_factory.begin()`: committed on success, rolled back on error, always closed. Never hand a request's session to a job. The job's transaction holds SQLite's write lock from its first statement until it ends; other writes, and reads outside `ReadSessionDep`, wait for it at most five seconds and then fail with "database is locked", so keep the transaction short.
