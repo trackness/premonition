@@ -531,10 +531,11 @@ def test_a_public_id_of_another_entry_is_refused_while_a_sign_in_is_stored(
         return
     assert response.status_code == 200
     assert response.json()["entry_id"] == 90000001
-    if status["vault_status"] == "READY":
-        sign_in_status = "EXPIRED" if lapsed else "SIGNED_IN"
-        assert response.json()["sign_in_status"] == sign_in_status
-        assert status["sign_in_status"] == sign_in_status
+    # Without its key a stored sign-in does not work, though it is kept.
+    working = "SIGNED_IN" if status["vault_status"] == "READY" else "NOT_SIGNED_IN"
+    sign_in_status = "EXPIRED" if lapsed else working
+    assert response.json()["sign_in_status"] == sign_in_status
+    assert status["sign_in_status"] == sign_in_status
     # Only the time of the update may differ.
     after = stored_row(session_factory)
     assert credential and after
