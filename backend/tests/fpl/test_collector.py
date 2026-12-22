@@ -1341,6 +1341,35 @@ def test_a_squad_with_a_free_hit_also_holds_the_squad_that_returns(
             assert held(squad) == returning(before_gameweek_16, rebought)
 
 
+def test_a_free_hit_of_an_entry_without_a_squad_before_it_returns_no_squad(
+    master_key, app, offline_fpl, fpl, session_factory
+):
+    team = fpl("my-team-90000001")
+    team["chips"][2]["is_pending"] = False
+    team["chips"][1]["is_pending"] = True  # The Free Hit of the first half.
+    offline_fpl.answer(MY_TEAM_URL, httpx2.Response(200, json=team))
+    # Gameweek 17 is the first one that the entry plays.
+    offline_fpl.answer(
+        "https://fantasy.premierleague.com/api/entry/90000001/event/16/picks/",
+        httpx2.Response(404, json={"detail": "Not found."}),
+    )
+    now = datetime(2026, 12, 23, 9, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: now
+    app.include_router(router)
+    connect(session_factory, datetime(2028, 1, 1, tzinfo=UTC))
+
+    # A failure of the collector is to show as the answer's status.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        client.post("/test/collect/bootstrap-static").raise_for_status()
+        assert client.post("/test/collect/my-team").status_code == 200
+
+    assert collected(session_factory, "my-team") == (now, CollectorStatus.OK)
+    squad = latest_squad(session_factory)
+    assert squad is not None
+    assert (squad.gameweek_id, squad.active_chip) == (17, Chip.FREE_HIT)
+    assert squad.pre_fh_picks is None
+
+
 @router.post("/test/collect/set-piece-notes")
 async def collect_set_piece_notes(
     fpl: FplClientDep,
