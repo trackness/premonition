@@ -294,3 +294,52 @@ def test_a_failed_fetch_is_recorded_keeps_what_is_stored_and_is_tried_again(
         fpl_recovers()
         run()
         assert row() == ("ok", later)
+
+
+def test_a_failed_bootstrap_static_holds_back_due_fixtures_only_while_no_clubs_are_stored(
+    app, session_factory, offline_fpl, fpl
+):
+    collected_at = datetime(2026, 9, 1, 12, tzinfo=UTC)
+    later = collected_at + timedelta(minutes=31)
+    now = collected_at
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+    url = FPL_API + "bootstrap-static/"
+
+    def fpl_fails() -> None:
+        offline_fpl.answer(url, httpx2.ConnectError("[Errno 111] Connection refused"))
+
+    def fpl_recovers() -> None:
+        offline_fpl.answer(url, httpx2.Response(200, json=fpl("bootstrap-static")))
+
+    def fetched() -> dict[str, datetime]:
+        with session_factory() as session:
+            return {
+                row.name: row.fetched_at
+                for row in session.scalars(select(CollectorSnapshot))
+                if row.fetched_at
+            }
+
+    def stored_fixtures() -> set[int]:
+        with session_factory() as session:
+            return set(session.scalars(select(Fixture.id)))
+
+    every_fixture = {fixture["id"] for fixture in fpl("fixtures")}
+    fpl_fails()
+    with running(app) as run:
+        # No clubs for the fixtures to refer to.
+        run(may_raise=True)
+        assert fetched() == {}
+        assert stored_fixtures() == set()
+        with session_factory() as session:
+            snapshot = session.get_one(CollectorSnapshot, "bootstrap-static")
+            assert snapshot.detail == "The data could not be collected from FPL."
+
+        fpl_recovers()
+        run()
+        assert fetched() == {"bootstrap-static": collected_at, "fixtures": collected_at}
+        assert stored_fixtures() == every_fixture
+
+        fpl_fails()
+        now = later
+        run(may_raise=True)
+        assert fetched() == {"bootstrap-static": collected_at, "fixtures": later}
