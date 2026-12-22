@@ -31,13 +31,14 @@ class HasDeadline(Protocol):
 def current_and_next[Gameweek: HasDeadline](
     gameweeks: Sequence[Gameweek], now: datetime
 ) -> list[tuple[Literal["current", "next"], Gameweek]]:
-    """The current and the next of `gameweeks` at `now`, given in deadline order.
+    """The current and the next of `gameweeks` at `now`, chosen by their deadlines.
 
     The current one is the last whose deadline has come, and the next one the first
     whose deadline has not. Either is left out if there is none.
     """
-    passed = [g for g in gameweeks if g.deadline_time <= now]
-    upcoming = [g for g in gameweeks if g.deadline_time > now]
+    ordered = sorted(gameweeks, key=lambda g: g.deadline_time)
+    passed = [g for g in ordered if g.deadline_time <= now]
+    upcoming = [g for g in ordered if g.deadline_time > now]
     return [("current", g) for g in passed[-1:]] + [("next", g) for g in upcoming[:1]]
 
 
