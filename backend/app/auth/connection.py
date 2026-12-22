@@ -24,6 +24,25 @@ class Me(BaseModel):
     player: Player | None
 
 
+async def _confirmed_entry(fpl: FplClient, access_token: str) -> int:
+    """The entry FPL says holds an access token.
+
+    Raises `SignInRefused` if FPL does not confirm a user for it.
+    """
+    response = await fpl.get_with_retries(
+        ME_URL,
+        headers={"X-Api-Authorization": f"Bearer {access_token}"},
+    )
+    if response.status_code in (401, 403):
+        raise SignInRefused
+    # Any other error status is FPL's failure.
+    response.raise_for_status()
+    player = Me.model_validate_json(response.content).player
+    if player is None or player.entry is None:
+        raise SignInRefused
+    return player.entry
+
+
 async def connect(
     fpl: FplClient,
     session_factory: sessionmaker[Session],
@@ -40,18 +59,7 @@ async def connect(
 
     Raises `SignInRefused` if FPL does not confirm a user for it.
     """
-    response = await fpl.get_with_retries(
-        ME_URL,
-        headers={"X-Api-Authorization": f"Bearer {access_token}"},
-    )
-    if response.status_code in (401, 403):
-        raise SignInRefused
-    # Any other error status is FPL's failure.
-    response.raise_for_status()
-    player = Me.model_validate_json(response.content).player
-    if player is None or player.entry is None:
-        raise SignInRefused
-    entry_id = player.entry
+    entry_id = await _confirmed_entry(fpl, access_token)
 
     def store() -> FplCredential:
         with session_factory.begin() as session:
