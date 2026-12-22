@@ -4,7 +4,9 @@ from sqlalchemy import select
 
 from app.auth.vault import VaultDep, VaultStatus
 from app.db import ReadSessionDep
+from app.fpl.freshness import current_and_next
 from app.fpl.models import Gameweek
+from app.fpl.router import NowDep
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
 
@@ -23,8 +25,11 @@ class DashboardSummary(BaseModel):
 
 
 @router.get("/summary")
-def dashboard_summary(vault: VaultDep, session: ReadSessionDep) -> DashboardSummary:
-    next_gameweek = session.scalar(select(Gameweek).where(Gameweek.is_next))
+def dashboard_summary(
+    vault: VaultDep, session: ReadSessionDep, now: NowDep
+) -> DashboardSummary:
+    gameweeks = session.scalars(select(Gameweek)).all()
+    next_gameweek = dict(current_and_next(gameweeks, now)).get("next")
     return DashboardSummary(
         next_gameweek=(
             GameweekRef.model_validate(next_gameweek) if next_gameweek else None

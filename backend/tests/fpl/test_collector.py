@@ -9,9 +9,13 @@ from sqlalchemy import select
 
 from app.db import SessionFactoryDep
 from app.fpl.client import FplClientDep
-from app.fpl.collector import BootstrapStaticCollector, SignalCollector
+from app.fpl.collector import (
+    BootstrapStaticCollector,
+    FixturesCollector,
+    SignalCollector,
+)
 from app.fpl.freshness import current_time
-from app.fpl.models import Gameweek, Player, PlayerPoints, Team
+from app.fpl.models import Fixture, Gameweek, Player, PlayerPoints, Team
 from app.sync.models import CollectorSnapshot, CollectorStatus
 
 BOOTSTRAP_URL = "https://fantasy.premierleague.com/api/bootstrap-static/"
@@ -102,9 +106,11 @@ def in_database(session_factory) -> dict[str, list[tuple[Any, ...]]]:
         }
 
 
-def collected(session_factory) -> tuple[datetime | None, CollectorStatus]:
+def collected(
+    session_factory, name: str = "bootstrap-static"
+) -> tuple[datetime | None, CollectorStatus]:
     with session_factory() as session:
-        snapshot = session.get_one(CollectorSnapshot, "bootstrap-static")
+        snapshot = session.get_one(CollectorSnapshot, name)
         return snapshot.fetched_at, snapshot.status
 
 
@@ -177,3 +183,111 @@ def test_bootstrap_static_is_stored_and_replaces_the_earlier_collection(
     assert collected(session_factory) == (second_time, CollectorStatus.OK)
     with session_factory() as session:
         assert session.get(PlayerPoints, (player, 16)) is not None
+
+
+@router.post("/test/collect/fixtures")
+async def collect_fixtures(
+    fpl: FplClientDep,
+    session_factory: SessionFactoryDep,
+    now: Annotated[datetime, Depends(current_time)],
+) -> None:
+    collector: SignalCollector = FixturesCollector(fpl, session_factory)
+    await collector.collect(now)
+
+
+def in_fixtures(data: Any) -> list[tuple[Any, ...]]:
+    """What `data`, an answer of `fixtures/`, says of what is stored."""
+    return sorted(
+        (
+            fixture["id"],
+            fixture["event"],
+            fixture["team_h"],
+            fixture["team_a"],
+            fpl_time(fixture["kickoff_time"]),
+            # FPL sends null while a fixture has no kick-off time.
+            bool(fixture["started"]),
+            fixture["finished_provisional"],
+            fixture["finished"],
+        )
+        for fixture in data
+    )
+
+
+def fixtures_in_database(session_factory) -> list[tuple[Any, ...]]:
+    query = select(
+        Fixture.id,
+        Fixture.gameweek_id,
+        Fixture.team_h_id,
+        Fixture.team_a_id,
+        Fixture.kickoff_time,
+        Fixture.started,
+        Fixture.finished_provisional,
+        Fixture.finished,
+    ).order_by(Fixture.id)
+    with session_factory() as session:
+        return [tuple(row) for row in session.execute(query)]
+
+
+# What FPL sends for a fixture it has not scheduled.
+UNSCHEDULED = {"event": None, "kickoff_time": None, "started": None}
+
+
+def test_fixtures_are_stored_and_replace_the_earlier_collection(
+    app, offline_fpl, fpl, session_factory
+):
+    first = fpl("fixtures")
+    second = copy.deepcopy(first)
+
+    # Indexes into both answers.
+    gameweek_17 = [i for i, fixture in enumerate(first) if fixture["event"] == 17]
+    kicked_off, postponed, rearranged = sorted(
+        gameweek_17, key=lambda i: first[i]["kickoff_time"]
+    )[:3]
+    confirmed = next(
+        i
+        for i, fixture in enumerate(first)
+        if fixture["finished_provisional"] and not fixture["finished"]
+    )
+
+    first[rearranged].update(UNSCHEDULED)
+    second[rearranged].update(event=18, kickoff_time="2026-12-29T19:45:00Z")
+    second[postponed].update(UNSCHEDULED)
+    second[kicked_off].update(started=True, minutes=30)
+    second[confirmed].update(finished=True)
+    # A new season can give an ID to another pairing.
+    second[0].update(team_h=first[0]["team_a"], team_a=first[0]["team_h"])
+    second.append(
+        dict(
+            second[rearranged],
+            id=max(fixture["id"] for fixture in second) + 1,
+            team_h=first[0]["team_h"],
+            team_a=first[0]["team_a"],
+        )
+    )
+
+    offline_fpl.answer(
+        "https://fantasy.premierleague.com/api/fixtures/",
+        httpx2.Response(200, json=first),
+        httpx2.Response(200, json=second),
+    )
+    first_time = datetime(2026, 12, 22, 9, 0, tzinfo=UTC)
+    second_time = datetime(2026, 12, 26, 13, 0, tzinfo=UTC)
+    now = first_time
+    app.dependency_overrides[current_time] = lambda: now
+    app.include_router(router)
+
+    with TestClient(app) as client:
+        # Fixtures refer to the gameweeks and clubs.
+        client.post("/test/collect/bootstrap-static").raise_for_status()
+        client.post("/test/collect/fixtures").raise_for_status()
+        assert fixtures_in_database(session_factory) == in_fixtures(first)
+        assert collected(session_factory, "fixtures") == (
+            first_time,
+            CollectorStatus.OK,
+        )
+
+        now = second_time
+        client.post("/test/collect/fixtures").raise_for_status()
+
+    assert fixtures_in_database(session_factory) == in_fixtures(second)
+    assert collected(session_factory, "fixtures") == (second_time, CollectorStatus.OK)
