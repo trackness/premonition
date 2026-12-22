@@ -74,6 +74,14 @@ class LogFields(LogRecordProcessor):
         return True
 
 
+def _redact_record(record: logging.LogRecord) -> bool:
+    """Redact a record's `extra` before the SDK reads it, which would flatten a view."""
+    # `args` are part of the message, which stays as written.
+    fields = {name: value for name, value in vars(record).items() if name != "args"}
+    vars(record).update(redact_fields(fields))
+    return True
+
+
 def instrument_clients(
     engine: EngineDep, read_engine: ReadEngineDep, http_client: HttpClientDep
 ) -> None:
@@ -121,14 +129,4 @@ def add_telemetry() -> None:
             # The SDK warns here while it reads a record's attributes; exporting that from inside the export would
             # print a plain-text line.
             handler.addFilter(lambda record: record.name != "opentelemetry.attributes")
-            # Before the SDK reads the record's `extra`, which would flatten a view. `args` are part of the message.
-            handler.addFilter(
-                lambda record: (
-                    vars(record).update(
-                        redact_fields(
-                            {k: v for k, v in vars(record).items() if k != "args"}
-                        )
-                    )
-                    or True
-                )
-            )
+            handler.addFilter(_redact_record)

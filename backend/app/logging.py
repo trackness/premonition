@@ -7,7 +7,7 @@ from urllib.parse import unquote, unquote_plus
 
 import httpx2
 import structlog
-from structlog.typing import Processor
+from structlog.typing import EventDict, Processor
 
 _REDACTED = "REDACTED"
 
@@ -116,6 +116,10 @@ def _redact_urls(record: logging.LogRecord) -> bool:
     return True
 
 
+def _redact_event(_logger: object, _name: str, event: EventDict) -> EventDict:
+    return redact_fields(event)
+
+
 def configure_logging(level: str, stream: TextIO | None = None) -> None:
     """Render structlog's events and the records of `logging` alike, as structlog documents: https://www.structlog.org/en/stable/standard-library.html."""
     stream = stream if stream is not None else sys.stdout
@@ -131,7 +135,7 @@ def configure_logging(level: str, stream: TextIO | None = None) -> None:
             structlog.stdlib.PositionalArgumentsFormatter(),
             structlog.processors.StackInfoRenderer(),
             # The OTLP export reads the event next, and its SDK would already have flattened a view.
-            lambda _logger, _name, fields: redact_fields(fields),
+            _redact_event,
             structlog.stdlib.ProcessorFormatter.wrap_for_formatter,
         ],
         logger_factory=structlog.stdlib.LoggerFactory(),
@@ -154,7 +158,7 @@ def configure_logging(level: str, stream: TextIO | None = None) -> None:
                 structlog.stdlib.ExtraAdder(allow=["otelTraceID", "otelSpanID"]),
                 structlog.stdlib.add_logger_name,
                 structlog.stdlib.ProcessorFormatter.remove_processors_meta,
-                lambda _logger, _name, fields: redact_fields(fields),
+                _redact_event,
                 *renderers,
             ],
         )
