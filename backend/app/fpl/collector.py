@@ -293,11 +293,37 @@ def _public_squad(data: dict[str, Any]) -> SquadSnapshot:
     )
 
 
+def _with_prices_paid(
+    session: Session, entry_id: int, picks: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """`picks` with what entry `entry_id` paid for those it is known to have had.
+
+    That is in its last squad collected signed in without a Free Hit.
+    """
+    last = session.scalar(
+        select(SquadSnapshot.picks)
+        .where(
+            SquadSnapshot.entry_id == entry_id,
+            SquadSnapshot.source == SquadSource.MY_TEAM,
+            SquadSnapshot.active_chip.is_distinct_from(Chip.FREE_HIT),
+        )
+        .order_by(SquadSnapshot.fetched_at.desc())
+    )
+    paid = {pick["element"]: pick.get("purchase_price") for pick in last or []}
+    return [
+        pick | {"purchase_price": price}
+        if (price := paid.get(pick["element"]))
+        else pick
+        for pick in picks
+    ]
+
+
 class MyTeamCollector:
     """Collects the connected entry's squad.
 
     With a working sign-in it is the pending squad of the next gameweek, from
     `my-team/{id}/`. Without one it is the public picks of the current gameweek.
+    With an active Free Hit it also holds the squad that returns afterwards.
     """
 
     def __init__(
@@ -341,7 +367,20 @@ class MyTeamCollector:
         squad.gameweek_id = gameweek.id
         squad.fetched_at = now
         squad.state_hash = _state_hash(squad.picks)
+        if squad.active_chip == Chip.FREE_HIT:
+            # The squad of the gameweek before returns after the Free Hit.
+            squad.pre_fh_picks = await self._read_public_picks(
+                entry_id, gameweek.id - 1
+            )
         await run_in_threadpool(self._store, squad)
+
+    async def _read_public_picks(
+        self, entry_id: int, gameweek_id: int
+    ) -> list[dict[str, Any]]:
+        """What is stored of the public picks of `entry_id` in gameweek `gameweek_id`."""
+        url = PUBLIC_PICKS_URL.format(entry_id=entry_id, gameweek_id=gameweek_id)
+        data = await _read_json(self._fpl, url)
+        return _squad_picks(data["picks"])
 
     def _read_stored(
         self, now: datetime
@@ -356,6 +395,10 @@ class MyTeamCollector:
             # The entry can be disconnected or replaced while FPL answers.
             if session.scalar(select(FplCredential.entry_id)) != squad.entry_id:
                 return
+            if squad.pre_fh_picks is not None:
+                squad.pre_fh_picks = _with_prices_paid(
+                    session, squad.entry_id, squad.pre_fh_picks
+                )
             _mark_collected(session, Collection.MY_TEAM, squad.fetched_at)
             session.add(squad)
 
