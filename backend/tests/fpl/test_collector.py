@@ -1,4 +1,5 @@
 import copy
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
@@ -657,6 +658,7 @@ def test_my_team_is_stored_as_the_pending_squad_of_the_next_gameweek(
             403, json={"detail": "Authentication credentials were not provided."}
         ),
         httpx2.Response(401, json={"detail": "Invalid token."}),
+        httpx2.Response(200, json=base),
     )
     offline_fpl.answer(
         f"{AUTHORITY}/token",
@@ -680,7 +682,8 @@ def test_my_team_is_stored_as_the_pending_squad_of_the_next_gameweek(
     # The token is due for a refresh at the first collection.
     connect(session_factory, first_time + timedelta(minutes=10))
 
-    with TestClient(app) as client:
+    # A failure of the collector is to show as the answer's status.
+    with TestClient(app, raise_server_exceptions=False) as client:
         # The squad refers to the gameweeks.
         client.post("/test/collect/bootstrap-static").raise_for_status()
 
@@ -747,6 +750,29 @@ def test_my_team_is_stored_as_the_pending_squad_of_the_next_gameweek(
         for _ in (403, 401):
             assert client.post("/test/collect/my-team").status_code == 502
             assert stored() == before
+
+        # While FPL answers, another entry is connected, or none. What the collector
+        # then answers is left open.
+        for connected in (90_000_002, None):
+            hold = offline_fpl.hold(MY_TEAM_URL)
+            with ThreadPoolExecutor() as threads:
+                try:
+                    collecting = threads.submit(client.post, "/test/collect/my-team")
+                    assert hold.arrived.wait(5)
+                    with session_factory.begin() as session:
+                        credential = session.get_one(FplCredential, 1)
+                        if connected is None:
+                            session.delete(credential)
+                        else:
+                            credential.entry_id = connected
+                    before = stored()
+                finally:
+                    hold.release()
+                collecting.result()
+            assert stored() == before
+            if connected is not None:
+                with session_factory.begin() as session:
+                    session.get_one(FplCredential, 1).entry_id = 90_000_001
 
 
 @router.post("/test/collect/set-piece-notes")
