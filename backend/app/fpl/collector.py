@@ -22,7 +22,7 @@ from app.auth.vault import Vault, VaultStatus, VaultUnavailable
 from app.db import Base
 from app.domain.rules.season_2026_27 import Chip, chip_half
 from app.fpl.client import FplClient
-from app.fpl.freshness import Collection, CurrentOrNext, current_and_next
+from app.fpl.freshness import Collection, stored_current_and_next
 from app.fpl.leagues import (
     ENTRY_URL,
     Selection,
@@ -126,14 +126,6 @@ class _RowsCollector(_FplCollector):
             for row in rows:
                 session.merge(row)
             self._mark_collected(session, now, expires_at)
-
-
-def stored_current_and_next(
-    session: Session, now: datetime
-) -> dict[CurrentOrNext, Gameweek]:
-    """The current and the next of the stored gameweeks at `now`."""
-    gameweeks = session.scalars(select(Gameweek)).all()
-    return dict(current_and_next(gameweeks, now))
 
 
 def _my_team_gameweek(

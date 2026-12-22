@@ -26,7 +26,6 @@ from app.fpl.collector import (
     SetPieceNotesCollector,
     SignalCollector,
     has_my_team_gameweek,
-    stored_current_and_next,
 )
 from app.fpl.freshness import (
     GAMEWEEKS_DEADLINE_TTL,
@@ -39,6 +38,7 @@ from app.fpl.freshness import (
     UPDATING_PAUSE,
     Collection,
     is_stale,
+    stored_current_and_next,
     ttl_at,
 )
 from app.fpl.leagues import (

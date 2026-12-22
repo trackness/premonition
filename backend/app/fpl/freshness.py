@@ -4,6 +4,10 @@ from enum import StrEnum
 from typing import Annotated, Literal, Protocol
 
 from fastapi import Depends
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.fpl.models import Gameweek
 
 # How long before a deadline, and until it, the shorter TTL applies.
 DEADLINE_WINDOW = timedelta(hours=2)
@@ -47,9 +51,9 @@ class HasDeadline(Protocol):
 CurrentOrNext = Literal["current", "next"]
 
 
-def current_and_next[Gameweek: HasDeadline](
-    gameweeks: Sequence[Gameweek], now: datetime
-) -> list[tuple[CurrentOrNext, Gameweek]]:
+def current_and_next[Item: HasDeadline](
+    gameweeks: Sequence[Item], now: datetime
+) -> list[tuple[CurrentOrNext, Item]]:
     """The current and the next of `gameweeks` at `now`, chosen by their deadlines.
 
     The current one is the last whose deadline has come, and the next one the first
@@ -59,6 +63,14 @@ def current_and_next[Gameweek: HasDeadline](
     passed = [g for g in ordered if g.deadline_time <= now]
     upcoming = [g for g in ordered if g.deadline_time > now]
     return [("current", g) for g in passed[-1:]] + [("next", g) for g in upcoming[:1]]
+
+
+def stored_current_and_next(
+    session: Session, now: datetime
+) -> dict[CurrentOrNext, Gameweek]:
+    """The current and the next of the stored gameweeks at `now`."""
+    gameweeks = session.scalars(select(Gameweek)).all()
+    return dict(current_and_next(gameweeks, now))
 
 
 def ttl_at(
