@@ -3,16 +3,21 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from queue import Queue
 
+import httpx2
+import pytest
 from apscheduler.events import (
     EVENT_JOB_ERROR,
     EVENT_JOB_EXECUTED,
     EVENT_JOB_SUBMITTED,
 )
+from apscheduler.job import Job
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from app.auth.models import FplCredential
+from app.auth.vault import Vault
 from app.fpl.models import Fixture, Gameweek, Player
 from app.scheduler.jobs import get_clock
 from app.scheduler.lifespan import get_scheduler
@@ -193,3 +198,104 @@ def test_without_an_override_each_run_judges_the_age_of_the_data_by_the_present_
                 for name in ("bootstrap-static", "set-piece-notes"):
                     snapshot = session.get_one(CollectorSnapshot, name)
                     assert before <= snapshot.fetched_at <= after
+
+
+FIVE_MINUTES = timedelta(minutes=5)
+KEY = "k" * 32
+AUTHORITY = "https://account.premierleague.com/as"
+
+
+@pytest.fixture
+def master_key(monkeypatch):
+    """The app starts under `KEY`: request this before `app`."""
+    monkeypatch.setenv("PREMONITION_MASTER_KEY", KEY)
+
+
+@contextmanager
+def running_five_minute_jobs(app: FastAPI) -> Generator[Callable[[], None]]:
+    """The started application, as a function that runs the jobs due every 5 minutes."""
+    schedulers: list[AsyncIOScheduler] = []
+    finished = Queue()
+
+    def kept_scheduler() -> AsyncIOScheduler:
+        scheduler = get_scheduler()
+        scheduler.add_listener(finished.put, EVENT_JOB_EXECUTED | EVENT_JOB_ERROR)
+        schedulers.append(scheduler)
+        return scheduler
+
+    def interval(job: Job) -> timedelta:
+        first = job.next_run_time
+        return job.trigger.get_next_fire_time(first, first) - first
+
+    app.dependency_overrides[get_scheduler] = kept_scheduler
+    before = datetime.now(UTC)
+    with TestClient(app):
+        after = datetime.now(UTC)
+        (scheduler,) = schedulers
+        jobs = [job for job in scheduler.get_jobs() if interval(job) == FIVE_MINUTES]
+        assert jobs
+        # The first run is one interval after the start, not at the start.
+        assert all(
+            before + FIVE_MINUTES <= job.next_run_time <= after + FIVE_MINUTES
+            for job in jobs
+        )
+
+        def run() -> None:
+            for job in jobs:
+                job.modify(next_run_time=datetime.now(UTC))
+                assert finished.get(timeout=10).exception is None
+
+        yield run
+
+
+def test_a_sign_in_that_comes_due_is_refreshed_by_a_job_every_five_minutes(
+    master_key, app, session_factory, offline_fpl
+):
+    expiry = datetime(2027, 3, 13, 15, 0, tzinfo=UTC)
+    now = expiry - timedelta(minutes=10, seconds=1)
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+    vault = Vault.from_secrets([KEY])
+    with session_factory.begin() as session:
+        session.add(
+            FplCredential(
+                id=1,
+                oidc_authority=AUTHORITY,
+                oidc_client_id="made-up-client",
+                access_token=vault.encrypt("made-up-access-token"),
+                refresh_token=vault.encrypt("made-up-refresh-token"),
+                expires_at=expiry,
+                updated_at=expiry - timedelta(hours=8),
+            )
+        )
+    url = f"{AUTHORITY}/token"
+    offline_fpl.answer(
+        url,
+        httpx2.Response(
+            200,
+            json={
+                "access_token": "made-up-next-access-token",
+                "token_type": "Bearer",
+                "expires_in": 28800,
+                "refresh_token": "made-up-next-refresh-token",
+            },
+        ),
+        method="POST",
+    )
+
+    def token_requests() -> int:
+        return sum(str(request.url) == url for request in offline_fpl.requests)
+
+    with running_five_minute_jobs(app) as run:
+        run()
+        assert token_requests() == 0
+
+        # Each run judges by its own time: the token is now due.
+        now = expiry - timedelta(minutes=10)
+        run()
+        assert token_requests() == 1
+
+    with session_factory() as session:
+        credential = session.get_one(FplCredential, 1)
+    assert vault.decrypt(credential.access_token) == "made-up-next-access-token"
+    assert vault.decrypt(credential.refresh_token) == "made-up-next-refresh-token"
+    assert credential.expires_at == now + timedelta(seconds=28800)
