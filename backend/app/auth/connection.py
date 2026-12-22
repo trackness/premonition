@@ -9,6 +9,8 @@ from app.auth.models import FplCredential
 from app.auth.vault import Vault
 from app.fpl.client import FplClient
 
+ME_URL = "https://fantasy.premierleague.com/api/me/"
+
 
 class Player(BaseModel):
     entry: int
@@ -32,7 +34,7 @@ async def connect(
 ) -> FplCredential:
     """Store a sign-in as that of the entry FPL says holds its access token."""
     response = await fpl.get_with_retries(
-        "https://fantasy.premierleague.com/api/me/",
+        ME_URL,
         headers={"X-Api-Authorization": f"Bearer {access_token}"},
     )
     entry_id = Me.model_validate_json(response.content).player.entry
