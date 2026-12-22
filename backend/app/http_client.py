@@ -35,8 +35,14 @@ async def get_rate_limiters() -> AsyncIterator[RateLimiters]:
 RateLimitersDep = Annotated[RateLimiters, Depends(get_rate_limiters, scope="lifespan")]
 
 
+class FplGameUpdating(Exception):
+    """FPL answered that the game is being updated."""
+
+
 def add_outbound_error_handlers(app: FastAPI) -> None:
     """Map an unhandled outbound failure to 504 (timeout) or 502, with no upstream details.
+
+    `FplGameUpdating` is a 503 whose detail is `FPL_GAME_UPDATING`.
 
     Starlette picks the most specific class along the exception's MRO, so a timeout is never a 502.
     """
@@ -54,3 +60,9 @@ def add_outbound_error_handlers(app: FastAPI) -> None:
     ) -> JSONResponse:
         logger.error("outbound request failed", exc_info=exc)
         return problem(502)
+
+    @app.exception_handler(FplGameUpdating)
+    async def game_updating_handler(
+        request: Request, exc: FplGameUpdating
+    ) -> JSONResponse:
+        return problem(503, "FPL_GAME_UPDATING")

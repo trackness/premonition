@@ -10,7 +10,7 @@ from fastapi import APIRouter
 from fastapi.testclient import TestClient
 
 from app.fpl.client import FplClientDep, get_retry_sleep
-from app.http_client import get_rate_limiters
+from app.http_client import FplGameUpdating, get_rate_limiters
 
 # Six requests to each host: one more than it may get at once.
 FPL_REQUESTS = [
@@ -142,7 +142,7 @@ RETRIED = [
     ([status(502), status(502), status(502), ANSWER], 3, "HTTPStatusError 502"),
 ]
 NOT_RETRIED = [
-    ([status(503), ANSWER], 1, "503 "),
+    ([status(503), ANSWER], 1, "FplGameUpdating"),
     ([status(404), ANSWER], 1, "404 "),
 ]
 # Faults in the program, raised while sending: waiting cannot mend them.
@@ -170,6 +170,8 @@ async def read_through_failures(client: FplClientDep) -> list[str]:
                 response = await client.get_with_retries(url, headers={"x-read": "1"})
             else:
                 response = await client.request("GET", url)
+        except FplGameUpdating:
+            outcomes.append("FplGameUpdating")
         except httpx2.HTTPStatusError as error:
             outcomes.append(f"HTTPStatusError {error.response.status_code}")
         except httpx2.HTTPError as error:
@@ -179,6 +181,65 @@ async def read_through_failures(client: FplClientDep) -> list[str]:
         else:
             outcomes.append(f"{response.status_code} {response.text}")
     return outcomes
+
+
+@router.get("/test/needs-fpl")
+async def answer_from_fpl(client: FplClientDep, sign_in: bool) -> int:
+    """Read `me/`, or refresh the sign-in, and hand back the status FPL gave."""
+    if sign_in:
+        response = await client.request("POST", TOKEN_URL, data=REFRESH_GRANT)
+    else:
+        response = await client.get_with_retries(ME_URL)
+    return response.status_code
+
+
+UPDATING = httpx2.Response(503, json="The game is being updated.")
+
+
+def page(code: int) -> httpx2.Response:
+    html = "<!DOCTYPE html><html><body>The game is being updated.</body></html>"
+    return httpx2.Response(code, html=html)
+
+
+def test_an_answer_that_needs_fpl_while_it_updates_the_game_is_a_503_that_says_so(
+    app, offline_fpl
+):
+    app.include_router(router)
+    paused = (503, "application/problem+json", "FPL_GAME_UPDATING", 1)
+    refused = httpx2.Response(400, json={"error": "invalid_grant"})
+    # Whether it is the sign-in, what FPL answers, and what comes of it: status,
+    # media type, the problem's detail or FPL's status, and the requests sent.
+    cases = [
+        (False, UPDATING, paused),
+        (False, page(200), paused),
+        (False, page(500), paused),
+        (True, UPDATING, paused),
+        (True, page(200), paused),
+        (True, page(400), paused),
+        (True, refused, (200, "application/json", 400, 1)),
+    ]
+    outcomes = []
+
+    with TestClient(app) as client:
+        for sign_in, answer, _ in cases:
+            # A second request would get through.
+            offline_fpl.answer(ME_URL, answer, httpx2.Response(200, json=ME))
+            offline_fpl.answer(
+                TOKEN_URL, answer, httpx2.Response(200, json=TOKENS), method="POST"
+            )
+            sent_before = len(offline_fpl.requests)
+            response = client.get("/test/needs-fpl", params={"sign_in": sign_in})
+            body = response.json()
+            outcomes.append(
+                (
+                    response.status_code,
+                    response.headers["content-type"],
+                    body.get("detail") if response.is_error else body,
+                    len(offline_fpl.requests) - sent_before,
+                )
+            )
+
+    assert outcomes == [outcome for _, _, outcome in cases]
 
 
 class CountingLimiter(contextlib.AbstractAsyncContextManager):
@@ -211,6 +272,10 @@ def test_a_read_that_fails_is_sent_again_after_growing_random_waits(
     assert outcomes == [outcome for _, _, outcome in cases]
     asked = Counter(str(request.url) for request in offline_fpl.requests)
     assert [asked[url] for url in READ_URLS] == [attempts for _, attempts, _ in cases]
+    # A 503 says that FPL is updating the game: the caller can tell it from every
+    # other failure, and it is not sent again.
+    updating = len(RETRIED)
+    assert (outcomes[updating], asked[READ_URLS[updating]]) == ("FplGameUpdating", 1)
     # Every attempt carries the caller's headers and counts against the rate limit.
     with_headers = sum(r.headers.get("x-read") == "1" for r in offline_fpl.requests)
     with_retries = RETRIED + NOT_RETRIED + FAULTS
