@@ -65,11 +65,7 @@ class SyncMemory:
     paused_until: datetime = _NO_PAUSE
 
 
-def get_sync_memory() -> SyncMemory:
-    return SyncMemory()
-
-
-SyncMemoryDep = Annotated[SyncMemory, Depends(get_sync_memory, scope="lifespan")]
+SyncMemoryDep = Annotated[SyncMemory, Depends(scope="lifespan")]
 
 
 def _current_gameweek(session: Session, now: datetime) -> Gameweek | None:
