@@ -1,25 +1,39 @@
+import asyncio
+import json
 from collections.abc import Callable, Iterator
 from datetime import datetime
 from functools import partial
+from hashlib import sha256
+from operator import itemgetter
 from typing import Any, ClassVar, Protocol
 
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.auth.keep_alive import NotSignedIn, SignInExpired, get_access_token
+from app.auth.models import FplCredential
+from app.auth.vault import Vault, VaultUnavailable
 from app.db import Base
+from app.domain.rules.season_2026_27 import Chip, chip_half
 from app.fpl.client import FplClient
-from app.fpl.freshness import Collection, current_and_next
+from app.fpl.freshness import Collection, CurrentOrNext, current_and_next
 from app.fpl.models import (
     Fixture,
     Gameweek,
     Player,
     PlayerPoints,
     SetPieceNote,
+    SquadSnapshot,
+    SquadSource,
     Team,
 )
 from app.sync.models import CollectorSnapshot, CollectorStatus
 
+MY_TEAM_URL = "https://fantasy.premierleague.com/api/my-team/{entry_id}/"
+PUBLIC_PICKS_URL = (
+    "https://fantasy.premierleague.com/api/entry/{entry_id}/event/{gameweek_id}/picks/"
+)
 BOOTSTRAP_STATIC_URL = "https://fantasy.premierleague.com/api/bootstrap-static/"
 FIXTURES_URL = "https://fantasy.premierleague.com/api/fixtures/"
 LIVE_URL = "https://fantasy.premierleague.com/api/event/{gameweek_id}/live/"
@@ -29,6 +43,13 @@ SET_PIECE_NOTES_URL = "https://fantasy.premierleague.com/api/team/set-piece-note
 class SignalCollector(Protocol):
     async def collect(self, now: datetime) -> None:
         """Fetch a signal and store it as collected at `now`."""
+
+
+def _mark_collected(session: Session, collection: Collection, now: datetime) -> None:
+    """Mark `collection` as collected at `now`, in the transaction of `session`."""
+    session.merge(
+        CollectorSnapshot(name=collection, fetched_at=now, status=CollectorStatus.OK)
+    )
 
 
 class _FplCollector:
@@ -67,11 +88,15 @@ class _FplCollector:
             self._delete_replaced(session)
             for row in rows:
                 session.merge(row)
-            session.merge(
-                CollectorSnapshot(
-                    name=self._collection, fetched_at=now, status=CollectorStatus.OK
-                )
-            )
+            _mark_collected(session, self._collection, now)
+
+
+def _stored_current_and_next(
+    session: Session, now: datetime
+) -> dict[CurrentOrNext, Gameweek]:
+    """The current and the next of the stored gameweeks at `now`."""
+    gameweeks = session.scalars(select(Gameweek)).all()
+    return dict(current_and_next(gameweeks, now))
 
 
 def _optional_time(text: str | None) -> datetime | None:
@@ -167,9 +192,157 @@ class LivePointsCollector(_FplCollector):
     def _read_stored(self, now: datetime) -> tuple[Gameweek | None, set[int]]:
         """The current gameweek at `now`, and the IDs of the stored players."""
         with self._session_factory() as session:
-            gameweeks = session.scalars(select(Gameweek)).all()
+            gameweek = _stored_current_and_next(session, now).get("current")
             player_ids = set(session.scalars(select(Player.id)))
-        return dict(current_and_next(gameweeks, now)).get("current"), player_ids
+        return gameweek, player_ids
+
+
+def _squad_picks(picks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """What is stored of `picks`, as FPL lists them, in slot order.
+
+    Only `my-team/{id}/` gives the prices.
+    """
+    return sorted(
+        (
+            {
+                "element": pick["element"],
+                "slot": pick["position"],
+                **{
+                    price: pick[price]
+                    for price in ("purchase_price", "selling_price")
+                    if price in pick
+                },
+                "is_captain": pick["is_captain"],
+                "is_vice_captain": pick["is_vice_captain"],
+            }
+            for pick in picks
+        ),
+        key=itemgetter("slot"),
+    )
+
+
+def _state_hash(picks: list[dict[str, Any]]) -> str:
+    """A hash of stored `picks` that differs when the squad has changed."""
+    # FPL moves selling prices with the market, without the squad changing.
+    hashed = [{k: v for k, v in pick.items() if k != "selling_price"} for pick in picks]
+    return sha256(json.dumps(hashed).encode()).hexdigest()
+
+
+def _active_and_left(
+    chips: list[dict[str, Any]],
+) -> tuple[Chip | None, dict[str, list[str]]]:
+    """The active chip of `chips`, and those left to play in each half of the season.
+
+    `chips` is as `my-team/{id}/` lists them. Chips of an unknown kind are ignored.
+    """
+    active = None
+    left: dict[str, list[str]] = {"1": [], "2": []}
+    for chip in chips:
+        if chip.get("name") not in Chip:
+            continue
+        if chip.get("is_pending") or chip.get("status_for_entry") == "active":
+            active = Chip(chip["name"])
+        elif (
+            chip.get("status_for_entry") != "played"
+            and "start_event" in chip
+            and "stop_event" in chip
+        ):
+            left[str(chip_half(chip["stop_event"]))].append(chip["name"])
+    return active, left
+
+
+def _my_team_squad(data: dict[str, Any]) -> SquadSnapshot:
+    """The squad of an answer of `my-team/{id}/`."""
+    transfers = data["transfers"]
+    limit = transfers["limit"]
+    active_chip, chips_left = _active_and_left(data["chips"])
+    return SquadSnapshot(
+        bank=transfers["bank"],
+        free_transfers=None if limit is None else max(limit - transfers["made"], 0),
+        active_chip=active_chip,
+        picks=_squad_picks(data["picks"]),
+        chips=chips_left,
+        source=SquadSource.MY_TEAM,
+    )
+
+
+def _public_squad(data: dict[str, Any]) -> SquadSnapshot:
+    """The squad of an answer of `entry/{id}/event/{gw}/picks/`.
+
+    Its bank is of that gameweek's deadline, so it is left unknown.
+    """
+    chip = data["active_chip"]
+    return SquadSnapshot(
+        active_chip=Chip(chip) if chip in Chip else None,
+        picks=_squad_picks(data["picks"]),
+        source=SquadSource.PUBLIC,
+    )
+
+
+class MyTeamCollector:
+    """Collects the connected entry's squad.
+
+    With a working sign-in it is the pending squad of the next gameweek, from
+    `my-team/{id}/`. Without one it is the public picks of the current gameweek.
+    """
+
+    def __init__(
+        self,
+        fpl: FplClient,
+        session_factory: sessionmaker[Session],
+        vault: Vault,
+        lock: asyncio.Lock,
+    ) -> None:
+        self._fpl = fpl
+        self._session_factory = session_factory
+        self._vault = vault
+        self._lock = lock
+
+    async def collect(self, now: datetime) -> None:
+        try:
+            token = await get_access_token(
+                self._fpl, self._session_factory, self._vault, self._lock, now
+            )
+        except NotSignedIn, SignInExpired, VaultUnavailable:
+            token = None
+        which: CurrentOrNext
+        if token is None:
+            which, url, squad_of = "current", PUBLIC_PICKS_URL, _public_squad
+            headers = None
+        else:
+            which, url, squad_of = "next", MY_TEAM_URL, _my_team_squad
+            headers = {"X-Api-Authorization": f"Bearer {token}"}
+        # Read after the token: the sign-in can be removed while it is fetched.
+        entry_id, gameweeks = await run_in_threadpool(self._read_stored, now)
+        gameweek = gameweeks.get(which)
+        if entry_id is None or gameweek is None:
+            return
+        response = await self._fpl.get_with_retries(
+            url.format(entry_id=entry_id, gameweek_id=gameweek.id), headers=headers
+        )
+        response.raise_for_status()
+        squad = squad_of(response.json())
+        squad.entry_id = entry_id
+        squad.gameweek_id = gameweek.id
+        squad.fetched_at = now
+        squad.state_hash = _state_hash(squad.picks)
+        await run_in_threadpool(self._store, squad)
+
+    def _read_stored(
+        self, now: datetime
+    ) -> tuple[int | None, dict[CurrentOrNext, Gameweek]]:
+        """The connected entry, and the current and next gameweeks at `now`."""
+        with self._session_factory() as session:
+            entry_id = session.scalar(select(FplCredential.entry_id))
+            return entry_id, _stored_current_and_next(session, now)
+
+    def _store(self, squad: SquadSnapshot) -> None:
+        with self._session_factory.begin() as session:
+            # The entry can be disconnected or replaced while FPL answers.
+            if session.scalar(select(FplCredential.entry_id)) != squad.entry_id:
+                return
+            _mark_collected(session, Collection.MY_TEAM, squad.fetched_at)
+            session.add(squad)
 
 
 class SetPieceNotesCollector(_FplCollector):
