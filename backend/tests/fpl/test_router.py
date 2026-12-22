@@ -399,6 +399,42 @@ def test_the_current_and_next_gameweeks_move_when_a_deadline_passes_without_a_sy
     ]
 
 
+def test_the_current_and_next_gameweeks_are_chosen_by_deadline_not_by_id(
+    app, client, session_factory
+):
+    app.dependency_overrides[current_time] = lambda: datetime(
+        2026, 8, 25, 9, 0, tzinfo=UTC
+    )
+    with session_factory.begin() as session:
+        session.add_all(
+            Gameweek(
+                id=id,
+                name=f"Gameweek {id}",
+                deadline_time=datetime(2026, month, day, 10, 0, tzinfo=UTC),
+                is_current=False,
+                is_next=False,
+                finished=False,
+                data_checked=False,
+            )
+            # Rescheduled: on each side of now, the deadlines run against the ids.
+            for id, month, day in [(1, 8, 22), (2, 8, 15), (3, 9, 5), (4, 8, 29)]
+        )
+        session.add(
+            CollectorSnapshot(
+                name="bootstrap-static",
+                fetched_at=datetime(2026, 8, 24, 9, 30, tzinfo=UTC),
+                expires_at=None,
+                status=CollectorStatus.OK,
+                detail=None,
+            )
+        )
+    items = client.get("/api/fpl/gameweeks/current-and-next").json()["items"]
+    assert sorted((item["which"], item["id"]) for item in items) == [
+        ("current", 1),
+        ("next", 4),
+    ]
+
+
 def test_gameweeks_note_only_their_own_failed_refresh_and_keep_their_last_good_items(
     app, client, session_factory
 ):
