@@ -11,7 +11,12 @@ from tenacity import (
     wait_exponential_jitter,
 )
 
-from app.http_client import HttpClientDep, RateLimiters, RateLimitersDep
+from app.http_client import (
+    FplGameUpdating,
+    HttpClientDep,
+    RateLimiters,
+    RateLimitersDep,
+)
 
 Sleep = Callable[[float], Awaitable[None]]
 
@@ -41,23 +46,30 @@ class FplClient:
     ) -> httpx2.Response:
         """Send once, within the host's rate, and return the answer whatever its status.
 
+        A 503 or an HTML page raises `FplGameUpdating` instead.
         For a request that must never be sent again.
         """
         async with self._limiters[httpx2.URL(url).host]:
-            return await self._client.request(method, url, data=data, headers=headers)
+            response = await self._client.request(
+                method, url, data=data, headers=headers
+            )
+        content_type = response.headers.get("content-type", "")
+        if response.status_code == 503 or content_type.startswith("text/html"):
+            raise FplGameUpdating
+        return response
 
     async def get_with_retries(
         self, url: str, headers: Mapping[str, str] | None = None
     ) -> httpx2.Response:
         """Read with GET, sending again after a failure that may pass: three attempts.
 
-        A 503 is returned at once. After the last attempt the `httpx2` error is raised.
+        `FplGameUpdating` is raised at once. After the last attempt the `httpx2` error is raised.
         """
 
         async def get() -> httpx2.Response:
             response = await self.request("GET", url, headers=headers)
             status = response.status_code
-            if status == 429 or (response.is_server_error and status != 503):
+            if status == 429 or response.is_server_error:
                 response.raise_for_status()
             return response
 
