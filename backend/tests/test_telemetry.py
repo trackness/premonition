@@ -378,6 +378,32 @@ def test_credentials_under_names_of_bytes_are_redacted_in_every_log(
     ] == [redacted] * 2
 
 
+def test_credentials_in_an_event_that_is_a_mapping_are_redacted(
+    telemetry_app, otlp_receiver
+):
+    server = telemetry_app(OTEL_EXPORTER_OTLP_ENDPOINT=otlp_receiver.url)
+    httpx2.get(f"{server.url}/api/test/log-mapping-event")
+    stdout = server.stop()
+
+    assert [
+        plain(record.body)
+        for record in otlp_receiver.log_records()
+        if record.body.WhichOneof("value") == "kvlist_value"
+    ] == [
+        {
+            "probe": "event mapping",
+            "access_token": "REDACTED",
+            "responses": [{"Set-Cookie": "REDACTED", "status": 200}],
+        }
+    ]
+    assert not [
+        request.path
+        for request in otlp_receiver.requests
+        if b"SENTINEL" in request.message.SerializeToString()
+    ]
+    assert not [line for line in stdout if "SENTINEL" in str(line)]
+
+
 def test_the_server_stops_when_nothing_listens_at_the_endpoint(telemetry_app):
     with socket.socket() as closed:
         closed.bind(("127.0.0.1", 0))

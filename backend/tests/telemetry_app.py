@@ -124,6 +124,17 @@ async def log_byte_names() -> None:
     logging.getLogger("library").info("headers read", extra=fields)
 
 
+@router.get("/log-mapping-event")
+async def log_mapping_event() -> None:
+    log.info(
+        {
+            "probe": "event mapping",
+            "access_token": "SENTINEL",
+            "responses": [{"Set-Cookie": "session=SENTINEL", "status": 200}],
+        }
+    )
+
+
 @router.get("/log")
 async def write_log() -> None:
     structlog.contextvars.bind_contextvars(tenant="t1")
