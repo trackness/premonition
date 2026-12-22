@@ -1,19 +1,21 @@
-from abc import ABC, abstractmethod
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import datetime
+from functools import partial
 from typing import Any, ClassVar, Protocol
 
 from fastapi.concurrency import run_in_threadpool
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db import Base
 from app.fpl.client import FplClient
-from app.fpl.freshness import Collection
-from app.fpl.models import Fixture, Gameweek, Player, Team
+from app.fpl.freshness import Collection, current_and_next
+from app.fpl.models import Fixture, Gameweek, Player, PlayerPoints, Team
 from app.sync.models import CollectorSnapshot, CollectorStatus
 
 BOOTSTRAP_STATIC_URL = "https://fantasy.premierleague.com/api/bootstrap-static/"
 FIXTURES_URL = "https://fantasy.premierleague.com/api/fixtures/"
+LIVE_URL = "https://fantasy.premierleague.com/api/event/{}/live/"
 
 
 class SignalCollector(Protocol):
@@ -21,23 +23,25 @@ class SignalCollector(Protocol):
         """Fetch a signal and store it as collected at `now`."""
 
 
-class _FplRowsCollector(ABC):
-    """Stores the rows of one FPL answer and marks its collection as collected."""
+class _FplCollector:
+    """The shared part of a collector of FPL data.
+
+    A collector names the collection it marks in `_collection`, and its `collect` calls
+    `_collect_from` with the URL to read and what makes rows of the decoded answer.
+    """
 
     _collection: ClassVar[Collection]
-    _url: ClassVar[str]
 
     def __init__(self, fpl: FplClient, session_factory: sessionmaker[Session]) -> None:
         self._fpl = fpl
         self._session_factory = session_factory
 
-    async def collect(self, now: datetime) -> None:
-        response = await self._fpl.get_with_retries(self._url)
-        await run_in_threadpool(self._store, self._rows(response.json()), now)
-
-    @abstractmethod
-    def _rows(self, data: Any) -> Iterator[Base]:
-        """The rows that `data`, the decoded answer, holds."""
+    async def _collect_from(
+        self, url: str, rows: Callable[[Any], Iterator[Base]], now: datetime
+    ) -> None:
+        response = await self._fpl.get_with_retries(url)
+        response.raise_for_status()
+        await run_in_threadpool(self._store, rows(response.json()), now)
 
     def _store(self, rows: Iterator[Base], now: datetime) -> None:
         with self._session_factory.begin() as session:
@@ -54,11 +58,13 @@ def _optional_time(text: str | None) -> datetime | None:
     return None if text is None else datetime.fromisoformat(text)
 
 
-class BootstrapStaticCollector(_FplRowsCollector):
+class BootstrapStaticCollector(_FplCollector):
     """Collects FPL's gameweeks, clubs and players from `bootstrap-static/`."""
 
     _collection = Collection.BOOTSTRAP_STATIC
-    _url = BOOTSTRAP_STATIC_URL
+
+    async def collect(self, now: datetime) -> None:
+        await self._collect_from(BOOTSTRAP_STATIC_URL, self._rows, now)
 
     def _rows(self, data: dict[str, Any]) -> Iterator[Base]:
         for event in data["events"]:
@@ -87,11 +93,13 @@ class BootstrapStaticCollector(_FplRowsCollector):
             )
 
 
-class FixturesCollector(_FplRowsCollector):
+class FixturesCollector(_FplCollector):
     """Collects FPL's fixtures from `fixtures/`."""
 
     _collection = Collection.FIXTURES
-    _url = FIXTURES_URL
+
+    async def collect(self, now: datetime) -> None:
+        await self._collect_from(FIXTURES_URL, self._rows, now)
 
     def _rows(self, data: list[dict[str, Any]]) -> Iterator[Base]:
         for fixture in data:
@@ -106,3 +114,30 @@ class FixturesCollector(_FplRowsCollector):
                 finished_provisional=fixture["finished_provisional"],
                 finished=fixture["finished"],
             )
+
+
+class LivePointsCollector(_FplCollector):
+    """Collects the players' points in the current gameweek from `event/{gw}/live/`."""
+
+    _collection = Collection.LIVE_POINTS
+
+    async def collect(self, now: datetime) -> None:
+        gameweek = await run_in_threadpool(self._current_gameweek, now)
+        if gameweek is None:
+            return
+        await self._collect_from(
+            LIVE_URL.format(gameweek.id), partial(self._rows, gameweek.id), now
+        )
+
+    def _rows(self, gameweek_id: int, data: dict[str, Any]) -> Iterator[Base]:
+        for element in data["elements"]:
+            yield PlayerPoints(
+                player_id=element["id"],
+                gameweek_id=gameweek_id,
+                total_points=element["stats"]["total_points"],
+            )
+
+    def _current_gameweek(self, now: datetime) -> Gameweek | None:
+        with self._session_factory() as session:
+            gameweeks = session.scalars(select(Gameweek)).all()
+        return dict(current_and_next(gameweeks, now)).get("current")
