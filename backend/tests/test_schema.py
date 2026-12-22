@@ -1,8 +1,12 @@
+import subprocess
+import sys
 from datetime import UTC, datetime
 from enum import StrEnum
+from pathlib import Path
 from typing import Any
 
 import pytest
+from alembic import command
 from sqlalchemy import Connection, Engine, Integer, func, inspect, select, text
 from sqlalchemy.exc import IntegrityError, SAWarning
 from sqlalchemy.orm import Session
@@ -264,6 +268,59 @@ def describe(engine: Engine) -> dict[str, Any]:
 
 def test_head_builds_the_schema_the_models_declare(engine, model_engine):
     assert describe(engine) == describe(model_engine)
+
+
+def test_a_downgrade_to_the_core_schema_keeps_the_rows_it_can_hold(
+    alembic_config, settings, server_env
+):
+    core = "6f34827a8379"
+    # The values the minimal rows leave out, in the core columns and the later ones.
+    filled: dict[str, dict[str, Any]] = {
+        "fpl_credential": {"lapsed_at": T, "cleared_league_name": "Work League"},
+        "league": {"member_count": 8, "entry_rank": 3},
+        "squad_snapshot": {
+            "bank": 15,
+            "free_transfers": 2,
+            "active_chip": next(iter(Chip)).value,
+            "picks": '[{"element": 1}]',
+            "pre_fh_picks": '[{"element": 2}]',
+            "chips": '{"1": []}',
+        },
+    }
+    command.upgrade(alembic_config, core)
+
+    with get_engine(settings) as engine:
+        schema = describe(engine)
+
+        def rows() -> dict[str, list[tuple[Any, ...]]]:
+            with engine.connect() as connection:
+                found = {}
+                for table, described in schema.items():
+                    columns = ", ".join(column[0] for column in described["columns"])
+                    query = text(f"SELECT {columns} FROM {table} ORDER BY rowid")
+                    found[table] = [tuple(row) for row in connection.execute(query)]
+                return found
+
+        command.upgrade(alembic_config, "head")
+        with engine.begin() as connection:
+            insert(connection, "team", id=2, name="Chelsea", short_name="CHE")
+            for table in ROWS:
+                insert(connection, table, **filled.get(table, {}))
+        stored = rows()
+
+        downgrade = subprocess.run(
+            [sys.executable, "-m", "alembic", "-q", "downgrade", core],
+            cwd=Path(__file__).parents[1],
+            env=server_env(),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+
+        assert downgrade.returncode == 0, downgrade.stderr
+        assert describe(engine) == schema
+        assert rows() == stored
 
 
 def test_unique_constraints_are_named_after_all_their_columns(model_engine):
