@@ -47,7 +47,7 @@ SENSITIVE_FIELDS = frozenset(
 def _is_sensitive(name: object) -> bool:
     # ASGI's header names are bytes.
     if isinstance(name, bytes):
-        name = name.decode()
+        name = name.decode("latin-1")
     return str(name).lower().replace("-", "_") in SENSITIVE_FIELDS
 
 
