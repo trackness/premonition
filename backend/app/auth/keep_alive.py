@@ -1,8 +1,9 @@
 from datetime import datetime, timedelta
 from typing import cast
 
+import httpx2
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.auth.models import FplCredential
@@ -14,6 +15,9 @@ DUE_BEFORE_EXPIRY = timedelta(minutes=10)
 
 
 class TokenAnswer(BaseModel):
+    # A validation error would otherwise show the tokens.
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     access_token: str
     refresh_token: str
     expires_in: int
@@ -46,7 +50,10 @@ async def refresh_if_due(
             "client_id": cast(str, credential.oidc_client_id),
         },
     )
-    answer = TokenAnswer.model_validate_json(response.content)
+    try:
+        answer = TokenAnswer.model_validate_json(response.content)
+    except ValidationError as error:
+        raise httpx2.DecodingError("the token answer failed validation") from error
     new_expires_at = now + timedelta(seconds=answer.expires_in)
 
     def store() -> None:
