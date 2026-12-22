@@ -7,7 +7,12 @@ from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
 from pydantic_core import PydanticCustomError
 from sqlalchemy import select
 
-from app.auth.connection import AnotherEntryConnected, SignInRefused, connect
+from app.auth.connection import (
+    AnotherEntryConnected,
+    SignInRefused,
+    connect,
+    connect_public_entry,
+)
 from app.auth.keep_alive import (
     NotSignedIn,
     RefreshLockDep,
@@ -130,6 +135,26 @@ async def import_sign_in(
         raise HTTPException(409, "SIGN_IN_REFUSED") from None
     except AnotherEntryConnected:
         raise HTTPException(409, "ANOTHER_ENTRY_CONNECTED") from None
+    return Connection(
+        entry_id=credential.entry_id, sign_in_status=sign_in_status(credential)
+    )
+
+
+class PublicEntry(BaseModel):
+    entry_id: int
+
+
+@router.post("/connect", responses=error_responses(422, 502, 503, 504))
+async def connect_entry(
+    entry: PublicEntry,
+    fpl: FplClientDep,
+    session_factory: SessionFactoryDep,
+    lock: RefreshLockDep,
+    now: NowDep,
+) -> Connection:
+    credential = await connect_public_entry(
+        fpl, session_factory, lock, now, entry.entry_id
+    )
     return Connection(
         entry_id=credential.entry_id, sign_in_status=sign_in_status(credential)
     )

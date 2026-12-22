@@ -104,3 +104,26 @@ async def connect(
     # A refresh in flight would otherwise store its outcome over this sign-in.
     async with lock:
         return await run_in_threadpool(store)
+
+
+async def connect_public_entry(
+    fpl: FplClient,
+    session_factory: sessionmaker[Session],
+    lock: asyncio.Lock,
+    now: datetime,
+    entry_id: int,
+) -> FplCredential:
+    """Connect an entry by its public ID, which needs no sign-in."""
+    leagues = await fetch_entry_leagues(fpl, entry_id)
+
+    def store() -> FplCredential:
+        with session_factory.begin() as session:
+            credential = session.merge(
+                FplCredential(id=1, entry_id=entry_id, updated_at=now)
+            )
+            store_entry_leagues(session, leagues, now)
+            return credential
+
+    # Whatever replaces the stored entry holds the lock.
+    async with lock:
+        return await run_in_threadpool(store)
