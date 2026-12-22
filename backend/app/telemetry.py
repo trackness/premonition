@@ -86,10 +86,11 @@ def add_telemetry() -> None:
     os.environ.setdefault("OTEL_EXPORTER_OTLP_TIMEOUT", "3")
     # Spans carry headers when the capture variables ask. These expressions are searched for in a header's own name.
     sanitized = os.environ.get(
-        "OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SANITIZE_FIELDS", ""
+        "OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SANITIZE_FIELDS"
     )
+    ours = (f"^{name.replace('_', '[-_]')}$" for name in SENSITIVE_FIELDS)
     os.environ["OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SANITIZE_FIELDS"] = ",".join(
-        [sanitized, *(f"^{name.replace('_', '[-_]')}$" for name in SENSITIVE_FIELDS)]
+        filter(None, [sanitized, *ours])
     )
 
     # Without a provider a request has no trace ID, and the log needs one even when nothing is exported.
