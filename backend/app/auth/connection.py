@@ -6,7 +6,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.auth.keep_alive import stored_credential
+from app.auth.keep_alive import sign_in_status, stored_credential
 from app.auth.models import FplCredential
 from app.auth.vault import Vault
 from app.fpl.client import FplClient
@@ -76,7 +76,12 @@ async def connect(
 
     def store() -> FplCredential:
         with session_factory.begin() as session:
-            if stored_credential(session).entry_id not in (None, entry_id):
+            stored = stored_credential(session)
+            # An entry connected by its public ID only has no sign-in to protect.
+            if sign_in_status(stored) != "NOT_SIGNED_IN" and stored.entry_id not in (
+                None,
+                entry_id,
+            ):
                 raise AnotherEntryConnected
             return session.merge(
                 FplCredential(
