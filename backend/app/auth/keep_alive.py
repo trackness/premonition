@@ -62,6 +62,7 @@ async def refresh_if_due(
             stored.access_token = vault.encrypt(answer.access_token)
             stored.refresh_token = vault.encrypt(answer.refresh_token)
             stored.expires_at = new_expires_at
+            stored.updated_at = now
 
     await run_in_threadpool(store)
     return new_expires_at
