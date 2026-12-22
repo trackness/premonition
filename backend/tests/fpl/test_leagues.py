@@ -89,9 +89,16 @@ def test_the_leagues_are_the_private_classic_leagues_of_the_connected_entry(
             "fetched_at": fetched_at,
             "stale": stale,
             "note": note,
+            "cleared_league_name": None,
         }
 
-    nothing = {"items": [], "fetched_at": None, "stale": False, "note": None}
+    nothing = {
+        "items": [],
+        "fetched_at": None,
+        "stale": False,
+        "note": None,
+        "cleared_league_name": None,
+    }
 
     with TestClient(app) as client:
         assert answer() == {"state": "not_synced", **nothing}
