@@ -1,8 +1,7 @@
 import asyncio
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from functools import partial
-from typing import Annotated
+from typing import Annotated, NamedTuple
 
 import structlog
 from fastapi import Depends
@@ -25,6 +24,7 @@ from app.fpl.collector import (
     MyTeamCollector,
     RivalChipsCollector,
     SetPieceNotesCollector,
+    SignalCollector,
     stored_current_and_next,
 )
 from app.fpl.freshness import (
@@ -50,36 +50,60 @@ from app.sync.models import CollectorSnapshot, CollectorStatus
 
 logger = structlog.get_logger(__name__)
 
-# Each with its TTL. In this order: fixtures refer to the gameweeks and clubs,
-# set-piece notes to the clubs, and live points to the gameweeks and players. The
-# fixtures also say whether a match is in play. The team is read by the gameweeks,
-# the standings are of a league the leagues list, and the chips are of the rivals in
-# the standings.
-_COLLECTORS = (
-    (Collection.BOOTSTRAP_STATIC, BootstrapStaticCollector, GAMEWEEKS_TTL),
-    (Collection.FIXTURES, FixturesCollector, GAMEWEEKS_TTL),
-    (Collection.SET_PIECE_NOTES, SetPieceNotesCollector, SET_PIECE_NOTES_TTL),
-    (Collection.LIVE_POINTS, LivePointsCollector, LIVE_POINTS_IDLE_TTL),
-    (Collection.ENTRY_LEAGUES, EntryLeaguesCollector, LEAGUES_TTL),
-    (Collection.MY_TEAM, MyTeamCollector, LEAGUES_TTL),
-    (Collection.LEAGUE_STANDINGS, LeagueStandingsCollector, LEAGUES_TTL),
-    (Collection.RIVAL_CHIPS, RivalChipsCollector, LEAGUES_TTL),
-)
+type _Build = Callable[
+    [FplClient, sessionmaker[Session], Vault, asyncio.Lock], SignalCollector
+]
 
-# These apply only while an entry is connected, those of the selected league only
-# while a league is selected too.
-_OF_THE_ENTRY = {
-    Collection.ENTRY_LEAGUES,
-    Collection.MY_TEAM,
-    *SELECTED_LEAGUE_COLLECTIONS,
+
+def _without_sign_in(
+    collector: Callable[[FplClient, sessionmaker[Session]], SignalCollector],
+) -> _Build:
+    """`collector`, built as one that uses the sign-in is."""
+    return lambda fpl, session_factory, vault, lock: collector(fpl, session_factory)
+
+
+class _Source(NamedTuple):
+    """How a collection is collected, and when it applies."""
+
+    build: _Build
+    ttl: timedelta
+    # Shorter before a deadline. `None` keeps `ttl` then.
+    deadline_ttl: timedelta | None = None
+    # Whether it applies only while an entry is connected. One of the selected league
+    # applies only while a league is selected too.
+    of_the_entry: bool = False
+
+
+# In this order: fixtures refer to the gameweeks and clubs, set-piece notes to the
+# clubs, and live points to the gameweeks and players. The fixtures also say whether
+# a match is in play. The team is read by the gameweeks, the standings are of a
+# league the leagues list, and the chips are of the rivals in the standings.
+_SOURCES = {
+    Collection.BOOTSTRAP_STATIC: _Source(
+        _without_sign_in(BootstrapStaticCollector),
+        GAMEWEEKS_TTL,
+        GAMEWEEKS_DEADLINE_TTL,
+    ),
+    Collection.FIXTURES: _Source(
+        _without_sign_in(FixturesCollector), GAMEWEEKS_TTL, GAMEWEEKS_DEADLINE_TTL
+    ),
+    Collection.SET_PIECE_NOTES: _Source(
+        _without_sign_in(SetPieceNotesCollector), SET_PIECE_NOTES_TTL
+    ),
+    Collection.LIVE_POINTS: _Source(
+        _without_sign_in(LivePointsCollector), LIVE_POINTS_IDLE_TTL
+    ),
+    Collection.ENTRY_LEAGUES: _Source(
+        _without_sign_in(EntryLeaguesCollector), LEAGUES_TTL, of_the_entry=True
+    ),
+    Collection.MY_TEAM: _Source(MyTeamCollector, LEAGUES_TTL, of_the_entry=True),
+    Collection.LEAGUE_STANDINGS: _Source(
+        _without_sign_in(LeagueStandingsCollector), LEAGUES_TTL, of_the_entry=True
+    ),
+    Collection.RIVAL_CHIPS: _Source(
+        _without_sign_in(RivalChipsCollector), LEAGUES_TTL, of_the_entry=True
+    ),
 }
-
-# Shorter before a deadline. A collection not named here keeps its TTL then.
-_DEADLINE_TTLS = {
-    Collection.BOOTSTRAP_STATIC: GAMEWEEKS_DEADLINE_TTL,
-    Collection.FIXTURES: GAMEWEEKS_DEADLINE_TTL,
-}
-
 
 _NO_PAUSE = datetime.min.replace(tzinfo=UTC)
 
@@ -154,7 +178,7 @@ def _owner(session: Session, collection: Collection) -> tuple[int | None, ...] |
 
     `None` if it does not apply.
     """
-    if collection not in _OF_THE_ENTRY:
+    if not _SOURCES[collection].of_the_entry:
         return ()
     selection = current_selection(session)
     owner = (
@@ -169,12 +193,13 @@ def _plan(
     session_factory: sessionmaker[Session],
     collection: Collection,
     now: datetime,
-    ttl: timedelta,
 ) -> tuple[tuple[int | None, ...], bool, datetime | None] | None:
     """Whose `collection` is, whether it is due at `now`, and when it then expires.
 
     `None` if it does not apply.
     """
+    source = _SOURCES[collection]
+    ttl = source.ttl
     with session_factory.begin() as session:
         owner = _owner(session, collection)
         if owner is None:
@@ -183,7 +208,7 @@ def _plan(
         if collection is Collection.LIVE_POINTS:
             return owner, *_plan_live_points(session, snapshot, now, ttl)
         deadlines = session.scalars(select(Gameweek.deadline_time))
-        ttl = ttl_at(now, deadlines, ttl, _DEADLINE_TTLS.get(collection, ttl))
+        ttl = ttl_at(now, deadlines, ttl, source.deadline_ttl or ttl)
     return owner, _is_due(snapshot, now, ttl), now + ttl
 
 
@@ -234,8 +259,7 @@ async def collect_due(
     async with guard:
         everything = everything or guard.everything_skipped
         guard.everything_skipped = False
-        my_team = partial(MyTeamCollector, vault=vault, lock=lock)
-        await _collect(fpl, session_factory, clock, guard, my_team, everything)
+        await _collect(fpl, session_factory, clock, guard, vault, lock, everything)
 
 
 async def _collect(
@@ -243,12 +267,13 @@ async def _collect(
     session_factory: sessionmaker[Session],
     clock: Callable[[], datetime],
     guard: SyncGuard,
-    my_team: Callable[[FplClient, sessionmaker[Session]], MyTeamCollector],
+    vault: Vault,
+    lock: asyncio.Lock,
     everything: bool,
 ) -> None:
     now = clock()
-    for collection, collector, ttl in _COLLECTORS:
-        plan = await run_in_threadpool(_plan, session_factory, collection, now, ttl)
+    for collection, source in _SOURCES.items():
+        plan = await run_in_threadpool(_plan, session_factory, collection, now)
         if plan is None:
             continue
         owner, due, expires_at = plan
@@ -258,9 +283,9 @@ async def _collect(
                     _record_paused, session_factory, collection, owner
                 )
                 continue
-            build = my_team if collector is MyTeamCollector else collector
             try:
-                await build(fpl, session_factory).collect(now, expires_at)
+                collector = source.build(fpl, session_factory, vault, lock)
+                await collector.collect(now, expires_at)
             except FplGameUpdating:
                 guard.paused_until = clock() + UPDATING_PAUSE
                 logger.warning("sync paused: FPL is updating the game")
