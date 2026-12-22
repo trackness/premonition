@@ -16,7 +16,6 @@ from app.sync.models import CollectorSnapshot, CollectorStatus
 ENTRY_URL = "https://fantasy.premierleague.com/api/entry/{entry_id}/"
 # The collections that are of the selected league.
 SELECTED_LEAGUE_COLLECTIONS = (Collection.LEAGUE_STANDINGS, Collection.RIVAL_CHIPS)
-SELECTED_LEAGUE_ID = select(League.id).where(League.selected)
 
 
 async def fetch_entry_leagues(
@@ -31,6 +30,10 @@ async def fetch_entry_leagues(
     ]
 
 
+def selected_league_id(session: Session) -> int | None:
+    return session.scalar(select(League.id).where(League.selected))
+
+
 @contextmanager
 def selection_change(session: Session) -> Generator[None]:
     """Surround a write in `session` that may change the selected league.
@@ -38,9 +41,9 @@ def selection_change(session: Session) -> Generator[None]:
     If it does, what was collected for the league selected before no longer
     applies, and its collections are deleted in the same transaction.
     """
-    selected_before = session.scalar(SELECTED_LEAGUE_ID)
+    selected_before = selected_league_id(session)
     yield
-    if session.scalar(SELECTED_LEAGUE_ID) != selected_before:
+    if selected_league_id(session) != selected_before:
         session.execute(
             delete(CollectorSnapshot).where(
                 CollectorSnapshot.name.in_(SELECTED_LEAGUE_COLLECTIONS)
@@ -74,7 +77,7 @@ def store_entry_leagues(
         if left_name is not None:
             session.execute(update(FplCredential).values(cleared_league_name=left_name))
         session.execute(delete(League).where(League.id.not_in(kept)))
-        selected_id = session.scalar(SELECTED_LEAGUE_ID)
+        selected_id = selected_league_id(session)
         for league in leagues:
             session.merge(
                 League(
