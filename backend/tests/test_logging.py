@@ -70,6 +70,32 @@ def test_a_field_keeps_a_name_that_records_use(logs):
     assert (record["filename"], record["size"]) == ("a.txt", 3)
 
 
+def test_bytes_that_are_not_utf_8_in_the_place_of_a_name_are_logged_as_they_are(logs):
+    # Without the byte that does not decode, this is a credential's name.
+    name = b"cookie\xff"
+
+    def log(**fields):
+        fields["authorization"] = "Bearer SENTINEL"
+        structlog.get_logger("app.example").info("header read", **fields)
+        logging.getLogger("library").info("header read", extra=fields)
+
+    log(pair=[name, 1])
+    assert [
+        (record["pair"], record["authorization"])
+        for record in logs()
+        if record["logger"] in ("app.example", "library")
+    ] == [(["b'cookie\\xff'", 1], "REDACTED")] * 2
+
+    # JSON has no keys of bytes, so only a terminal can show such a mapping.
+    terminal = Terminal()
+    configure_logging("INFO", terminal)
+    log(pair=[name, 1], mapping={name: 2})
+    output = terminal.getvalue()
+    assert output.count("[b'cookie\\xff', 1]") == 2
+    assert output.count("{b'cookie\\xff': 2}") == 2
+    assert "SENTINEL" not in output
+
+
 def test_credentials_in_fields_are_redacted_at_any_depth(logs):
     fields = {
         "authorization": "Bearer SENTINEL",
