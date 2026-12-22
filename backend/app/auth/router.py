@@ -60,7 +60,7 @@ def _require_jwt(token: str) -> str:
         jwt.decode(token, options={"verify_signature": False})
     except jwt.InvalidTokenError:
         # PyJWT's message can quote the token.
-        raise ValueError("not a JWT") from None
+        raise ValueError from None
     return token
 
 
