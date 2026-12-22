@@ -281,6 +281,26 @@ def test_an_entry_id_that_names_no_entry_is_refused_and_stores_nothing(
         assert session.scalars(select(League)).all() == []
 
 
+@pytest.mark.parametrize("status", [400, 403, 405])
+def test_another_error_status_while_connecting_a_public_entry_is_fpls_failure(
+    app, session_factory, offline_fpl, status
+):
+    offline_fpl.answer(
+        f"{FPL_API}entry/90000001/",
+        httpx2.Response(status, json={"detail": "Made-up failure"}),
+    )
+
+    # An unhandled exception is then answered, as a server does it.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/api/auth/connect", json={"entry_id": 90000001})
+
+    assert response.status_code == 502
+    assert response.headers["content-type"] == "application/problem+json"
+    with session_factory() as session:
+        assert session.get(FplCredential, 1) is None
+        assert session.scalars(select(League)).all() == []
+
+
 def test_connecting_a_public_entry_id_needs_no_master_key(app, client, fpl):
     now = datetime(2026, 12, 24, 8, 0, tzinfo=UTC)
     app.dependency_overrides[current_time] = lambda: now
