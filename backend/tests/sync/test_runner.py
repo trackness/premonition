@@ -539,16 +539,24 @@ def test_on_the_morning_after_a_gameweeks_last_match_everything_is_collected(
         assert requested_at(following, run, at=following) == []
 
 
+@pytest.mark.parametrize(
+    "answered_in_the_full_sync",
+    [True, False],
+    ids=["during-the-09:01-sync", "during-the-check-before-it"],
+)
 def test_fpl_updating_the_game_pauses_the_sync_for_5_minutes_and_then_it_resumes(
-    app, session_factory, offline_fpl, fpl, logs
+    app, session_factory, offline_fpl, fpl, logs, answered_in_the_full_sync
 ):
     # 09:01 UK on the morning after gameweek 16, which FPL has checked: its points
     # are final.
     lockdown = datetime(2026, 12, 22, 9, 1, tzinfo=UTC)
+    updating_at = lockdown
+    if not answered_in_the_full_sync:
+        updating_at -= timedelta(minutes=1)
     # FPL takes a while to answer.
-    answered_at = lockdown + timedelta(seconds=40)
+    answered_at = updating_at + timedelta(seconds=40)
     pause_ends = answered_at + timedelta(minutes=5)
-    now = lockdown - timedelta(minutes=1)
+    now = lockdown - timedelta(minutes=2)
     updating = False
 
     def clock() -> datetime:
@@ -614,38 +622,55 @@ def test_fpl_updating_the_game_pauses_the_sync_for_5_minutes_and_then_it_resumes
             FPL_API + "fixtures/",
             httpx2.Response(503, json="The game is being updated."),
         )
-        updating = True
-        requested = requested_at(lockdown, run, at=lockdown)
-        updating = False
-        # The run ends with the answer.
-        assert [path for path in requested if path in paths] == [
-            "bootstrap-static/",
-            "fixtures/",
-        ]
-        assert rows() == {
-            "bootstrap-static": ("ok", lockdown),
-            **dict.fromkeys(not_collected, ("paused", collected_at)),
-        }
+        if answered_in_the_full_sync:
+            updating = True
+            requested = requested_at(lockdown, run, at=lockdown)
+            updating = False
+            # The run ends with the answer.
+            assert [path for path in requested if path in paths] == [
+                "bootstrap-static/",
+                "fixtures/",
+            ]
+            paused = dict.fromkeys(not_collected, ("paused", collected_at))
+            assert rows() == {"bootstrap-static": ("ok", lockdown), **paused}
+            fpl_has_fixtures()
+        else:
+            # Only the fixtures are due at this check.
+            fixtures_at = updating_at - timedelta(minutes=31)
+            with session_factory.begin() as session:
+                session.get_one(CollectorSnapshot, "fixtures").fetched_at = fixtures_at
+            updating = True
+            requested = requested_at(updating_at, run)
+            updating = False
+            assert [path for path in requested if path in paths] == ["fixtures/"]
+            # What was not due stays as it was.
+            assert rows() == {
+                **dict.fromkeys(names, ("ok", collected_at)),
+                "fixtures": ("paused", fixtures_at),
+            }
+            fpl_has_fixtures()
+            # The full sync falls into the pause.
+            assert requested_at(lockdown, run, at=lockdown) == []
+            paused = {
+                **dict.fromkeys(names, ("paused", collected_at)),
+                "fixtures": ("paused", fixtures_at),
+            }
+            assert rows() == paused
         with session_factory() as session:
-            for name in not_collected:
+            for name in paused:
                 detail = session.get_one(CollectorSnapshot, name).detail
-                assert detail
-                assert "://" not in detail
-                assert "fantasy.premierleague.com" not in detail
+                assert detail == "Syncing is paused while FPL updates the game."
 
-        fpl_has_fixtures()
         assert requested_at(pause_ends - timedelta(microseconds=1), run) == []
 
         # However young their data, and though the points were final.
         requested = requested_at(pause_ends, run)
-        assert sorted(path for path in requested if path in paths) == [
-            "event/16/live/",
-            "fixtures/",
-            "team/set-piece-notes/",
-        ]
+        assert sorted(path for path in requested if path in paths) == sorted(
+            path for name, path in zip(names, paths, strict=True) if name in paused
+        )
         assert rows() == {
             "bootstrap-static": ("ok", lockdown),
-            **dict.fromkeys(not_collected, ("ok", pause_ends)),
+            **dict.fromkeys(paused, ("ok", pause_ends)),
         }
         with session_factory() as session:
             assert session.get_one(CollectorSnapshot, "live-points").expires_at is None
@@ -658,6 +683,7 @@ def test_fpl_updating_the_game_pauses_the_sync_for_5_minutes_and_then_it_resumes
         and record["level"] in ("warning", "error")
     ]
     assert record["level"] == "warning"
+    assert record["event"] == "sync paused: FPL is updating the game"
     assert "exception" not in record
 
 
