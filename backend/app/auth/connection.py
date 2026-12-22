@@ -46,6 +46,8 @@ async def connect(
     )
     if response.status_code in (401, 403):
         raise SignInRefused
+    # Any other error status is FPL's failure.
+    response.raise_for_status()
     player = Me.model_validate_json(response.content).player
     if player is None or player.entry is None:
         raise SignInRefused
