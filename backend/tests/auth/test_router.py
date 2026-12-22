@@ -392,6 +392,29 @@ def test_an_import_with_an_expiry_that_cannot_be_reckoned_with_is_refused(
 
 
 @pytest.mark.parametrize("master_key", [KEY], indirect=True)
+@pytest.mark.parametrize(
+    "browsers_error", [timedelta(minutes=50), timedelta(days=9000)], ids=str
+)
+def test_an_imported_access_token_never_outlives_its_own_expiry(
+    master_key, client, session_factory, offline_fpl, fpl, browsers_error
+):
+    expiry = datetime(2027, 3, 13, 23, 0, tzinfo=UTC)
+    claims = {"sub": "made-up-user", "exp": int(expiry.timestamp())}
+    access_token = jwt.encode(claims, "made-up-signing-key-" * 2, algorithm="HS256")
+    offline_fpl.answer(f"{FPL_API}me/", httpx2.Response(200, json=fpl("me")))
+    payload = sign_in_payload(access_token)
+    # The browser reckons this by its own clock, which is fast.
+    with_value(expires_at=int((expiry + browsers_error).timestamp()))(payload)
+
+    response = client.post("/api/auth/import", json=payload)
+
+    assert response.status_code == 200
+    # Else it would come due for a refresh only after FPL has stopped accepting it.
+    with session_factory() as session:
+        assert session.get_one(FplCredential, 1).expires_at == expiry
+
+
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
 def test_the_refusal_of_an_access_token_that_is_no_jwt_says_why(master_key, client):
     response = client.post("/api/auth/import", json=sign_in_payload("leaked-not-a-jwt"))
 
