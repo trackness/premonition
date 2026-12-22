@@ -1,3 +1,4 @@
+from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from typing import Annotated, Literal
 
@@ -75,45 +76,72 @@ def refresh_note(snapshot: CollectorSnapshot | None) -> str | None:
     return None
 
 
-@router.get("/gameweeks")
-def list_gameweeks(session: ReadSessionDep, now: NowDep) -> CollectedOut[GameweekOut]:
-    snapshot = session.get(CollectorSnapshot, Collection.BOOTSTRAP_STATIC)
+def collected_out[Item](
+    session: Session,
+    snapshot: CollectorSnapshot | None,
+    items: list[Item],
+    now: datetime,
+    deadlines: Iterable[datetime],
+    ttl: timedelta,
+    deadline_ttl: timedelta,
+) -> CollectedOut[Item]:
+    """The answer with the `items` of the collection whose row is `snapshot`.
+
+    `deadlines`, `ttl` and `deadline_ttl` decide its staleness, as for `is_stale`.
+    """
     fetched_at = snapshot.fetched_at if snapshot else None
-    gameweeks = (
-        session.scalars(select(Gameweek).order_by(Gameweek.id)).all()
-        if fetched_at is not None
-        else []
-    )
     return CollectedOut(
         state=collection_state(session, fetched_at),
-        items=[GameweekOut.model_validate(gameweek) for gameweek in gameweeks],
+        items=items,
         fetched_at=fetched_at,
         stale=fetched_at is not None
-        and is_stale(
-            fetched_at,
-            now,
-            [gameweek.deadline_time for gameweek in gameweeks],
-            GAMEWEEKS_TTL,
-            GAMEWEEKS_DEADLINE_TTL,
-        ),
+        and is_stale(fetched_at, now, deadlines, ttl, deadline_ttl),
         note=refresh_note(snapshot),
     )
+
+
+def gameweeks_out[Item](
+    session: Session,
+    now: datetime,
+    items_of: Callable[[list[GameweekOut]], list[Item]],
+) -> CollectedOut[Item]:
+    """The answer with what `items_of` makes of the collected gameweeks."""
+    snapshot = session.get(CollectorSnapshot, Collection.BOOTSTRAP_STATIC)
+    gameweeks = (
+        [
+            GameweekOut.model_validate(gameweek)
+            for gameweek in session.scalars(select(Gameweek).order_by(Gameweek.id))
+        ]
+        if snapshot and snapshot.fetched_at is not None
+        else []
+    )
+    return collected_out(
+        session,
+        snapshot,
+        items_of(gameweeks),
+        now,
+        [gameweek.deadline_time for gameweek in gameweeks],
+        GAMEWEEKS_TTL,
+        GAMEWEEKS_DEADLINE_TTL,
+    )
+
+
+@router.get("/gameweeks")
+def list_gameweeks(session: ReadSessionDep, now: NowDep) -> CollectedOut[GameweekOut]:
+    return gameweeks_out(session, now, list)
 
 
 @router.get("/gameweeks/current-and-next")
 def list_current_and_next_gameweeks(
     session: ReadSessionDep, now: NowDep
 ) -> CollectedOut[CurrentOrNextGameweekOut]:
-    listed = list_gameweeks(session, now)
-    return CollectedOut(
-        state=listed.state,
-        items=[
+    return gameweeks_out(
+        session,
+        now,
+        lambda gameweeks: [
             CurrentOrNextGameweekOut(which=which, **gameweek.model_dump())
-            for which, gameweek in current_and_next(listed.items, now)
+            for which, gameweek in current_and_next(gameweeks, now)
         ],
-        fetched_at=listed.fetched_at,
-        stale=listed.stale,
-        note=listed.note,
     )
 
 
@@ -129,22 +157,15 @@ class LeagueOut(BaseModel):
 
 @router.get("/leagues")
 def list_leagues(session: ReadSessionDep, now: NowDep) -> CollectedOut[LeagueOut]:
-    snapshot = session.get(CollectorSnapshot, Collection.ENTRY_LEAGUES)
-    fetched_at = snapshot.fetched_at if snapshot else None
-    return CollectedOut(
-        state=collection_state(session, fetched_at),
-        items=[
+    return collected_out(
+        session,
+        session.get(CollectorSnapshot, Collection.ENTRY_LEAGUES),
+        [
             LeagueOut.model_validate(league)
             for league in session.scalars(select(League))
         ],
-        fetched_at=fetched_at,
-        stale=fetched_at is not None
-        and is_stale(
-            fetched_at,
-            now,
-            session.scalars(select(Gameweek.deadline_time)),
-            LEAGUES_TTL,
-            LEAGUES_DEADLINE_TTL,
-        ),
-        note=refresh_note(snapshot),
+        now,
+        session.scalars(select(Gameweek.deadline_time)),
+        LEAGUES_TTL,
+        LEAGUES_DEADLINE_TTL,
     )
