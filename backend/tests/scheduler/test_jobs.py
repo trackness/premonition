@@ -290,8 +290,13 @@ def running_five_minute_jobs(app: FastAPI) -> Generator[Callable[[], None]]:
     with TestClient(app):
         after = datetime.now(UTC)
         (scheduler,) = schedulers
-        jobs = [job for job in scheduler.get_jobs() if interval(job) == FIVE_MINUTES]
+        every_job = scheduler.get_jobs()
+        jobs = [job for job in every_job if interval(job) == FIVE_MINUTES]
         assert jobs
+        # So that the end of no other run is taken for the end of one of these.
+        for job in every_job:
+            if job not in jobs:
+                job.pause()
         # The first run is one interval after the start, not at the start.
         assert all(
             before + FIVE_MINUTES <= job.next_run_time <= after + FIVE_MINUTES
