@@ -23,6 +23,7 @@ async def fetch_entry_leagues(
 ) -> list[dict[str, Any]]:
     """The private Classic leagues of an entry, as FPL sends them."""
     response = await fpl.get_with_retries(ENTRY_URL.format(entry_id=entry_id))
+    response.raise_for_status()
     return [
         league
         for league in response.json()["leagues"]["classic"]

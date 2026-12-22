@@ -168,7 +168,7 @@ def list_leagues(session: ReadSessionDep, now: NowDep) -> LeaguesOut:
         session.get(CollectorSnapshot, Collection.ENTRY_LEAGUES),
         [
             LeagueOut.model_validate(league)
-            for league in session.scalars(select(League))
+            for league in session.scalars(select(League).order_by(League.id))
         ],
         now,
         session.scalars(select(Gameweek.deadline_time)),
