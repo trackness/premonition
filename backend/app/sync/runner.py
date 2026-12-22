@@ -18,9 +18,10 @@ from app.fpl.freshness import (
     LIVE_POINTS_TTL,
     SET_PIECE_NOTES_TTL,
     Collection,
+    current_and_next,
     is_stale,
 )
-from app.fpl.models import Fixture
+from app.fpl.models import Fixture, Gameweek
 from app.sync.models import CollectorSnapshot, CollectorStatus
 
 logger = structlog.get_logger(__name__)
@@ -37,8 +38,15 @@ _COLLECTORS = (
 
 
 def _match_in_play(session: Session, now: datetime) -> bool:
+    """Whether a match of the current gameweek at `now` is in play."""
+    gameweeks = session.scalars(select(Gameweek)).all()
+    current = [
+        g.id for which, g in current_and_next(gameweeks, now) if which == "current"
+    ]
     in_play = select(Fixture.id).where(
-        Fixture.kickoff_time <= now, Fixture.finished_provisional.is_(False)
+        Fixture.gameweek_id.in_(current),
+        Fixture.kickoff_time <= now,
+        Fixture.finished_provisional.is_(False),
     )
     return session.scalar(in_play) is not None
 
