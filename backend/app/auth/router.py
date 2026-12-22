@@ -4,17 +4,19 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict
 from sqlalchemy import select
 
 from app.auth.keep_alive import (
+    NotSignedIn,
     RefreshLockDep,
     SignInExpired,
     SignInStatus,
     get_access_token,
     sign_in_status,
+    stored_credential,
 )
 from app.auth.models import FplCredential, VaultKey
 from app.auth.vault import VaultDep, VaultStatus
 from app.db import ReadSessionDep, SessionFactoryDep
 from app.fpl.client import FplClientDep
-from app.fpl.router import NowDep
+from app.fpl.freshness import NowDep
 from app.problems import error_responses
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -30,8 +32,7 @@ class AuthStatus(BaseModel):
 
 @router.get("/status")
 def auth_status(vault: VaultDep, session: ReadSessionDep) -> AuthStatus:
-    # An empty one stands for none stored.
-    credential = session.get(FplCredential, 1) or FplCredential()
+    credential = stored_credential(session)
     return AuthStatus(
         vault_status=vault.status,
         # The stored one: on a mismatch it names the key the data is encrypted under.
@@ -62,6 +63,8 @@ async def refresh_tokens(
         await get_access_token(fpl, session_factory, vault, lock, now)
     except SignInExpired:
         raise HTTPException(409, "SIGN_IN_EXPIRED") from None
+    except NotSignedIn:
+        raise HTTPException(409, "NOT_SIGNED_IN") from None
 
     def read() -> Refreshed:
         with session_factory.begin() as session:
