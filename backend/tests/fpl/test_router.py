@@ -305,7 +305,13 @@ def test_gameweeks_past_their_ttl_are_still_listed_marked_stale(
     ]
 
     assert answers == [
-        {"state": "ok", "items": items, "fetched_at": fetched_at, "stale": stale}
+        {
+            "state": "ok",
+            "items": items,
+            "fetched_at": fetched_at,
+            "stale": stale,
+            "note": None,
+        }
         for fetched_at, stale in [
             ("2026-08-28T09:40:00Z", False),
             ("2026-08-28T09:40:00Z", True),
