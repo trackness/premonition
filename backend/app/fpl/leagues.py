@@ -154,7 +154,7 @@ class EntryLeaguesCollector:
         await run_in_threadpool(self._store, entry_id, leagues, now, expires_at)
 
     def _entry_id(self) -> int | None:
-        with self._session_factory() as session:
+        with self._session_factory.begin() as session:
             return connected_entry_id(session)
 
     def _store(
