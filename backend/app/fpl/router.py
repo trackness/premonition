@@ -104,12 +104,12 @@ def list_current_and_next_gameweeks(
 ) -> CollectedOut[CurrentOrNextGameweekOut]:
     listed = list_gameweeks(session, now)
     return CollectedOut(
-        state=listed.state,
+        state="not_synced",
         items=[
             CurrentOrNextGameweekOut(which=which, **gameweek.model_dump())
             for which, gameweek in current_and_next(listed.items, now)
         ],
-        fetched_at=listed.fetched_at,
-        stale=listed.stale,
-        note=listed.note,
+        fetched_at=None,
+        stale=False,
+        note=None,
     )
