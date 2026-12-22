@@ -25,6 +25,7 @@ from app.fpl.collector import (
     RivalChipsCollector,
     SetPieceNotesCollector,
     SignalCollector,
+    has_my_team_gameweek,
     stored_current_and_next,
 )
 from app.fpl.freshness import (
@@ -63,6 +64,17 @@ def _without_sign_in(
     return lambda fpl, session_factory, vault, lock: collector(fpl, session_factory)
 
 
+type _HasGameweek = Callable[[Session, datetime, Vault], bool]
+
+
+def _needs_no_gameweek(session: Session, now: datetime, vault: Vault) -> bool:
+    return True
+
+
+def _has_current_gameweek(session: Session, now: datetime, vault: Vault) -> bool:
+    return "current" in stored_current_and_next(session, now)
+
+
 class _Source(NamedTuple):
     """How a collection is collected, and when it applies."""
 
@@ -73,11 +85,21 @@ class _Source(NamedTuple):
     # Whether it applies only while an entry is connected. One of the selected league
     # applies only while a league is selected too.
     of_the_entry: bool = False
+    # Whether the gameweek it is read by is stored: it applies only then.
+    has_gameweek: _HasGameweek = _needs_no_gameweek
 
 
-def _of_the_entry(build: _Build) -> _Source:
+def _of_the_entry(
+    build: _Build, has_gameweek: _HasGameweek = _needs_no_gameweek
+) -> _Source:
     """A collection of the connected entry: all of them have the same age limits."""
-    return _Source(build, LEAGUES_TTL, LEAGUES_DEADLINE_TTL, of_the_entry=True)
+    return _Source(
+        build,
+        LEAGUES_TTL,
+        LEAGUES_DEADLINE_TTL,
+        of_the_entry=True,
+        has_gameweek=has_gameweek,
+    )
 
 
 # In this order: fixtures refer to the gameweeks and clubs, set-piece notes to the
@@ -97,10 +119,12 @@ _SOURCES = {
         _without_sign_in(SetPieceNotesCollector), SET_PIECE_NOTES_TTL
     ),
     Collection.LIVE_POINTS: _Source(
-        _without_sign_in(LivePointsCollector), LIVE_POINTS_IDLE_TTL
+        _without_sign_in(LivePointsCollector),
+        LIVE_POINTS_IDLE_TTL,
+        has_gameweek=_has_current_gameweek,
     ),
     Collection.ENTRY_LEAGUES: _of_the_entry(_without_sign_in(EntryLeaguesCollector)),
-    Collection.MY_TEAM: _of_the_entry(MyTeamCollector),
+    Collection.MY_TEAM: _of_the_entry(MyTeamCollector, has_my_team_gameweek),
     Collection.LEAGUE_STANDINGS: _of_the_entry(
         _without_sign_in(LeagueStandingsCollector)
     ),
@@ -154,14 +178,12 @@ def _plan_live_points(
     now: datetime,
     idle_ttl: timedelta,
 ) -> tuple[bool, datetime | None]:
-    """As `_plan`, for the points of the current gameweek at `now`.
+    """As `_plan`, for the points of the current gameweek at `now`, which is stored.
 
     The points of a finalized gameweek never expire: they are due until a collection
     has succeeded, and then no more.
     """
-    current = stored_current_and_next(session, now).get("current")
-    if current is None:
-        return False, None
+    current = stored_current_and_next(session, now)["current"]
     if snapshot and snapshot.fetched_at and snapshot.fetched_at < current.deadline_time:
         snapshot = None  # The row holds an earlier gameweek's points.
     if gameweek_status(current.data_checked) is GameweekStatus.FINALIZED:
@@ -195,6 +217,7 @@ def _plan(
     session_factory: sessionmaker[Session],
     collection: Collection,
     now: datetime,
+    vault: Vault,
 ) -> tuple[tuple[int | None, ...], bool, datetime | None] | None:
     """Whose `collection` is, whether it is due at `now`, and when it then expires.
 
@@ -204,7 +227,7 @@ def _plan(
     ttl = source.ttl
     with session_factory.begin() as session:
         owner = _owner(session, collection)
-        if owner is None:
+        if owner is None or not source.has_gameweek(session, now, vault):
             return None
         snapshot = session.get(CollectorSnapshot, collection)
         if collection is Collection.LIVE_POINTS:
@@ -253,11 +276,39 @@ async def collect_due(
 ) -> None:
     """Collect whichever of FPL's data is due, or `everything` whatever its age.
 
-    Skipped while another sync runs.
+    For a scheduled sync: skipped while another sync runs.
     """
     if guard.locked():
         guard.everything_skipped |= everything
         return
+    await _sync(fpl, session_factory, clock, guard, vault, lock, everything)
+
+
+async def collect_everything(
+    fpl: FplClient,
+    session_factory: sessionmaker[Session],
+    clock: Callable[[], datetime],
+    guard: SyncGuard,
+    vault: Vault,
+    lock: asyncio.Lock,
+) -> None:
+    """Collect all of FPL's data whatever its age, after any sync that is running."""
+    await _sync(fpl, session_factory, clock, guard, vault, lock, everything=True)
+
+
+async def _sync(
+    fpl: FplClient,
+    session_factory: sessionmaker[Session],
+    clock: Callable[[], datetime],
+    guard: SyncGuard,
+    vault: Vault,
+    lock: asyncio.Lock,
+    everything: bool,
+) -> None:
+    """One sync, run while holding `guard`.
+
+    It collects everything if asked to, or if a sync of everything was skipped.
+    """
     async with guard:
         everything = everything or guard.everything_skipped
         guard.everything_skipped = False
@@ -275,7 +326,7 @@ async def _collect(
 ) -> None:
     now = clock()
     for collection, source in _SOURCES.items():
-        plan = await run_in_threadpool(_plan, session_factory, collection, now)
+        plan = await run_in_threadpool(_plan, session_factory, collection, now, vault)
         if plan is None:
             continue
         owner, due, expires_at = plan
