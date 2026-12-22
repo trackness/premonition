@@ -4,7 +4,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import AwareDatetime, BaseModel
 from sqlalchemy import select
 
-from app.auth.keep_alive import SignInExpired, refresh_if_due
+from app.auth.keep_alive import RefreshLockDep, SignInExpired, refresh_if_due
 from app.auth.models import FplCredential, VaultKey
 from app.auth.vault import VaultDep, VaultStatus
 from app.db import ReadSessionDep, SessionFactoryDep
@@ -50,12 +50,13 @@ async def refresh_tokens(
     fpl: FplClientDep,
     session_factory: SessionFactoryDep,
     vault: VaultDep,
+    lock: RefreshLockDep,
     now: NowDep,
 ) -> Refreshed:
     if vault.status is not VaultStatus.READY:
         raise HTTPException(503)
     try:
-        expires_at = await refresh_if_due(fpl, session_factory, vault, now)
+        expires_at = await refresh_if_due(fpl, session_factory, vault, lock, now)
     except SignInExpired:
         raise HTTPException(409, "SIGN_IN_EXPIRED") from None
     return Refreshed(expires_at=expires_at)

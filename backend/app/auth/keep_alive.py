@@ -1,9 +1,11 @@
-from collections.abc import Generator
+import asyncio
+from collections.abc import AsyncIterator, Generator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
-from typing import cast
+from typing import Annotated, cast
 
 import httpx2
+from fastapi import Depends
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy.orm import Session, sessionmaker
@@ -61,10 +63,24 @@ def _updating_credential(
         credential.updated_at = now
 
 
+async def get_refresh_lock() -> AsyncIterator[asyncio.Lock]:
+    yield asyncio.Lock()
+
+
+# A refresh token is good for one use, so whatever redeems or replaces it holds this.
+RefreshLockDep = Annotated[asyncio.Lock, Depends(get_refresh_lock, scope="lifespan")]
+
+
+def _is_due(credential: FplCredential, now: datetime) -> bool:
+    # A connected credential has its tokens, their expiry and where to renew them.
+    return now >= cast(datetime, credential.expires_at) - DUE_BEFORE_EXPIRY
+
+
 async def refresh_if_due(
     fpl: FplClient,
     session_factory: sessionmaker[Session],
     vault: Vault,
+    lock: asyncio.Lock,
     now: datetime,
 ) -> datetime:
     """Rotate the stored tokens if the access token is due, and return its expiry."""
@@ -74,11 +90,26 @@ async def refresh_if_due(
             return session.get_one(FplCredential, 1)
 
     credential = await run_in_threadpool(read)
-    # A connected credential has its tokens, their expiry and where to renew them.
-    expires_at = cast(datetime, credential.expires_at)
-    if now < expires_at - DUE_BEFORE_EXPIRY:
-        return expires_at
+    if _is_due(credential, now):
+        async with lock:
+            lapse_seen = credential.lapsed_at
+            # Another refresh may have finished while this one waited.
+            credential = await run_in_threadpool(read)
+            if credential.lapsed_at != lapse_seen:
+                raise SignInExpired
+            if _is_due(credential, now):
+                return await _redeem(fpl, session_factory, vault, now, credential)
+    return cast(datetime, credential.expires_at)
 
+
+async def _redeem(
+    fpl: FplClient,
+    session_factory: sessionmaker[Session],
+    vault: Vault,
+    now: datetime,
+    credential: FplCredential,
+) -> datetime:
+    """Redeem the refresh token, store the outcome and return the new expiry."""
     response = await fpl.request(
         "POST",
         f"{credential.oidc_authority}/token",
