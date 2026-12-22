@@ -89,6 +89,7 @@ def downgrade() -> None:
             "free_transfers", existing_type=sa.INTEGER(), nullable=False
         )
         batch_op.alter_column("bank", existing_type=sa.INTEGER(), nullable=False)
+        batch_op.drop_constraint(batch_op.f("ck_squad_snapshot_source"), type_="check")
         batch_op.drop_column("source")
 
     with op.batch_alter_table("league", schema=None) as batch_op:
