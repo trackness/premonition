@@ -695,3 +695,10 @@ def test_a_token_answer_that_fails_validation_leaks_none_of_its_values(
     with session_factory() as session:
         credential = session.get_one(FplCredential, 1)
     assert vault.decrypt(credential.refresh_token) == "made-up-refresh-token"
+
+
+@pytest.mark.parametrize("route", ["import", "connect", "refresh"])
+def test_a_route_that_asks_fpl_documents_fpls_failures(app, route):
+    declared = app.openapi()["paths"][f"/api/auth/{route}"]["post"]["responses"]
+    # FPL's failure, FPL updating the game, and no answer in time.
+    assert {"502", "503", "504"} <= declared.keys()
