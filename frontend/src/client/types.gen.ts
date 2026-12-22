@@ -739,6 +739,18 @@ export type ImportSignInErrors = {
      * Internal Server Error
      */
     500: Problem;
+    /**
+     * Bad Gateway
+     */
+    502: Problem;
+    /**
+     * Service Unavailable
+     */
+    503: Problem;
+    /**
+     * Gateway Timeout
+     */
+    504: Problem;
 };
 
 export type ImportSignInError = ImportSignInErrors[keyof ImportSignInErrors];
@@ -776,6 +788,18 @@ export type ConnectEntryErrors = {
      * Internal Server Error
      */
     500: Problem;
+    /**
+     * Bad Gateway
+     */
+    502: Problem;
+    /**
+     * Service Unavailable
+     */
+    503: Problem;
+    /**
+     * Gateway Timeout
+     */
+    504: Problem;
 };
 
 export type ConnectEntryError = ConnectEntryErrors[keyof ConnectEntryErrors];
@@ -831,9 +855,17 @@ export type RefreshTokensErrors = {
      */
     500: Problem;
     /**
+     * Bad Gateway
+     */
+    502: Problem;
+    /**
      * Service Unavailable
      */
     503: Problem;
+    /**
+     * Gateway Timeout
+     */
+    504: Problem;
 };
 
 export type RefreshTokensError = RefreshTokensErrors[keyof RefreshTokensErrors];
