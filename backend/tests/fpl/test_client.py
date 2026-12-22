@@ -104,6 +104,9 @@ def test_a_request_carries_its_form_and_headers_and_returns_the_answer(
 
 REFUSED = httpx2.ConnectError("refused")
 STALLED = httpx2.ReadTimeout("too slow")
+DISCONNECTED = httpx2.RemoteProtocolError(
+    "Server disconnected without sending a response."
+)
 ANSWER = httpx2.Response(200, text="the answer")
 
 
@@ -115,6 +118,7 @@ def status(code: int) -> httpx2.Response:
 # Where the attempts run out, one more would have succeeded.
 RETRIED = [
     ([REFUSED, STALLED, ANSWER], 3, "200 the answer"),
+    ([DISCONNECTED, DISCONNECTED, ANSWER], 3, "200 the answer"),
     ([status(429), status(500), ANSWER], 3, "200 the answer"),
     ([status(504), status(520), ANSWER], 3, "200 the answer"),
     ([REFUSED, REFUSED, REFUSED, ANSWER], 3, "ConnectError"),
@@ -125,13 +129,18 @@ NOT_RETRIED = [
     ([status(503), ANSWER], 1, "503 "),
     ([status(404), ANSWER], 1, "404 "),
 ]
+# Faults in the program, raised while sending: waiting cannot mend them.
+FAULTS = [
+    ([RuntimeError("closed"), ANSWER], 1, "RuntimeError: closed"),
+    ([TypeError("not a header"), ANSWER], 1, "TypeError: not a header"),
+]
 SENT_ONCE = [
     ([REFUSED, ANSWER], 1, "ConnectError"),
     ([status(500), ANSWER], 1, "500 "),
 ]
 READ_URLS = [
     f"https://fantasy.premierleague.com/api/entry/{90_000_001 + number}/"
-    for number in range(len(RETRIED + NOT_RETRIED + SENT_ONCE))
+    for number in range(len(RETRIED + NOT_RETRIED + FAULTS + SENT_ONCE))
 ]
 
 
@@ -141,7 +150,7 @@ async def read_through_failures(client: FplClientDep) -> list[str]:
     outcomes = []
     for number, url in enumerate(READ_URLS):
         try:
-            if number < len(RETRIED + NOT_RETRIED):
+            if number < len(RETRIED + NOT_RETRIED + FAULTS):
                 response = await client.get_with_retries(url, headers={"x-read": "1"})
             else:
                 response = await client.request("GET", url)
@@ -149,6 +158,8 @@ async def read_through_failures(client: FplClientDep) -> list[str]:
             outcomes.append(f"HTTPStatusError {error.response.status_code}")
         except httpx2.HTTPError as error:
             outcomes.append(type(error).__name__)
+        except (RuntimeError, TypeError) as error:
+            outcomes.append(f"{type(error).__name__}: {error}")
         else:
             outcomes.append(f"{response.status_code} {response.text}")
     return outcomes
@@ -174,7 +185,7 @@ def test_a_read_that_fails_is_sent_again_after_growing_random_waits(
 
     app.dependency_overrides[get_rate_limiters] = counting_limiters
     app.include_router(router)
-    cases = RETRIED + NOT_RETRIED + SENT_ONCE
+    cases = RETRIED + NOT_RETRIED + FAULTS + SENT_ONCE
     for url, (answers, _, _) in zip(READ_URLS, cases, strict=True):
         offline_fpl.answer(url, *answers)
 
@@ -186,7 +197,8 @@ def test_a_read_that_fails_is_sent_again_after_growing_random_waits(
     assert [asked[url] for url in READ_URLS] == [attempts for _, attempts, _ in cases]
     # Every attempt carries the caller's headers and counts against the rate limit.
     with_headers = sum(r.headers.get("x-read") == "1" for r in offline_fpl.requests)
-    assert with_headers == sum(attempts for _, attempts, _ in RETRIED + NOT_RETRIED)
+    with_retries = RETRIED + NOT_RETRIED + FAULTS
+    assert with_headers == sum(attempts for _, attempts, _ in with_retries)
     assert limiter.entered == len(offline_fpl.requests)
     # Two waits for each read that was sent three times: longer the second time, never alike.
     first, second = retry_waits[::2], retry_waits[1::2]
