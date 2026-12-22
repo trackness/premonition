@@ -12,6 +12,7 @@ from app.fpl.client import FplClientDep
 from app.fpl.collector import (
     BootstrapStaticCollector,
     FixturesCollector,
+    LivePointsCollector,
     SignalCollector,
 )
 from app.fpl.freshness import current_time
@@ -291,3 +292,143 @@ def test_fixtures_are_stored_and_replace_the_earlier_collection(
 
     assert fixtures_in_database(session_factory) == in_fixtures(second)
     assert collected(session_factory, "fixtures") == (second_time, CollectorStatus.OK)
+
+
+@router.post("/test/collect/live-points")
+async def collect_live_points(
+    fpl: FplClientDep,
+    session_factory: SessionFactoryDep,
+    now: Annotated[datetime, Depends(current_time)],
+) -> None:
+    collector: SignalCollector = LivePointsCollector(fpl, session_factory)
+    await collector.collect(now)
+
+
+def in_live(gameweek: int, data: Any) -> set[tuple[int, int, int]]:
+    """What `data`, the live answer of `gameweek`, says of what is stored."""
+    return {
+        (element["id"], gameweek, element["stats"]["total_points"])
+        for element in data["elements"]
+    }
+
+
+def points_in_database(session_factory) -> set[tuple[int, int, int]]:
+    query = select(
+        PlayerPoints.player_id, PlayerPoints.gameweek_id, PlayerPoints.total_points
+    )
+    with session_factory() as session:
+        return {tuple(row) for row in session.execute(query)}
+
+
+def award(element: Any, identifier: str, points: int) -> None:
+    """Change the points of `element`, an entry of a live answer, as FPL does."""
+    # A bonus is counted in points, a red card or an own goal once.
+    value = points if identifier == "bonus" else 1
+    element["stats"][identifier] += value
+    element["stats"]["total_points"] += points
+    element["explain"][0]["stats"].append(
+        {
+            "identifier": identifier,
+            "points": points,
+            "value": value,
+            "points_modification": 0,
+        }
+    )
+
+
+def test_live_points_of_the_current_gameweek_are_stored_and_replaced(
+    app, offline_fpl, fpl, session_factory
+):
+    first = fpl("event-16-live")
+    second = copy.deepcopy(first)
+    # Indexes into both answers.
+    played = [i for i, e in enumerate(first["elements"]) if e["stats"]["played"]]
+    scorer = next(
+        i for i in played if first["elements"][i]["stats"]["total_points"] > 3
+    )
+    winner, sent_off = [i for i in played if i != scorer][:2]
+    award(second["elements"][winner], "bonus", 3)
+    award(second["elements"][sent_off], "red_cards", -3)
+    award(second["elements"][scorer], "own_goals", -2)
+    # Gameweek 17 as its deadline passes: nobody has played.
+    club = {e["id"]: e["team"] for e in fpl("bootstrap-static")["elements"]}
+    fixture_of = {
+        team: fixture["id"]
+        for fixture in fpl("fixtures")
+        if fixture["event"] == 17
+        for team in (fixture["team_h"], fixture["team_a"])
+    }
+    idle = next(e["stats"] for e in first["elements"] if not e["stats"]["played"])
+    no_minutes = {
+        "identifier": "minutes",
+        "points": 0,
+        "value": 0,
+        "points_modification": 0,
+    }
+    unplayed = copy.deepcopy(first)
+    for element in unplayed["elements"]:
+        element["stats"] = dict(idle)
+        element["explain"] = [
+            {
+                "fixture": fixture_of[club[element["id"]]],
+                "stats": [no_minutes],
+            }
+        ]
+
+    live_16 = "https://fantasy.premierleague.com/api/event/16/live/"
+    live_17 = "https://fantasy.premierleague.com/api/event/17/live/"
+    offline_fpl.answer(
+        live_16,
+        httpx2.Response(200, json=first),
+        httpx2.Response(200, json=second),
+    )
+    offline_fpl.answer(
+        live_17,
+        httpx2.Response(200, json=unplayed),
+        httpx2.Response(404, json={"detail": "No Event matches the given query."}),
+    )
+    before_the_season = datetime(2026, 8, 21, 17, 29, 59, tzinfo=UTC)
+    during_16 = datetime(2026, 12, 20, 23, 0, tzinfo=UTC)
+    before_deadline_17 = datetime(2026, 12, 26, 10, 59, 59, tzinfo=UTC)
+    # FPL's flags, as stored, still call gameweek 16 current.
+    deadline_17 = datetime(2026, 12, 26, 11, 0, tzinfo=UTC)
+    now = before_the_season
+    app.dependency_overrides[current_time] = lambda: now
+    app.include_router(router)
+
+    with TestClient(app) as client:
+        # Points refer to the gameweeks and players.
+        client.post("/test/collect/bootstrap-static").raise_for_status()
+        client.post("/test/collect/live-points").raise_for_status()
+        assert not [r for r in offline_fpl.requests if "/live/" in str(r.url)]
+        assert points_in_database(session_factory) == set()
+
+        now = during_16
+        client.post("/test/collect/live-points").raise_for_status()
+        assert points_in_database(session_factory) == in_live(16, first)
+        assert collected(session_factory, "live-points") == (
+            during_16,
+            CollectorStatus.OK,
+        )
+
+        now = before_deadline_17
+        client.post("/test/collect/live-points").raise_for_status()
+        assert points_in_database(session_factory) == in_live(16, second)
+        assert collected(session_factory, "live-points") == (
+            before_deadline_17,
+            CollectorStatus.OK,
+        )
+
+        now = deadline_17
+        client.post("/test/collect/live-points").raise_for_status()
+        both = in_live(16, second) | in_live(17, unplayed)
+        assert points_in_database(session_factory) == both
+
+        now = datetime(2026, 12, 26, 11, 5, tzinfo=UTC)
+        assert client.post("/test/collect/live-points").status_code == 502
+
+    assert points_in_database(session_factory) == both
+    assert collected(session_factory, "live-points") == (
+        deadline_17,
+        CollectorStatus.OK,
+    )

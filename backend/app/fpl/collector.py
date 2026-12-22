@@ -106,3 +106,14 @@ class FixturesCollector(_FplRowsCollector):
                 finished_provisional=fixture["finished_provisional"],
                 finished=fixture["finished"],
             )
+
+
+class LivePointsCollector:
+    """Collects the players' points in the current gameweek from `event/{gw}/live/`."""
+
+    def __init__(
+        self, fpl: FplClient, session_factory: sessionmaker[Session]
+    ) -> None: ...
+
+    async def collect(self, now: datetime) -> None:
+        pass
