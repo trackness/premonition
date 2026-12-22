@@ -171,7 +171,8 @@ def test_sync_now_collects_everything_whatever_its_age_and_says_what_became_of_i
             # Connected days before the sign-in could lapse.
             session.get_one(FplCredential, 1).updated_at = now - timedelta(days=2)
         if setup == "lapsed":
-            session.get_one(FplCredential, 1).lapsed_at = now - timedelta(days=1)
+            credential = session.get_one(FplCredential, 1)
+            credential.lapsed_at = credential.updated_at = now - timedelta(days=1)
         if setup in ("no-key", "wrong-key"):
             # The key the stored tokens are encrypted under.
             session.add(
