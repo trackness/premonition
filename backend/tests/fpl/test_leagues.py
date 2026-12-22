@@ -5,7 +5,7 @@ from typing import Annotated
 import httpx2
 from fastapi import APIRouter, Depends
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select
+from sqlalchemy import select
 
 from app.auth.models import FplCredential
 from app.db import SessionFactoryDep
@@ -297,9 +297,15 @@ def test_the_only_private_league_of_the_entry_is_selected(
         ]
         return httpx2.Response(200, json=entry)
 
-    two = entry_with_private(80_000_003, 80_000_011)
-    one = entry_with_private(80_000_003)
-    offline_fpl.answer(ENTRY_URL, two, one)
+    offline_fpl.answer(
+        ENTRY_URL,
+        entry_with_private(80_000_003, 80_000_011),
+        entry_with_private(80_000_003),
+        entry_with_private(80_000_003),
+        entry_with_private(80_000_011),
+        entry_with_private(),
+        entry_with_private(80_000_003),
+    )
     with session_factory.begin() as session:
         session.add(
             FplCredential(
@@ -310,10 +316,16 @@ def test_the_only_private_league_of_the_entry_is_selected(
         )
     app.include_router(router)
 
-    def collect_over_every_collection():
-        """Collect when every collection has its row, and say what is left of both."""
+    every_row = set(Collection)
+    # The standings and rival chips are those of the selected league: there are none
+    # while no league is selected.
+    other_rows = every_row - {Collection.LEAGUE_STANDINGS, Collection.RIVAL_CHIPS}
+
+    def collect_and_look():
+        """Collect over the rows there can be, and say what is selected and left."""
         with session_factory.begin() as session:
-            for name in Collection:
+            selected = session.scalar(select(League.id).where(League.selected))
+            for name in every_row if selected else other_rows:
                 session.merge(
                     CollectorSnapshot(
                         name=name,
@@ -329,28 +341,15 @@ def test_the_only_private_league_of_the_entry_is_selected(
             rows = set(session.scalars(select(CollectorSnapshot.name)))
         return sorted((item["id"], item["selected"]) for item in items), rows
 
-    every_row = set(Collection)
-    # The standings and rival chips are those of the league selected before.
-    without_the_old_league = every_row - {
-        Collection.LEAGUE_STANDINGS,
-        Collection.RIVAL_CHIPS,
-    }
-
     with TestClient(app) as client:
-        assert collect_over_every_collection() == (
+        assert collect_and_look() == (
             [(80_000_003, False), (80_000_011, False)],
-            every_row,
+            other_rows,
         )
-        assert collect_over_every_collection() == (
-            [(80_000_003, True)],
-            without_the_old_league,
-        )
-        assert collect_over_every_collection() == ([(80_000_003, True)], every_row)
-
-        # The same league, stored for the first time.
-        with session_factory.begin() as session:
-            session.execute(delete(League))
-        assert collect_over_every_collection() == (
-            [(80_000_003, True)],
-            without_the_old_league,
-        )
+        assert collect_and_look() == ([(80_000_003, True)], other_rows)
+        # The same league again, then another in its place, then none.
+        assert collect_and_look() == ([(80_000_003, True)], every_row)
+        assert collect_and_look() == ([(80_000_011, True)], other_rows)
+        assert collect_and_look() == ([], other_rows)
+        # A league stored for the first time.
+        assert collect_and_look() == ([(80_000_003, True)], other_rows)
