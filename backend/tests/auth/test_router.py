@@ -169,3 +169,50 @@ def test_a_manual_refresh_without_a_ready_vault_answers_a_declared_problem(
     assert str(response.status_code) in declared
     # Every route declares 500: it says that the server failed, not that the vault is locked.
     assert response.status_code != 500
+
+
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+def test_a_token_answer_that_fails_validation_leaks_none_of_its_values(
+    master_key, app, session_factory, offline_fpl, logs
+):
+    expiry = datetime(2027, 3, 13, 15, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: expiry
+    vault = Vault.from_secrets([KEY])
+    with session_factory.begin() as session:
+        session.add(
+            FplCredential(
+                id=1,
+                oidc_authority=AUTHORITY,
+                oidc_client_id="made-up-client",
+                access_token=vault.encrypt("made-up-access-token"),
+                refresh_token=vault.encrypt("made-up-refresh-token"),
+                expires_at=expiry,
+                updated_at=expiry - timedelta(hours=8),
+            )
+        )
+    # Every value is of the wrong type, so that a validation error would show each.
+    offline_fpl.answer(
+        f"{AUTHORITY}/token",
+        httpx2.Response(
+            200,
+            json={
+                "access_token": ["leaked-access"],
+                "token_type": "Bearer",
+                "expires_in": "leaked-expiry",
+                "refresh_token": ["leaked-refresh"],
+            },
+        ),
+        method="POST",
+    )
+
+    # An unhandled exception is then answered and logged, as a server does it.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/api/auth/refresh")
+
+    assert offline_fpl.requests
+    assert "leaked-" not in response.text + str(logs())
+    # A bad answer from FPL, as `app.http_client` answers one.
+    assert response.status_code == 502
+    with session_factory() as session:
+        credential = session.get_one(FplCredential, 1)
+    assert vault.decrypt(credential.refresh_token) == "made-up-refresh-token"
