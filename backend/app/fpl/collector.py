@@ -239,9 +239,8 @@ class MyTeamCollector:
                 continue
             if chip.get("is_pending") or chip.get("status_for_entry") == "active":
                 active_chip = Chip(chip["name"])
-            # A chip without a status is not known to be left to play.
             elif (
-                chip.get("status_for_entry", "played") != "played"
+                chip.get("status_for_entry") != "played"
                 and "start_event" in chip
                 and "stop_event" in chip
             ):
