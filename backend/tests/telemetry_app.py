@@ -3,8 +3,9 @@
 import logging
 from typing import Annotated
 
+import httpx2
 import structlog
-from fastapi import APIRouter, FastAPI, Header
+from fastapi import APIRouter, FastAPI, Header, Response
 from sqlalchemy import text
 
 from app.db import ReadSessionDep, SessionDep
@@ -24,6 +25,114 @@ def queries(session: SessionDep, read_session: ReadSessionDep) -> None:
 @router.get("/outbound")
 async def outbound(client: HttpClientDep, url: Annotated[str, Header()]) -> None:
     await client.get(url)
+
+
+@router.get("/send-credentials")
+async def send_credentials(
+    client: HttpClientDep, url: Annotated[str, Header()]
+) -> None:
+    await client.get(
+        url,
+        headers={
+            "Authorization": "Bearer SENTINEL",
+            "X-API-Authorization": "Bearer SENTINEL",
+            "Cookie": "session=SENTINEL",
+            "set_cookie": "session=SENTINEL",
+            "access_token": "SENTINEL",
+            "Refresh-Token": "SENTINEL",
+            "id_token": "SENTINEL",
+            "Cookie-Policy": "strict",
+            "X-Has-Cookie": "yes",
+            # For an operator's own setting to hide.
+            "X-Session-Key": "operator-secret",
+            "X-Debug-Dump": "operator-secret",
+        },
+    )
+
+
+@router.get("/issue-credentials")
+async def issue_credentials(response: Response) -> None:
+    for name, value in (
+        ("Set-Cookie", "session=SENTINEL"),
+        ("Set-Cookie", "csrf=SENTINEL"),
+        ("Authorization", "Bearer SENTINEL"),
+        ("X_API_Authorization", "Bearer SENTINEL"),
+        ("Cookie", "session=SENTINEL"),
+        ("Access-Token", "SENTINEL"),
+        ("refresh_token", "SENTINEL"),
+        ("Id-Token", "SENTINEL"),
+        ("Set-Cookie-Count", "2"),
+        ("X-Has-Cookie", "yes"),
+        ("X-Session-Key", "operator-secret"),
+        ("X-Debug-Dump", "operator-secret"),
+    ):
+        response.headers.append(name, value)
+
+
+@router.get("/log-credentials")
+async def log_credentials() -> None:
+    structlog.contextvars.bind_contextvars(set_cookie="session=SENTINEL")
+    fields = {
+        "authorization": "Bearer SENTINEL",
+        "COOKIE": "session=SENTINEL",
+        "x_api_authorization": "Bearer SENTINEL",
+        "headers": httpx2.Headers(
+            [
+                ("Set-Cookie", "session=SENTINEL"),
+                ("Set-Cookie", "csrf=SENTINEL"),
+                ("X-API-Authorization", "Bearer SENTINEL"),
+                ("Content-Type", "application/json"),
+            ]
+        ),
+        "responses": [
+            {
+                "body": {
+                    "access_token": {"value": "SENTINEL"},
+                    "Refresh-Token": "SENTINEL",
+                    "id_token": "SENTINEL",
+                    "access_token_expires_in": 28800,
+                    "detail": "no authorization header",
+                }
+            }
+        ],
+        # Headers as name and value pairs, as httpx2 and ASGI list them.
+        "pairs": [("Authorization", "Bearer SENTINEL"), ("Accept", "text/html")],
+        "raw": [(b"cookie", b"session=SENTINEL"), (b"host", b"app.test")],
+    }
+    log.bind(Id_Token="SENTINEL").info("token refused", **fields)
+    logging.getLogger("library").info("token refused", extra=fields)
+
+
+@router.get("/log-byte-names")
+async def log_byte_names() -> None:
+    fields = {
+        "entry_id": 3,
+        # Headers as `dict` makes them from ASGI's list, with names and values of bytes.
+        "headers": {
+            b"host": b"app.test",
+            b"cookie": b"session=SENTINEL",
+            b"authorization": b"Bearer SENTINEL",
+        },
+        "responses": [
+            {
+                b"Set-Cookie": b"session=SENTINEL",
+                b"X-API-Authorization": b"Bearer SENTINEL",
+            }
+        ],
+    }
+    log.info("headers read", **fields)
+    logging.getLogger("library").info("headers read", extra=fields)
+
+
+@router.get("/log-mapping-event")
+async def log_mapping_event() -> None:
+    log.info(
+        {
+            "probe": "event mapping",
+            "access_token": "SENTINEL",
+            "responses": [{"Set-Cookie": "session=SENTINEL", "status": 200}],
+        }
+    )
 
 
 @router.get("/log")

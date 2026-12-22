@@ -65,6 +65,7 @@ def test_a_read_session_does_not_wait_for_a_writer(client, settings):
             "items": [],
             "fetched_at": None,
             "stale": False,
+            "note": None,
         }
         assert time.monotonic() - started < 1
     finally:

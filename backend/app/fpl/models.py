@@ -21,7 +21,9 @@ class LeagueType(StrEnum):
 
 
 class SquadSource(StrEnum):
+    # The signed-in `my-team`.
     MY_TEAM = "my_team"
+    # The public picks, without free transfers, chip inventory or pick prices.
     PUBLIC = "public"
 
 
@@ -88,13 +90,12 @@ class SquadSnapshot(Base):
     entry_id: Mapped[int] = mapped_column(index=True)
     gameweek_id: Mapped[int] = mapped_column(ForeignKey("gameweek.id"))
     fetched_at: Mapped[datetime]
-    # Tenths of a million. A public squad has no bank or free transfers, and free
-    # transfers can be unknown on a signed-in one too.
+    # Tenths of a million.
     bank: Mapped[int | None]
+    # Can be unknown on a signed-in squad too.
     free_transfers: Mapped[int | None]
     active_chip: Mapped[Chip | None] = mapped_column(enum_type(Chip, "active_chip"))
     # Per pick: element, slot, purchase_price, selling_price, is_captain, is_vice_captain.
-    # A public squad's picks have no purchase or selling price.
     picks: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
     pre_fh_picks: Mapped[list[dict[str, Any]] | None] = mapped_column(
         JSON(none_as_null=True)

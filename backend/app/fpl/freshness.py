@@ -1,4 +1,10 @@
+from collections.abc import Iterable, Sequence
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from typing import Literal, Protocol
+
+# How long before a deadline, and until it, the shorter TTL applies.
+DEADLINE_WINDOW = timedelta(hours=2)
 
 
 class Collection(StrEnum):
@@ -12,3 +18,45 @@ class Collection(StrEnum):
     MY_TEAM = "my-team"
     LEAGUE_STANDINGS = "league-standings"
     RIVAL_CHIPS = "rival-chips"
+
+
+def current_time() -> datetime:
+    return datetime.now(UTC)
+
+
+class HasDeadline(Protocol):
+    deadline_time: datetime
+
+
+CurrentOrNext = Literal["current", "next"]
+
+
+def current_and_next[Gameweek: HasDeadline](
+    gameweeks: Sequence[Gameweek], now: datetime
+) -> list[tuple[CurrentOrNext, Gameweek]]:
+    """The current and the next of `gameweeks` at `now`, chosen by their deadlines.
+
+    The current one is the last whose deadline has come, and the next one the first
+    whose deadline has not. Either is left out if there is none.
+    """
+    ordered = sorted(gameweeks, key=lambda g: g.deadline_time)
+    passed = [g for g in ordered if g.deadline_time <= now]
+    upcoming = [g for g in ordered if g.deadline_time > now]
+    return [("current", g) for g in passed[-1:]] + [("next", g) for g in upcoming[:1]]
+
+
+def is_stale(
+    fetched_at: datetime,
+    now: datetime,
+    deadlines: Iterable[datetime],
+    ttl: timedelta,
+    deadline_ttl: timedelta,
+) -> bool:
+    """Whether data fetched at `fetched_at` has outlived its TTL at `now`.
+
+    The TTL is `deadline_ttl` from `DEADLINE_WINDOW` before one of `deadlines` until
+    it, and `ttl` otherwise.
+    """
+    if any(now <= deadline <= now + DEADLINE_WINDOW for deadline in deadlines):
+        ttl = deadline_ttl
+    return now - fetched_at > ttl
