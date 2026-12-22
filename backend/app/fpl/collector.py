@@ -142,27 +142,34 @@ class LivePointsCollector(_FplCollector):
     _collection = Collection.LIVE_POINTS
 
     async def collect(self, now: datetime) -> None:
-        gameweek = await run_in_threadpool(self._current_gameweek, now)
+        gameweek, player_ids = await run_in_threadpool(self._read_stored, now)
         if gameweek is None:
             return
         await self._collect_from(
             LIVE_URL.format(gameweek_id=gameweek.id),
-            partial(self._rows, gameweek.id),
+            partial(self._rows, gameweek.id, player_ids),
             now,
         )
 
-    def _rows(self, gameweek_id: int, data: dict[str, Any]) -> Iterator[Base]:
+    def _rows(
+        self, gameweek_id: int, player_ids: set[int], data: dict[str, Any]
+    ) -> Iterator[Base]:
         for element in data["elements"]:
-            yield PlayerPoints(
-                player_id=element["id"],
-                gameweek_id=gameweek_id,
-                total_points=element["stats"]["total_points"],
-            )
+            # FPL can list a player before `bootstrap-static/` has been collected
+            # with him: his points wait until he is stored.
+            if element["id"] in player_ids:
+                yield PlayerPoints(
+                    player_id=element["id"],
+                    gameweek_id=gameweek_id,
+                    total_points=element["stats"]["total_points"],
+                )
 
-    def _current_gameweek(self, now: datetime) -> Gameweek | None:
+    def _read_stored(self, now: datetime) -> tuple[Gameweek | None, set[int]]:
+        """The current gameweek at `now`, and the IDs of the stored players."""
         with self._session_factory() as session:
             gameweeks = session.scalars(select(Gameweek)).all()
-        return dict(current_and_next(gameweeks, now)).get("current")
+            player_ids = set(session.scalars(select(Player.id)))
+        return dict(current_and_next(gameweeks, now)).get("current"), player_ids
 
 
 class SetPieceNotesCollector(_FplCollector):
