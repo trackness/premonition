@@ -691,3 +691,12 @@ def test_selecting_a_listed_league_makes_it_the_only_selected_one(app, session_f
 
     path = app.openapi()["paths"]["/api/fpl/leagues/{league_id}/selected"]
     assert "404" in path["put"]["responses"]
+
+
+def test_a_league_id_beyond_what_the_database_can_hold_is_not_listed(app):
+    # An unhandled exception is then answered, as a server does it.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.put(f"/api/fpl/leagues/{2**63}/selected")
+
+    assert response.status_code == 404
+    assert response.headers["content-type"] == "application/problem+json"
