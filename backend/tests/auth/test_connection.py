@@ -6,6 +6,8 @@ from fastapi.testclient import TestClient
 
 from app.auth.models import FplCredential
 from app.auth.vault import Vault
+from app.fpl.freshness import current_time
+from app.fpl.models import League, LeagueType
 from tests.auth.test_router import (
     FPL_API,
     KEY,
@@ -181,3 +183,47 @@ def test_only_a_stored_sign_in_of_another_entry_refuses_an_import(
     with session_factory() as session:
         credential = session.get_one(FplCredential, 1)
     assert vault.decrypt(credential.access_token) == access_token
+
+
+@pytest.mark.usefixtures("master_key")
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+@pytest.mark.parametrize(
+    "read_only", [False, True], ids=["first-import", "connected-read-only"]
+)
+def test_an_import_stores_the_private_classic_leagues_of_the_entry(
+    app, client, session_factory, offline_fpl, fpl, read_only
+):
+    now = datetime(2026, 12, 24, 8, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: now
+    # Connected by its public ID, with two of its leagues stored and one of them chosen.
+    if read_only:
+        with session_factory.begin() as session:
+            session.add(FplCredential(id=1, entry_id=90000001, updated_at=now))
+            session.add_all(
+                League(
+                    id=league_id,
+                    name="Earlier name",
+                    league_type=LeagueType.CLASSIC,
+                    selected=league_id == 80000003,
+                )
+                for league_id in (80000003, 80000005)
+            )
+    offline_fpl.answer(f"{FPL_API}me/", httpx2.Response(200, json=fpl("me")))
+
+    response = client.post(
+        "/api/auth/import", json=sign_in_payload(made_up_jwt())
+    ).raise_for_status()
+
+    assert response.json()["entry_id"] == 90000001
+    leagues = client.get("/api/fpl/leagues").json()
+    assert leagues["state"] == "ok"
+    assert datetime.fromisoformat(leagues["fetched_at"]) == now
+    # The recorded entry is in public leagues too: these are its private Classic ones.
+    private = {
+        league["id"]: league["name"]
+        for league in fpl("entry-90000001")["leagues"]["classic"]
+        if league["id"] in range(80000001, 80000017)
+    }
+    assert {item["id"]: item["name"] for item in leagues["items"]} == private
+    selected = [item["id"] for item in leagues["items"] if item["selected"]]
+    assert selected == ([80000003] if read_only else [])
