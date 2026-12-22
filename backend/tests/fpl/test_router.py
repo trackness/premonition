@@ -24,6 +24,18 @@ def reversed_read_engine(settings: SettingsDep):
         yield engine
 
 
+class SomeNote:
+    """Equal to any note: text that is not blank."""
+
+    __hash__ = None
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, str) and bool(other.strip())
+
+    def __repr__(self) -> str:
+        return "<some note>"
+
+
 def test_gameweeks_are_empty_before_the_first_sync(client):
     response = client.get("/api/fpl/gameweeks")
     assert response.status_code == 200
@@ -58,6 +70,7 @@ def test_gameweeks_are_not_synced_when_no_collector_has_fetched(
         "items": [],
         "fetched_at": None,
         "stale": False,
+        "note": SomeNote(),
     }
 
 
