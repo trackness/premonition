@@ -318,17 +318,31 @@ def stored_rows(session_factory) -> list[tuple]:
 
 
 @pytest.mark.parametrize(
-    ("stored", "key", "answer", "sends", "warns", "lapses"),
+    ("stored", "key", "answer", "sends", "failure", "lapses"),
     [
-        (None, KEY, None, [0, 0], False, False),
-        ("entry", KEY, None, [0, 0], False, False),
-        ("tokens", None, None, [0, 0], False, False),
-        ("tokens", "b" * 32, None, [0, 0], False, False),
-        ("tokens", KEY, httpx2.ConnectError("refused"), [1, 2], True, False),
-        ("tokens", KEY, httpx2.Response(503, text=ECHO), [1, 2], True, False),
-        ("tokens", KEY, httpx2.Response(200, html=ECHO), [1, 2], True, False),
-        ("tokens", KEY, refused("invalid_request"), [1, 2], True, False),
-        ("tokens", KEY, refused("invalid_grant"), [1, 1], False, True),
+        (None, KEY, None, [0, 0], None, False),
+        ("entry", KEY, None, [0, 0], None, False),
+        ("tokens", None, None, [0, 0], None, False),
+        ("tokens", "b" * 32, None, [0, 0], None, False),
+        ("tokens", KEY, httpx2.ConnectError("refused"), [1, 2], "ConnectError", False),
+        (
+            "tokens",
+            KEY,
+            httpx2.Response(503, text=ECHO),
+            [1, 2],
+            "FplGameUpdating",
+            False,
+        ),
+        (
+            "tokens",
+            KEY,
+            httpx2.Response(200, html=ECHO),
+            [1, 2],
+            "FplGameUpdating",
+            False,
+        ),
+        ("tokens", KEY, refused("invalid_request"), [1, 2], "DecodingError", False),
+        ("tokens", KEY, refused("invalid_grant"), [1, 1], None, True),
     ],
     ids=[
         "no-row",
@@ -352,7 +366,7 @@ def test_the_refresh_job_copes_with_having_no_sign_in_and_with_a_refresh_that_fa
     key,
     answer,
     sends,
-    warns,
+    failure,
     lapses,
 ):
     # Read when the application starts.
@@ -404,8 +418,13 @@ def test_the_refresh_job_copes_with_having_no_sign_in_and_with_a_refresh_that_fa
             records, seen = logs()[seen:], len(logs())
             levels = {record["level"] for record in records}
             assert levels & {"warning", "error", "critical"} == (
-                {"warning"} if warns else set()
+                {"warning"} if failure else set()
             )
+            warnings = [record for record in records if record["level"] == "warning"]
+            for warning in warnings:
+                assert warning["event"] == "sign-in refresh failed"
+                # Which failure it was, wherever the record puts it.
+                assert failure in str(warning)
 
     assert "leaked-" not in str(logs())
     if lapses:
