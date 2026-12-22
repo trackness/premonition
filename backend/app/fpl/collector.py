@@ -12,7 +12,6 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.auth.keep_alive import NotSignedIn, SignInExpired, get_access_token
-from app.auth.models import FplCredential
 from app.auth.vault import Vault, VaultUnavailable
 from app.db import Base
 from app.domain.rules.season_2026_27 import (
@@ -23,7 +22,12 @@ from app.domain.rules.season_2026_27 import (
 )
 from app.fpl.client import FplClient
 from app.fpl.freshness import Collection, CurrentOrNext, current_and_next
-from app.fpl.leagues import ENTRY_URL, mark_collected, selected_league_id
+from app.fpl.leagues import (
+    ENTRY_URL,
+    connected_entry_id,
+    mark_collected,
+    selected_league_id,
+)
 from app.fpl.models import (
     Fixture,
     Gameweek,
@@ -56,10 +60,6 @@ class SignalCollector(Protocol):
 
         It is recorded as expiring at `expires_at`, or never if that is `None`.
         """
-
-
-def _connected_entry_id(session: Session) -> int | None:
-    return session.scalar(select(FplCredential.entry_id))
 
 
 class _FplCollector:
@@ -412,13 +412,13 @@ class MyTeamCollector(_FplCollector):
     ) -> tuple[int | None, dict[CurrentOrNext, Gameweek]]:
         """The connected entry, and the current and next gameweeks at `now`."""
         with self._session_factory() as session:
-            entry_id = _connected_entry_id(session)
+            entry_id = connected_entry_id(session)
             return entry_id, stored_current_and_next(session, now)
 
     def _store(self, squad: SquadSnapshot, expires_at: datetime | None) -> None:
         with self._session_factory.begin() as session:
             # The entry can be disconnected or replaced while FPL answers.
-            if _connected_entry_id(session) != squad.entry_id:
+            if connected_entry_id(session) != squad.entry_id:
                 return
             if squad.pre_fh_picks is not None:
                 squad.pre_fh_picks = _with_prices_paid(
@@ -477,7 +477,7 @@ class LeagueStandingsCollector(_FplCollector):
     def _read_selection(self) -> tuple[int | None, int | None]:
         """The selected league and the connected entry."""
         with self._session_factory() as session:
-            return selected_league_id(session), _connected_entry_id(session)
+            return selected_league_id(session), connected_entry_id(session)
 
     def _store(
         self,
@@ -492,7 +492,7 @@ class LeagueStandingsCollector(_FplCollector):
             # answers.
             if (
                 selected_league_id(session) != league_id
-                or _connected_entry_id(session) != entry_id
+                or connected_entry_id(session) != entry_id
             ):
                 return
             of_league = Rival.league_id == league_id

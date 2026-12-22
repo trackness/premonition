@@ -31,6 +31,10 @@ async def fetch_entry_leagues(
     ]
 
 
+def connected_entry_id(session: Session) -> int | None:
+    return session.scalar(select(FplCredential.entry_id))
+
+
 def selected_league_id(session: Session) -> int | None:
     return session.scalar(select(League.id).where(League.selected))
 
@@ -128,18 +132,24 @@ class EntryLeaguesCollector:
 
     async def collect(self, now: datetime, expires_at: datetime | None = None) -> None:
         entry_id = await run_in_threadpool(self._entry_id)
+        if entry_id is None:
+            return
         leagues = await fetch_entry_leagues(self._fpl, entry_id)
-        await run_in_threadpool(self._store, leagues, now, expires_at)
+        await run_in_threadpool(self._store, entry_id, leagues, now, expires_at)
 
     def _entry_id(self) -> int | None:
         with self._session_factory() as session:
-            return session.scalar(select(FplCredential.entry_id))
+            return connected_entry_id(session)
 
     def _store(
         self,
+        entry_id: int,
         leagues: list[dict[str, Any]],
         now: datetime,
         expires_at: datetime | None,
     ) -> None:
         with self._session_factory.begin() as session:
+            # The entry can be disconnected or replaced while FPL answers.
+            if connected_entry_id(session) != entry_id:
+                return
             store_entry_leagues(session, leagues, now, expires_at)
