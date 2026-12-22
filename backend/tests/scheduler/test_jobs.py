@@ -74,10 +74,15 @@ def test_public_fpl_data_is_collected_from_a_minute_after_the_start_and_after_30
         (scheduler,) = schedulers
         jobs = scheduler.get_jobs()
         minute = timedelta(minutes=1)
+        # A job set to a time of day may be due at any moment, and is held back here.
+        frequent = [job for job in jobs if interval(job) < timedelta(hours=1)]
+        for job in jobs:
+            if job not in frequent:
+                job.pause()
         # Nothing runs at the start: the first run is a minute later.
         assert submitted == []
-        assert all(job.next_run_time >= before + minute for job in jobs)
-        due = [job for job in jobs if job.next_run_time <= after + minute]
+        assert all(job.next_run_time >= before + minute for job in frequent)
+        due = [job for job in frequent if job.next_run_time <= after + minute]
         assert due
         for job in due:
             first = job.next_run_time
@@ -127,6 +132,29 @@ def test_public_fpl_data_is_collected_from_a_minute_after_the_start_and_after_30
             "fixtures/"
         ]
 
+        # 09:01 UK on the morning after the last match of gameweek 16: what has just
+        # been collected is collected once more.
+        lockdown = datetime(2026, 12, 22, 9, 1, tzinfo=UTC)
+        finished_fixtures = fpl("fixtures")
+        for fixture in finished_fixtures:
+            if fixture["event"] == 16:
+                fixture.update(started=True, finished_provisional=True)
+        offline_fpl.answer(
+            FPL_API + "fixtures/", httpx2.Response(200, json=finished_fixtures)
+        )
+        assert check_at(lockdown) == ["bootstrap-static/", "fixtures/"]
+        for job in jobs:
+            if job.trigger.get_next_fire_time(None, lockdown) == lockdown:
+                job.modify(next_run_time=datetime.now(UTC))
+                assert finished.get(timeout=10).exception is None
+        assert newly_requested() == ["bootstrap-static/", "fixtures/"]
+
+
+def interval(job: Job) -> timedelta:
+    """The time from the next run of `job` to the one after it."""
+    first = job.next_run_time
+    return job.trigger.get_next_fire_time(first, first) - first
+
 
 @contextmanager
 def running(app: FastAPI) -> Generator[Callable[[], None]]:
@@ -142,10 +170,14 @@ def running(app: FastAPI) -> Generator[Callable[[], None]]:
 
     app.dependency_overrides[get_scheduler] = kept_scheduler
     with TestClient(app):
-        soon = datetime.now(UTC) + timedelta(minutes=1)
         (scheduler,) = schedulers
-        due = [job for job in scheduler.get_jobs() if job.next_run_time <= soon]
+        jobs = scheduler.get_jobs()
+        # Chosen by how often they run, so that the time of day changes nothing.
+        due = [job for job in jobs if interval(job) <= timedelta(minutes=1)]
         assert due
+        for job in jobs:
+            if job not in due:
+                job.pause()
 
         def run() -> None:
             for job in due:
@@ -252,10 +284,6 @@ def running_five_minute_jobs(app: FastAPI) -> Generator[Callable[[], None]]:
         scheduler.add_listener(finished.put, EVENT_JOB_EXECUTED | EVENT_JOB_ERROR)
         schedulers.append(scheduler)
         return scheduler
-
-    def interval(job: Job) -> timedelta:
-        first = job.next_run_time
-        return job.trigger.get_next_fire_time(first, first) - first
 
     app.dependency_overrides[get_scheduler] = kept_scheduler
     before = datetime.now(UTC)
