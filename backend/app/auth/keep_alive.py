@@ -1,9 +1,11 @@
-from collections.abc import Generator
+import asyncio
+from collections.abc import AsyncIterator, Generator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
-from typing import cast
+from typing import Annotated, Literal, cast
 
 import httpx2
+from fastapi import Depends
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy.orm import Session, sessionmaker
@@ -18,6 +20,19 @@ DUE_BEFORE_EXPIRY = timedelta(minutes=10)
 
 class SignInExpired(Exception):
     """The stored sign-in has lapsed: the refresh token is no longer accepted."""
+
+
+class NotSignedIn(Exception):
+    """No sign-in is stored."""
+
+
+SignInStatus = Literal["NOT_SIGNED_IN", "SIGNED_IN", "EXPIRED"]
+
+
+def sign_in_status(credential: FplCredential) -> SignInStatus:
+    if credential.lapsed_at:
+        return "EXPIRED"
+    return "SIGNED_IN" if credential.access_token else "NOT_SIGNED_IN"
 
 
 class TokenEndpointBody(BaseModel):
@@ -61,24 +76,60 @@ def _updating_credential(
         credential.updated_at = now
 
 
-async def refresh_if_due(
+async def get_refresh_lock() -> AsyncIterator[asyncio.Lock]:
+    yield asyncio.Lock()
+
+
+# A refresh token is good for one use, so whatever redeems or replaces it holds this.
+RefreshLockDep = Annotated[asyncio.Lock, Depends(get_refresh_lock, scope="lifespan")]
+
+
+def _is_due(credential: FplCredential, now: datetime) -> bool:
+    # A connected credential has its tokens, their expiry and where to renew them.
+    return now >= cast(datetime, credential.expires_at) - DUE_BEFORE_EXPIRY
+
+
+async def get_access_token(
+    fpl: FplClient,
+    session_factory: sessionmaker[Session],
+    vault: Vault,
+    lock: asyncio.Lock,
+    now: datetime,
+) -> str:
+    """A valid access token, refreshed first if it is due.
+
+    Raises `NotSignedIn`, `SignInExpired` or `VaultUnavailable` if there is none.
+    """
+
+    def read() -> FplCredential:
+        with session_factory.begin() as session:
+            # An empty one stands for none stored.
+            credential = session.get(FplCredential, 1) or FplCredential()
+        match sign_in_status(credential):
+            case "NOT_SIGNED_IN":
+                raise NotSignedIn
+            case "EXPIRED":
+                raise SignInExpired
+        return credential
+
+    credential = await run_in_threadpool(read)
+    if _is_due(credential, now):
+        async with lock:
+            # Another refresh may have finished while this one waited.
+            credential = await run_in_threadpool(read)
+            if _is_due(credential, now):
+                return await _redeem(fpl, session_factory, vault, now, credential)
+    return vault.decrypt(cast(bytes, credential.access_token))
+
+
+async def _redeem(
     fpl: FplClient,
     session_factory: sessionmaker[Session],
     vault: Vault,
     now: datetime,
-) -> datetime:
-    """Rotate the stored tokens if the access token is due, and return its expiry."""
-
-    def read() -> FplCredential:
-        with session_factory.begin() as session:
-            return session.get_one(FplCredential, 1)
-
-    credential = await run_in_threadpool(read)
-    # A connected credential has its tokens, their expiry and where to renew them.
-    expires_at = cast(datetime, credential.expires_at)
-    if now < expires_at - DUE_BEFORE_EXPIRY:
-        return expires_at
-
+    credential: FplCredential,
+) -> str:
+    """Redeem the refresh token, store the outcome and return the new access token."""
     response = await fpl.request(
         "POST",
         f"{credential.oidc_authority}/token",
@@ -107,4 +158,4 @@ async def refresh_if_due(
             stored.expires_at = new_expires_at
 
     await run_in_threadpool(store)
-    return new_expires_at
+    return answer.access_token

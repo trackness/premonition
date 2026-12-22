@@ -1,10 +1,15 @@
-from typing import Literal
-
 from fastapi import APIRouter, HTTPException
-from pydantic import AwareDatetime, BaseModel
+from fastapi.concurrency import run_in_threadpool
+from pydantic import AwareDatetime, BaseModel, ConfigDict
 from sqlalchemy import select
 
-from app.auth.keep_alive import SignInExpired, refresh_if_due
+from app.auth.keep_alive import (
+    RefreshLockDep,
+    SignInExpired,
+    SignInStatus,
+    get_access_token,
+    sign_in_status,
+)
 from app.auth.models import FplCredential, VaultKey
 from app.auth.vault import VaultDep, VaultStatus
 from app.db import ReadSessionDep, SessionFactoryDep
@@ -19,7 +24,7 @@ class AuthStatus(BaseModel):
     vault_status: VaultStatus
     key_fingerprint: str | None
     entry_id: int | None
-    sign_in_status: Literal["NOT_SIGNED_IN", "SIGNED_IN", "EXPIRED"]
+    sign_in_status: SignInStatus
     lapsed_at: AwareDatetime | None
 
 
@@ -32,16 +37,14 @@ def auth_status(vault: VaultDep, session: ReadSessionDep) -> AuthStatus:
         # The stored one: on a mismatch it names the key the data is encrypted under.
         key_fingerprint=session.scalar(select(VaultKey.key_fingerprint)),
         entry_id=credential.entry_id,
-        sign_in_status="EXPIRED"
-        if credential.lapsed_at
-        else "SIGNED_IN"
-        if credential.access_token
-        else "NOT_SIGNED_IN",
+        sign_in_status=sign_in_status(credential),
         lapsed_at=credential.lapsed_at,
     )
 
 
 class Refreshed(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     expires_at: AwareDatetime
 
 
@@ -50,12 +53,18 @@ async def refresh_tokens(
     fpl: FplClientDep,
     session_factory: SessionFactoryDep,
     vault: VaultDep,
+    lock: RefreshLockDep,
     now: NowDep,
 ) -> Refreshed:
     if vault.status is not VaultStatus.READY:
         raise HTTPException(503)
     try:
-        expires_at = await refresh_if_due(fpl, session_factory, vault, now)
+        await get_access_token(fpl, session_factory, vault, lock, now)
     except SignInExpired:
         raise HTTPException(409, "SIGN_IN_EXPIRED") from None
-    return Refreshed(expires_at=expires_at)
+
+    def read() -> Refreshed:
+        with session_factory.begin() as session:
+            return Refreshed.model_validate(session.get_one(FplCredential, 1))
+
+    return await run_in_threadpool(read)
