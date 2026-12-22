@@ -18,6 +18,11 @@ class CollectorSnapshotOut(BaseModel):
     detail: str | None
 
 
+@router.post("")
+def sync_now() -> list[CollectorSnapshotOut]:
+    return []
+
+
 @router.get("/collectors")
 def list_collector_snapshots(session: ReadSessionDep) -> list[CollectorSnapshotOut]:
     return [
