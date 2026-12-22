@@ -22,7 +22,7 @@ from app.sync.models import CollectorSnapshot, CollectorStatus
 
 BOOTSTRAP_STATIC_URL = "https://fantasy.premierleague.com/api/bootstrap-static/"
 FIXTURES_URL = "https://fantasy.premierleague.com/api/fixtures/"
-LIVE_URL = "https://fantasy.premierleague.com/api/event/{}/live/"
+LIVE_URL = "https://fantasy.premierleague.com/api/event/{gameweek_id}/live/"
 SET_PIECE_NOTES_URL = "https://fantasy.premierleague.com/api/team/set-piece-notes/"
 
 
@@ -146,7 +146,9 @@ class LivePointsCollector(_FplCollector):
         if gameweek is None:
             return
         await self._collect_from(
-            LIVE_URL.format(gameweek.id), partial(self._rows, gameweek.id), now
+            LIVE_URL.format(gameweek_id=gameweek.id),
+            partial(self._rows, gameweek.id),
+            now,
         )
 
     def _rows(self, gameweek_id: int, data: dict[str, Any]) -> Iterator[Base]:
