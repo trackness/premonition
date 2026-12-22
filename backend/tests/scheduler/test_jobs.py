@@ -180,3 +180,33 @@ def test_without_an_override_each_run_judges_the_age_of_the_data_by_the_present_
             with session_factory() as session:
                 snapshot = session.get_one(CollectorSnapshot, "bootstrap-static")
                 assert before <= snapshot.fetched_at <= after
+
+
+def test_a_sync_clears_the_earlier_failure_and_says_when_the_data_expires(
+    app, session_factory
+):
+    synced_at = datetime(2026, 9, 1, 12, tzinfo=UTC)
+    app.dependency_overrides[get_clock] = lambda: lambda: synced_at
+    with session_factory.begin() as session:
+        for name in ("bootstrap-static", "fixtures"):
+            session.add(
+                CollectorSnapshot(
+                    name=name,
+                    fetched_at=synced_at - timedelta(hours=1),
+                    expires_at=synced_at - timedelta(minutes=30),
+                    status=CollectorStatus.FAILED,
+                    detail="refused",
+                )
+            )
+
+    with running(app) as run:
+        run()
+
+    with TestClient(app) as client:
+        listed = {
+            row["name"]: (row["status"], row["detail"], row["expires_at"])
+            for row in client.get("/api/sync/collectors").json()
+        }
+    synced = ("ok", None, "2026-09-01T12:30:00Z")
+    assert listed["bootstrap-static"] == synced
+    assert listed["fixtures"] == synced
