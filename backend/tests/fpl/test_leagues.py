@@ -31,6 +31,20 @@ async def collect_entry_leagues(
     await collector.collect(now)
 
 
+@router.post("/test/collect/entry-leagues/refused")
+async def collect_refused_entry_leagues(
+    fpl: FplClientDep,
+    session_factory: SessionFactoryDep,
+    now: Annotated[datetime, Depends(current_time)],
+) -> int | None:
+    """The status a caller reads from the failure of a collection, if it fails."""
+    try:
+        await EntryLeaguesCollector(fpl, session_factory).collect(now)
+    except httpx2.HTTPStatusError as error:
+        return error.response.status_code
+    return None
+
+
 def test_the_leagues_are_the_private_classic_leagues_of_the_connected_entry(
     app, offline_fpl, fpl, session_factory
 ):
@@ -564,3 +578,36 @@ def test_leaving_the_selected_league_clears_the_selection_and_names_it_until_a_c
         assert choose(80_000_003) == (False, [80_000_003], None, other_rows)
         # The selected one is left and none remains.
         assert collect() == (False, [], names[80_000_003], other_rows)
+
+
+def test_an_answer_of_fpl_that_refuses_the_entry_fails_the_collection_with_its_status(
+    app, offline_fpl, fpl, session_factory
+):
+    offline_fpl.answer(
+        ENTRY_URL,
+        httpx2.Response(200, json=fpl("entry-90000001")),
+        httpx2.Response(404, json={"detail": "No Entry matches the given query."}),
+        httpx2.Response(503),
+    )
+    with session_factory.begin() as session:
+        session.add(
+            FplCredential(
+                id=1,
+                entry_id=90_000_001,
+                updated_at=datetime(2026, 12, 20, 9, 0, tzinfo=UTC),
+            )
+        )
+    now = datetime(2026, 12, 24, 9, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: now
+    app.include_router(router)
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        client.post("/test/collect/entry-leagues").raise_for_status()
+        client.put("/api/fpl/leagues/80000002/selected").raise_for_status()
+        stored = client.get("/api/fpl/leagues").json()
+
+        now = datetime(2026, 12, 24, 9, 1, tzinfo=UTC)
+        for status in (404, 503):
+            response = client.post("/test/collect/entry-leagues/refused")
+            assert response.json() == status
+            assert client.get("/api/fpl/leagues").json() == stored
