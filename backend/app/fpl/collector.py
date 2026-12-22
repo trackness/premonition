@@ -22,7 +22,7 @@ from app.sync.models import CollectorSnapshot, CollectorStatus
 
 BOOTSTRAP_STATIC_URL = "https://fantasy.premierleague.com/api/bootstrap-static/"
 FIXTURES_URL = "https://fantasy.premierleague.com/api/fixtures/"
-LIVE_URL = "https://fantasy.premierleague.com/api/event/{}/live/"
+LIVE_URL = "https://fantasy.premierleague.com/api/event/{gameweek_id}/live/"
 SET_PIECE_NOTES_URL = "https://fantasy.premierleague.com/api/team/set-piece-notes/"
 
 
@@ -37,8 +37,9 @@ class _FplCollector:
     A collector names the collection it marks in `_collection`, and its `collect` calls
     `_collect_from` with the URL to read and what makes rows of the decoded answer.
     Each row is merged: it updates the stored row with its primary key, or is added.
-    A collector whose rows cannot be updated that way also overrides
-    `_delete_replaced`, which runs first, in the same transaction.
+    Stored rows that the answer no longer has are kept. A collector whose rows have no
+    key of FPL's, or must go when FPL drops them, also overrides `_delete_replaced`,
+    which runs first, in the same transaction.
     """
 
     _collection: ClassVar[Collection]
@@ -50,6 +51,10 @@ class _FplCollector:
     async def _collect_from(
         self, url: str, rows: Callable[[Any], Iterator[Base]], now: datetime
     ) -> None:
+        """Read `url` and store the `rows` of its answer as collected at `now`.
+
+        Any failure is raised, and leaves what is stored as it was.
+        """
         response = await self._fpl.get_with_retries(url)
         response.raise_for_status()
         await run_in_threadpool(self._store, rows(response.json()), now)
@@ -137,25 +142,34 @@ class LivePointsCollector(_FplCollector):
     _collection = Collection.LIVE_POINTS
 
     async def collect(self, now: datetime) -> None:
-        gameweek = await run_in_threadpool(self._current_gameweek, now)
+        gameweek, player_ids = await run_in_threadpool(self._read_stored, now)
         if gameweek is None:
             return
         await self._collect_from(
-            LIVE_URL.format(gameweek.id), partial(self._rows, gameweek.id), now
+            LIVE_URL.format(gameweek_id=gameweek.id),
+            partial(self._rows, gameweek.id, player_ids),
+            now,
         )
 
-    def _rows(self, gameweek_id: int, data: dict[str, Any]) -> Iterator[Base]:
+    def _rows(
+        self, gameweek_id: int, player_ids: set[int], data: dict[str, Any]
+    ) -> Iterator[Base]:
         for element in data["elements"]:
-            yield PlayerPoints(
-                player_id=element["id"],
-                gameweek_id=gameweek_id,
-                total_points=element["stats"]["total_points"],
-            )
+            # FPL can list a player before `bootstrap-static/` has been collected
+            # with him: his points wait until he is stored.
+            if element["id"] in player_ids:
+                yield PlayerPoints(
+                    player_id=element["id"],
+                    gameweek_id=gameweek_id,
+                    total_points=element["stats"]["total_points"],
+                )
 
-    def _current_gameweek(self, now: datetime) -> Gameweek | None:
+    def _read_stored(self, now: datetime) -> tuple[Gameweek | None, set[int]]:
+        """The current gameweek at `now`, and the IDs of the stored players."""
         with self._session_factory() as session:
             gameweeks = session.scalars(select(Gameweek)).all()
-        return dict(current_and_next(gameweeks, now)).get("current")
+            player_ids = set(session.scalars(select(Player.id)))
+        return dict(current_and_next(gameweeks, now)).get("current"), player_ids
 
 
 class SetPieceNotesCollector(_FplCollector):
