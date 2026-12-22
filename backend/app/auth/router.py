@@ -25,19 +25,19 @@ class AuthStatus(BaseModel):
 
 @router.get("/status")
 def auth_status(vault: VaultDep, session: ReadSessionDep) -> AuthStatus:
-    access_token = session.scalar(select(FplCredential.access_token))
-    lapsed_at = session.scalar(select(FplCredential.lapsed_at))
+    # An empty one stands for none stored.
+    credential = session.get(FplCredential, 1) or FplCredential()
     return AuthStatus(
         vault_status=vault.status,
         # The stored one: on a mismatch it names the key the data is encrypted under.
         key_fingerprint=session.scalar(select(VaultKey.key_fingerprint)),
-        entry_id=session.scalar(select(FplCredential.entry_id)),
+        entry_id=credential.entry_id,
         sign_in_status="EXPIRED"
-        if lapsed_at
+        if credential.lapsed_at
         else "SIGNED_IN"
-        if access_token
+        if credential.access_token
         else "NOT_SIGNED_IN",
-        lapsed_at=lapsed_at,
+        lapsed_at=credential.lapsed_at,
     )
 
 
