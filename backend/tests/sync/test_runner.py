@@ -9,7 +9,7 @@ from apscheduler.events import EVENT_JOB_ERROR, EVENT_JOB_EXECUTED
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.fpl.models import Fixture, Gameweek, Player, PlayerPoints, SetPieceNote
 from app.scheduler.jobs import get_clock
@@ -467,3 +467,308 @@ def test_only_a_match_of_the_current_gameweek_with_a_kickoff_time_is_in_play(
             assert session.get_one(Fixture, last_match).kickoff_time is None
             assert not session.get_one(Fixture, earlier_match).finished_provisional
             assert session.get_one(Fixture, next_match).kickoff_time < later
+
+
+def test_with_no_match_in_play_live_points_are_collected_every_30_minutes_until_final(
+    app, session_factory, offline_fpl, fpl
+):
+    # In gameweek 16, before its last match, which the fixtures never call over.
+    collected_at = datetime(2026, 12, 21, 12, tzinfo=UTC)
+    ttl = timedelta(minutes=30)
+    moment = timedelta(microseconds=1)
+    now = collected_at
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+
+    def live_requests_at(time: datetime, run: Callable[..., None]) -> int:
+        nonlocal now
+        now = time
+        offline_fpl.requests.clear()
+        run()
+        return sum(str(r.url).endswith("/live/") for r in offline_fpl.requests)
+
+    def live_row() -> tuple[str, datetime | None, datetime | None]:
+        with session_factory() as session:
+            row = session.get_one(CollectorSnapshot, "live-points")
+            return row.status, row.fetched_at, row.expires_at
+
+    with running(app) as run:
+        assert live_requests_at(collected_at, run) == 1
+        assert live_requests_at(collected_at + ttl, run) == 0
+        later = collected_at + ttl + moment
+        assert live_requests_at(later, run) == 1
+        assert live_row() == ("ok", later, later + ttl)
+
+        # The next day FPL has checked the gameweek's data and corrected a score,
+        # and the points held are a minute old.
+        finalized_at = datetime(2026, 12, 22, 9, tzinfo=UTC)
+        bootstrap = fpl("bootstrap-static")
+        for event in bootstrap["events"]:
+            if event["id"] == 16:
+                event.update(finished=True, data_checked=True)
+        live = fpl("event-16-live")
+        corrected = live["elements"][0]
+        corrected["stats"]["total_points"] += 1
+        for path, data in (
+            ("bootstrap-static/", bootstrap),
+            ("event/16/live/", live),
+        ):
+            offline_fpl.answer(FPL_API + path, httpx2.Response(200, json=data))
+        with session_factory.begin() as session:
+            session.get_one(CollectorSnapshot, "live-points").fetched_at = (
+                finalized_at - timedelta(minutes=1)
+            )
+
+        assert live_requests_at(finalized_at, run) == 1
+        assert live_row() == ("ok", finalized_at, None)
+        with session_factory() as session:
+            points = session.get_one(PlayerPoints, (corrected["id"], 16))
+            assert points.total_points == corrected["stats"]["total_points"]
+
+        # Past both TTLs, with the last match's kickoff passed.
+        for later in (
+            finalized_at + timedelta(minutes=2) + moment,
+            finalized_at + ttl + moment,
+            finalized_at + timedelta(days=1),
+        ):
+            assert live_requests_at(later, run) == 0
+
+    with running(app) as run:
+        assert live_requests_at(finalized_at + timedelta(days=2), run) == 0
+
+
+@pytest.mark.parametrize(
+    "collected_before",
+    [
+        pytest.param(True, id="after-an-earlier-collection"),
+        pytest.param(False, id="first-start-after-the-gameweek-is-final"),
+    ],
+)
+def test_the_final_live_points_are_tried_at_each_check_until_a_collection_succeeds(
+    app, session_factory, offline_fpl, fpl, collected_before
+):
+    # The next day, when FPL has checked the data of gameweek 16.
+    finalized_at = datetime(2026, 12, 22, 9, tzinfo=UTC)
+    minute = timedelta(minutes=1)
+    now = finalized_at
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+    bootstrap = fpl("bootstrap-static")
+    live_url = FPL_API + "event/16/live/"
+
+    def fpl_has_checked_the_gameweek() -> None:
+        for event in bootstrap["events"]:
+            if event["id"] == 16:
+                event.update(finished=True, data_checked=True)
+        offline_fpl.answer(
+            FPL_API + "bootstrap-static/", httpx2.Response(200, json=bootstrap)
+        )
+        offline_fpl.answer(live_url, httpx2.ConnectError("[Errno 111] refused"))
+
+    def live_requested_at(time: datetime, run: Callable[..., None]) -> bool:
+        nonlocal now
+        now = time
+        offline_fpl.requests.clear()
+        run()
+        return any(str(r.url) == live_url for r in offline_fpl.requests)
+
+    def live_row() -> tuple[str, datetime | None, datetime | None]:
+        with session_factory() as session:
+            row = session.get_one(CollectorSnapshot, "live-points")
+            return row.status, row.fetched_at, row.expires_at
+
+    if collected_before:
+        with running(app) as run:
+            assert live_requested_at(finalized_at - timedelta(days=1), run)
+        # A minute old when the gameweek is first seen checked.
+        with session_factory.begin() as session:
+            session.get_one(CollectorSnapshot, "live-points").fetched_at = (
+                finalized_at - minute
+            )
+    fpl_has_checked_the_gameweek()
+
+    with running(app) as run:
+        assert live_requested_at(finalized_at, run)
+        assert live_row()[0] == "failed"
+        assert live_requested_at(finalized_at + minute, run)
+
+    # After a restart, with FPL still failing and then answering again.
+    with running(app) as run:
+        assert live_requested_at(finalized_at + 2 * minute, run)
+        live = fpl("event-16-live")
+        corrected = live["elements"][0]
+        corrected["stats"]["total_points"] += 1
+        offline_fpl.answer(live_url, httpx2.Response(200, json=live))
+        succeeded_at = finalized_at + 3 * minute
+        assert live_requested_at(succeeded_at, run)
+        assert live_row() == ("ok", succeeded_at, None)
+        with session_factory() as session:
+            points = session.get_one(PlayerPoints, (corrected["id"], 16))
+            assert points.total_points == corrected["stats"]["total_points"]
+        assert not live_requested_at(succeeded_at + timedelta(hours=1), run)
+
+    with running(app) as run:
+        assert not live_requested_at(succeeded_at + timedelta(days=1), run)
+
+
+@pytest.mark.parametrize("previous_is_final", [True, False], ids=["final", "young"])
+@pytest.mark.parametrize(
+    "new_is_final", [False, True], ids=["at-its-deadline", "final-after-an-outage"]
+)
+def test_the_live_points_of_a_new_current_gameweek_are_due_at_once(
+    app, session_factory, offline_fpl, fpl, previous_is_final, new_is_final
+):
+    deadline = datetime(2026, 12, 26, 11, tzinfo=UTC)  # of gameweek 17
+    ttl = timedelta(minutes=30)
+    moment = timedelta(microseconds=1)
+    before = deadline - moment
+    now = before
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+    bootstrap = fpl("bootstrap-static")
+    live = fpl("event-16-live")
+    live["elements"][0]["stats"]["total_points"] += 1
+    offline_fpl.answer(FPL_API + "event/17/live/", httpx2.Response(200, json=live))
+
+    def fpl_has_checked(gameweek_id: int) -> None:
+        for event in bootstrap["events"]:
+            if event["id"] == gameweek_id:
+                event.update(finished=True, data_checked=True)
+        offline_fpl.answer(
+            FPL_API + "bootstrap-static/", httpx2.Response(200, json=bootstrap)
+        )
+
+    def live_requests_at(time: datetime, run: Callable[..., None]) -> list[str]:
+        nonlocal now
+        now = time
+        offline_fpl.requests.clear()
+        run()
+        return [
+            str(request.url).removeprefix(FPL_API)
+            for request in offline_fpl.requests
+            if str(request.url).endswith("/live/")
+        ]
+
+    def live_row() -> tuple[str, datetime | None, datetime | None]:
+        with session_factory() as session:
+            row = session.get_one(CollectorSnapshot, "live-points")
+            return row.status, row.fetched_at, row.expires_at
+
+    if previous_is_final:
+        fpl_has_checked(16)
+    # The points of gameweek 16 are a microsecond old at the deadline of 17.
+    with running(app) as run:
+        assert live_requests_at(before, run) == ["event/16/live/"]
+
+    first_seen = deadline
+    if new_is_final:
+        first_seen = deadline + timedelta(days=2)
+        fpl_has_checked(17)
+    expires_at = None if new_is_final else first_seen + ttl
+
+    with running(app) as run:
+        assert live_requests_at(first_seen, run) == ["event/17/live/"]
+        assert live_row() == ("ok", first_seen, expires_at)
+        with session_factory() as session:
+            assert set(
+                session.execute(
+                    select(PlayerPoints.player_id, PlayerPoints.total_points).where(
+                        PlayerPoints.gameweek_id == 17
+                    )
+                )
+            ) == {
+                (element["id"], element["stats"]["total_points"])
+                for element in live["elements"]
+            }
+
+        if new_is_final:
+            assert live_requests_at(first_seen + timedelta(days=1), run) == []
+        else:
+            assert live_requests_at(first_seen + ttl, run) == []
+            later = first_seen + ttl + moment
+            assert live_requests_at(later, run) == ["event/17/live/"]
+
+
+@pytest.mark.parametrize(
+    ("gameweek_id", "collected_at", "checked_at"),
+    [
+        pytest.param(
+            16,
+            datetime(2026, 12, 21, 12, tzinfo=UTC),
+            datetime(2026, 12, 22, 9, tzinfo=UTC),
+            id="first-collection-ever",
+        ),
+        pytest.param(
+            17,
+            datetime(2026, 12, 26, 11, tzinfo=UTC),
+            datetime(2026, 12, 28, 11, tzinfo=UTC),
+            id="first-after-a-final-gameweek",
+        ),
+    ],
+)
+def test_losing_the_write_after_a_first_live_collection_does_not_make_it_final(
+    app, session_factory, offline_fpl, fpl, gameweek_id, collected_at, checked_at
+):
+    now = collected_at
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+    bootstrap = fpl("bootstrap-static")
+    live = fpl("event-16-live")
+    live_path = f"event/{gameweek_id}/live/"
+    offline_fpl.answer(FPL_API + live_path, httpx2.Response(200, json=live))
+
+    def fpl_has_checked(checked_id: int) -> None:
+        for event in bootstrap["events"]:
+            if event["id"] == checked_id:
+                event.update(finished=True, data_checked=True)
+        offline_fpl.answer(
+            FPL_API + "bootstrap-static/", httpx2.Response(200, json=bootstrap)
+        )
+
+    def stored_points() -> set[tuple[int, int]]:
+        with session_factory() as session:
+            return set(
+                session.execute(
+                    select(PlayerPoints.player_id, PlayerPoints.total_points).where(
+                        PlayerPoints.gameweek_id == gameweek_id
+                    )
+                )
+            )
+
+    def answered_points() -> set[tuple[int, int]]:
+        return {
+            (element["id"], element["stats"]["total_points"])
+            for element in live["elements"]
+        }
+
+    if gameweek_id == 17:
+        # The row then says that the points of gameweek 16 are final.
+        fpl_has_checked(16)
+        now = collected_at - timedelta(microseconds=1)
+        with running(app) as run:
+            run()
+        now = collected_at
+
+    # Once the collector has committed the points, the database refuses any write to
+    # the row that is not another fetch.
+    with session_factory.begin() as session:
+        session.execute(
+            text(
+                "CREATE TRIGGER lose_the_write BEFORE UPDATE ON collector_snapshot "
+                "WHEN NEW.name = 'live-points' AND NEW.fetched_at IS OLD.fetched_at "
+                "AND EXISTS (SELECT 1 FROM player_points "
+                f"WHERE gameweek_id = {gameweek_id}) "
+                "BEGIN SELECT RAISE(ABORT, 'the write is lost'); END"
+            )
+        )
+
+    with running(app) as run:
+        run(may_raise=True)
+        assert stored_points() == answered_points()
+        with session_factory.begin() as session:
+            session.execute(text("DROP TRIGGER lose_the_write"))
+
+        fpl_has_checked(gameweek_id)
+        live["elements"][0]["stats"]["total_points"] += 1
+        offline_fpl.answer(FPL_API + live_path, httpx2.Response(200, json=live))
+        offline_fpl.requests.clear()
+        now = checked_at
+        run()
+        assert FPL_API + live_path in [str(r.url) for r in offline_fpl.requests]
+        assert stored_points() == answered_points()

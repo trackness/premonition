@@ -3,9 +3,10 @@ from datetime import datetime, timedelta
 
 import structlog
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.domain.rules.season_2026_27 import GameweekStatus, gameweek_status
 from app.fpl.client import FplClient
 from app.fpl.collector import (
     BootstrapStaticCollector,
@@ -15,6 +16,7 @@ from app.fpl.collector import (
 )
 from app.fpl.freshness import (
     GAMEWEEKS_TTL,
+    LIVE_POINTS_IDLE_TTL,
     LIVE_POINTS_TTL,
     SET_PIECE_NOTES_TTL,
     Collection,
@@ -33,45 +35,103 @@ _COLLECTORS = (
     (Collection.BOOTSTRAP_STATIC, BootstrapStaticCollector, GAMEWEEKS_TTL),
     (Collection.FIXTURES, FixturesCollector, GAMEWEEKS_TTL),
     (Collection.SET_PIECE_NOTES, SetPieceNotesCollector, SET_PIECE_NOTES_TTL),
-    (Collection.LIVE_POINTS, LivePointsCollector, LIVE_POINTS_TTL),
+    (Collection.LIVE_POINTS, LivePointsCollector, LIVE_POINTS_IDLE_TTL),
 )
 
 
-def _match_in_play(session: Session, now: datetime) -> bool:
-    """Whether a match of the current gameweek at `now` is in play."""
-    gameweeks = session.scalars(select(Gameweek)).all()
-    current = dict(current_and_next(gameweeks, now)).get("current")
-    if current is None:
-        return False
+def _match_in_play(session: Session, gameweek_id: int, now: datetime) -> bool:
     in_play = select(Fixture.id).where(
-        Fixture.gameweek_id == current.id,
+        Fixture.gameweek_id == gameweek_id,
         Fixture.kickoff_time <= now,
         Fixture.finished_provisional.is_(False),
     )
     return session.scalar(in_play) is not None
 
 
-def _is_due(
+def _outlived(
+    snapshot: CollectorSnapshot | None, now: datetime, ttl: timedelta
+) -> bool:
+    """Whether the data of `snapshot` was never fetched or has outlived `ttl` at `now`."""
+    return (
+        snapshot is None
+        or snapshot.fetched_at is None
+        or is_stale(snapshot.fetched_at, now, (), ttl, ttl)
+    )
+
+
+def _plan_live_points(
+    session: Session,
+    snapshot: CollectorSnapshot | None,
+    now: datetime,
+    idle_ttl: timedelta,
+) -> tuple[bool, datetime | None]:
+    """As `_plan`, for the points of the current gameweek at `now`.
+
+    The points of a finalized gameweek never expire: they are due until a collection
+    has succeeded, and then no more.
+    """
+    gameweeks = session.scalars(select(Gameweek)).all()
+    current = dict(current_and_next(gameweeks, now)).get("current")
+    if current is None:
+        return False, None
+    if snapshot and snapshot.fetched_at and snapshot.fetched_at < current.deadline_time:
+        snapshot = None  # The row holds an earlier gameweek's points.
+    if gameweek_status(current.data_checked) is GameweekStatus.FINALIZED:
+        is_final = (
+            snapshot is not None
+            and snapshot.status is CollectorStatus.OK
+            and snapshot.expires_at is None
+        )
+        return not is_final, None
+    ttl = LIVE_POINTS_TTL if _match_in_play(session, current.id, now) else idle_ttl
+    return _outlived(snapshot, now, ttl), now + ttl
+
+
+def _plan(
     session_factory: sessionmaker[Session],
     collection: Collection,
     now: datetime,
     ttl: timedelta,
-) -> bool:
+) -> tuple[bool, datetime | None]:
+    """Whether `collection` is due at `now`, and when what is then collected expires."""
     with session_factory.begin() as session:
-        if collection is Collection.LIVE_POINTS and not _match_in_play(session, now):
-            return False
-        fetched_at = session.scalar(
-            select(CollectorSnapshot.fetched_at).where(
-                CollectorSnapshot.name == collection
-            )
-        )
-    return fetched_at is None or is_stale(fetched_at, now, (), ttl, ttl)
+        snapshot = session.get(CollectorSnapshot, collection)
+        if collection is Collection.LIVE_POINTS:
+            return _plan_live_points(session, snapshot, now, ttl)
+    return _outlived(snapshot, now, ttl), now + ttl
 
 
 def _record(session_factory: sessionmaker[Session], changes: CollectorSnapshot) -> None:
     """Write what `changes` sets to its collection's row, and leave the rest of it."""
     with session_factory.begin() as session:
         session.merge(changes)
+
+
+class _CompletingSession(Session):
+    """Completes a collector's row as it is written, with `info["expires_at"]`."""
+
+
+@event.listens_for(_CompletingSession, "before_flush")
+def _complete(session: Session, *_: object) -> None:
+    for row in [*session.new, *session.dirty]:
+        if isinstance(row, CollectorSnapshot):
+            row.expires_at = session.info["expires_at"]
+            row.detail = None
+
+
+def _completing(
+    session_factory: sessionmaker[Session], expires_at: datetime | None
+) -> sessionmaker[Session]:
+    """A copy of `session_factory` that completes a collector's row as it is written.
+
+    In the collector's own transaction, so a run cut short leaves no half-written row:
+    one without its expiry would stand for final points.
+    """
+    return sessionmaker(
+        **session_factory.kw,
+        class_=_CompletingSession,
+        info={"expires_at": expires_at},
+    )
 
 
 async def collect_due(
@@ -82,9 +142,13 @@ async def collect_due(
     """Collect whichever of FPL's public data is due."""
     now = clock()
     for collection, collector, ttl in _COLLECTORS:
-        if await run_in_threadpool(_is_due, session_factory, collection, now, ttl):
+        due, expires_at = await run_in_threadpool(
+            _plan, session_factory, collection, now, ttl
+        )
+        if due:
             try:
-                await collector(fpl, session_factory).collect(now)
+                factory = _completing(session_factory, expires_at)
+                await collector(fpl, factory).collect(now)
             except Exception:
                 # Not raised, so that the run goes on to the next collection.
                 logger.exception("collection failed", collection=collection.value)
@@ -95,8 +159,3 @@ async def collect_due(
                     detail="The data could not be collected from FPL.",
                 )
                 await run_in_threadpool(_record, session_factory, failure)
-            else:
-                success = CollectorSnapshot(
-                    name=collection, expires_at=now + ttl, detail=None
-                )
-                await run_in_threadpool(_record, session_factory, success)
