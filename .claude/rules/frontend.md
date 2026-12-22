@@ -7,7 +7,7 @@ paths:
 
 - Call the backend only through the generated client, never a hand-written `fetch`.
 - Queries are `useQuery(<operation>Options())`.
-- Mutations come from `<operation>Mutation()`. On success, one invalidates the `<operation>QueryKey()` of each query whose answer it changes: a mutation has no query key of its own.
+- Mutations come from `<operation>Mutation()`. When a mutation succeeds, invalidate the `<operation>QueryKey()` of every query whose answer it changes.
 - A route that preloads data does it in its loader with `context.queryClient.query({ ...<operation>Options(), staleTime: "static" })` and reads it in its component with `useSuspenseQuery(<operation>Options())`.
 - A form is `useAppForm` from `@/hooks/form` with its fields in `form.AppField` and `<form.FormErrors />` and `<form.SubmitButton label="…" />` in `form.AppForm` ([form composition](https://tanstack.com/form/latest/docs/framework/react/guides/form-composition)). They render labels, errors, accessibility attributes and the submit state; a form renders none of these itself.
 - For another kind of field, write a component like `frontend/src/components/number-field.tsx` around shadcn's `Field` and add it to `fieldComponents` in `frontend/src/hooks/form.ts`.

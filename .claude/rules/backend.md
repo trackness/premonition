@@ -9,7 +9,7 @@ paths:
 - Every route declares each error status it can answer with `error_responses(...)` from `app.problems`, except 500, which `create_app` declares for all of them.
 - A handler that awaits nothing is a plain `def`. For the database it takes `ReadSessionDep` if it only reads, which neither waits for a writer nor blocks one and refuses writes, and `SessionDep` if it writes.
 - A handler or job that awaits anything, such as an outbound request or an `asyncio.Lock`, is `async def`. The sessions are synchronous and would block the event loop, so it does each piece of database work through `run_in_threadpool` (FastAPI re-exports Starlette's), in its own short transaction from `SessionFactoryDep`. Never hold a transaction across an `await`.
-- Whoever opens a session owns its transaction: `with session.begin():` on a `SessionDep`, `with session_factory.begin() as session:` on a session of its own. A function that is given a session works in the transaction of its caller.
+- A handler owns the transaction of its `SessionDep`: `with session.begin():`. Code that opens its own session uses `with session_factory.begin() as session:`. Any other function given a session works in its caller's transaction.
 - Use FastAPI `BackgroundTasks` only for short, best-effort work after a response.
 - Each background task takes the `SessionFactoryDep` of its endpoint as an argument and opens its own session in a transaction with `session_factory.begin()`, which commits, rolls back on error and closes; never hand the request's session to a task.
 - What is created once at startup and shared, such as a client or a pool, is a [lifespan dependency](https://fastapi.tiangolo.com/advanced/lifespan/) with its own `...Dep` alias; keep nothing on `app.state`. Close it in a `with` block or a `finally`, because a failed startup skips plain code after `yield`. Tests replace it through `app.dependency_overrides`, set before the `TestClient` context, and always use `TestClient` in a `with` block: without it every endpoint fails.
@@ -22,7 +22,7 @@ paths:
 ## Structure
 
 - Code is organised by feature: a package `backend/app/<feature>/` holds one feature, whatever its URLs begin with, with those of `router.py`, `models.py` and service modules that it needs, as `backend/app/auth/` does. There is no flat `models.py` and no `routers/` folder.
-- An endpoint's request and response models live in the `router.py` that uses them. One that several routers use lives in the module that builds it, as `Problem` does in `backend/app/problems.py`.
+- An endpoint's request and response models live in the `router.py` that uses them. One that several routers use lives in the module that builds it, as `CollectedOut` does in `backend/app/fpl/collected.py`.
 - Every package under `backend/app/` has an `__init__.py`: none is a namespace package.
 - `backend/app/domain/rules/` imports only the standard library.
 - What the solver runs in its `spawn` process pool, `backend/app/solver/worker.py`, never imports FastAPI or SQLAlchemy, directly or through another module.
