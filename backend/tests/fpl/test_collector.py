@@ -13,10 +13,18 @@ from app.fpl.collector import (
     BootstrapStaticCollector,
     FixturesCollector,
     LivePointsCollector,
+    SetPieceNotesCollector,
     SignalCollector,
 )
 from app.fpl.freshness import current_time
-from app.fpl.models import Fixture, Gameweek, Player, PlayerPoints, Team
+from app.fpl.models import (
+    Fixture,
+    Gameweek,
+    Player,
+    PlayerPoints,
+    SetPieceNote,
+    Team,
+)
 from app.sync.models import CollectorSnapshot, CollectorStatus
 
 BOOTSTRAP_URL = "https://fantasy.premierleague.com/api/bootstrap-static/"
@@ -430,5 +438,114 @@ def test_live_points_of_the_current_gameweek_are_stored_and_replaced(
     assert points_in_database(session_factory) == both
     assert collected(session_factory, "live-points") == (
         deadline_17,
+        CollectorStatus.OK,
+    )
+
+
+@router.post("/test/collect/set-piece-notes")
+async def collect_set_piece_notes(
+    fpl: FplClientDep,
+    session_factory: SessionFactoryDep,
+    now: Annotated[datetime, Depends(current_time)],
+) -> None:
+    collector: SignalCollector = SetPieceNotesCollector(fpl, session_factory)
+    await collector.collect(now)
+
+
+def in_notes(data: Any) -> list[tuple[int, str, str, bool]]:
+    """What `data`, an answer of `team/set-piece-notes/`, says of what is stored."""
+    return sorted(
+        (
+            team["id"],
+            note["info_message"],
+            note["source_link"],
+            note["external_link"],
+        )
+        for team in data["teams"]
+        for note in team["notes"]
+    )
+
+
+def notes_in_database(session_factory) -> list[tuple[int, str, str, bool]]:
+    query = select(
+        SetPieceNote.team_id,
+        SetPieceNote.info_message,
+        SetPieceNote.source_link,
+        SetPieceNote.external_link,
+    )
+    with session_factory() as session:
+        return sorted(tuple(row) for row in session.execute(query))
+
+
+def note(info_message: str, source_link: str = "", external_link: bool = True) -> Any:
+    return {
+        "external_link": external_link,
+        "info_message": info_message,
+        "source_link": source_link,
+    }
+
+
+def test_set_piece_notes_are_stored_and_replace_the_earlier_collection(
+    app, offline_fpl, fpl, session_factory
+):
+    first = fpl("set-piece-notes")
+    # The recording has one note a club. FPL also sends several, or none.
+    first["teams"][0]["notes"] += [
+        note(
+            "Player90001 took the last penalty.",
+            "https://example.test/news/penalties",
+        ),
+        note(
+            "Player90002 takes corners from both sides.",
+            "https://www.premierleague.com/news/made-up",
+            external_link=False,
+        ),
+    ]
+    first["teams"][1]["notes"] = []
+    second = copy.deepcopy(first)
+    second["last_updated"] = "2026-12-21T10:00:00Z"
+    # A note goes and another is rewritten; one club loses its last note and another
+    # gets its first.
+    del second["teams"][0]["notes"][1]
+    second["teams"][0]["notes"][1]["info_message"] = "Player90003 now takes corners."
+    second["teams"][1]["notes"] = [note("Player90004 is first on free-kicks.")]
+    second["teams"][2]["notes"] = []
+
+    offline_fpl.answer(
+        "https://fantasy.premierleague.com/api/team/set-piece-notes/",
+        httpx2.Response(200, json=first),
+        httpx2.Response(200, json=second),
+        httpx2.Response(404, json={"detail": "Not found."}),
+    )
+    first_time = datetime(2026, 12, 20, 9, 0, tzinfo=UTC)
+    second_time = datetime(2026, 12, 22, 9, 0, tzinfo=UTC)
+    now = first_time
+    app.dependency_overrides[current_time] = lambda: now
+    app.include_router(router)
+
+    with TestClient(app) as client:
+        # Notes refer to the clubs.
+        client.post("/test/collect/bootstrap-static").raise_for_status()
+        client.post("/test/collect/set-piece-notes").raise_for_status()
+        assert notes_in_database(session_factory) == in_notes(first)
+        assert collected(session_factory, "set-piece-notes") == (
+            first_time,
+            CollectorStatus.OK,
+        )
+
+        now = second_time
+        client.post("/test/collect/set-piece-notes").raise_for_status()
+        assert notes_in_database(session_factory) == in_notes(second)
+        assert collected(session_factory, "set-piece-notes") == (
+            second_time,
+            CollectorStatus.OK,
+        )
+
+        now = datetime(2026, 12, 22, 10, 0, tzinfo=UTC)
+        assert client.post("/test/collect/set-piece-notes").status_code == 502
+
+    assert notes_in_database(session_factory) == in_notes(second)
+    assert collected(session_factory, "set-piece-notes") == (
+        second_time,
         CollectorStatus.OK,
     )

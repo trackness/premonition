@@ -141,3 +141,14 @@ class LivePointsCollector(_FplCollector):
         with self._session_factory() as session:
             gameweeks = session.scalars(select(Gameweek)).all()
         return dict(current_and_next(gameweeks, now)).get("current")
+
+
+class SetPieceNotesCollector:
+    """Collects the clubs' set-piece notes from `team/set-piece-notes/`."""
+
+    def __init__(
+        self, fpl: FplClient, session_factory: sessionmaker[Session]
+    ) -> None: ...
+
+    async def collect(self, now: datetime) -> None:
+        pass
