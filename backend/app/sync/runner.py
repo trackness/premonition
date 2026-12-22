@@ -58,14 +58,14 @@ _DEADLINE_TTLS = {
 _NO_PAUSE = datetime.min.replace(tzinfo=UTC)
 
 
-class SyncMemory:
-    """What the syncs of one application remember between their runs."""
+class SyncPause:
+    """The pause that all syncs of one application observe, kept between their runs."""
 
     # Until when no sync asks FPL for anything.
-    paused_until: datetime = _NO_PAUSE
+    until: datetime = _NO_PAUSE
 
 
-SyncMemoryDep = Annotated[SyncMemory, Depends(scope="lifespan")]
+SyncPauseDep = Annotated[SyncPause, Depends(scope="lifespan")]
 
 
 def _current_gameweek(session: Session, now: datetime) -> Gameweek | None:
@@ -190,7 +190,7 @@ async def collect_due(
     fpl: FplClient,
     session_factory: sessionmaker[Session],
     clock: Callable[[], datetime],
-    memory: SyncMemory,
+    pause: SyncPause,
     *,
     everything: bool = False,
 ) -> None:
@@ -201,14 +201,14 @@ async def collect_due(
             _plan, session_factory, collection, now, ttl
         )
         if due or everything:
-            if now < memory.paused_until:
+            if now < pause.until:
                 await run_in_threadpool(_record_paused, session_factory, collection)
                 continue
             try:
                 factory = _completing(session_factory, expires_at)
                 await collector(fpl, factory).collect(now)
             except FplGameUpdating:
-                memory.paused_until = clock() + UPDATING_PAUSE
+                pause.until = clock() + UPDATING_PAUSE
                 logger.warning("sync paused: FPL is updating the game")
                 await run_in_threadpool(_record_paused, session_factory, collection)
             except Exception:
@@ -246,8 +246,8 @@ async def collect_after_lockdown(
     fpl: FplClient,
     session_factory: sessionmaker[Session],
     clock: Callable[[], datetime],
-    memory: SyncMemory,
+    pause: SyncPause,
 ) -> None:
     """Collect everything on the morning the current gameweek is locked down."""
     if await run_in_threadpool(_locked_down_today, session_factory, clock()):
-        await collect_due(fpl, session_factory, clock, memory, everything=True)
+        await collect_due(fpl, session_factory, clock, pause, everything=True)
