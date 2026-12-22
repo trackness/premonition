@@ -618,27 +618,35 @@ def test_my_team_is_stored_as_the_pending_squad_of_the_next_gameweek(
     sold = next(pick for pick in transfer["picks"] if pick["element"] == 90043)
     sold.update(element=90131, purchase_price=48, selling_price=48)
 
-    # FPL leaves the limit empty, and a chip of a new kind is pending.
+    # FPL leaves the limit empty. A chip of a new kind and one without a name are
+    # pending, one chip of each half lacks an end of its window, and the chips come
+    # in another order.
     unlimited = copy.deepcopy(base)
     unlimited["transfers"].update(limit=None, made=2)
-    for chip in unlimited["chips"]:
+    chips = unlimited["chips"]
+    for chip in chips:
         chip["is_pending"] = False
-    unlimited["chips"].append(
-        dict(
-            unlimited["chips"][2],
-            name="made-up-chip",
-            chip_type="made-up",
-            is_pending=True,
-        )
-    )
+    pending = dict(chips[2], is_pending=True)
+    del chips[1]["stop_event"]  # The first free hit.
+    del chips[4]["start_event"]  # The second wildcard.
+    nameless = dict(pending)
+    del nameless["name"]
+    chips += [dict(pending, name="made-up-chip", chip_type="made-up"), nameless]
+    chips.reverse()
 
+    # No chip says whether it is pending, and one has no status either.
     all_made = copy.deepcopy(base)
     all_made["transfers"].update(limit=1, made=1)
     for chip in all_made["chips"]:
         del chip["is_pending"]
+    del all_made["chips"][2]["status_for_entry"]
 
+    # The free hit is active by its status alone.
     one_hit = copy.deepcopy(base)
     one_hit["transfers"].update(limit=1, made=2)
+    one_hit["chips"][2]["is_pending"] = False
+    one_hit["chips"][1]["status_for_entry"] = "active"
+    del one_hit["chips"][1]["is_pending"]
 
     offline_fpl.answer(
         MY_TEAM_URL,
@@ -710,11 +718,14 @@ def test_my_team_is_stored_as_the_pending_squad_of_the_next_gameweek(
         assert (first.bank, first.free_transfers) == (27, 2)
         assert first.active_chip == Chip.BENCH_BOOST
         assert sorted(first.picks, key=lambda pick: pick["slot"]) == in_picks(base)
-        # The chips of each half that are not yet played. The pending one is left open.
-        assert first.chips is not None
-        assert set(first.chips) == {"1", "2"}
-        assert set(first.chips["1"]) - {"bboost"} == {"freehit"}
-        assert set(first.chips["2"]) == {"wildcard", "freehit", "bboost", "3xc"}
+
+        def chips_left(squad: SquadSnapshot) -> dict[str, list[str]]:
+            assert squad.chips is not None
+            return {half: sorted(names) for half, names in squad.chips.items()}
+
+        second_half = ["3xc", "bboost", "freehit", "wildcard"]
+        # Neither the played chips nor the active one.
+        assert chips_left(first) == {"1": ["freehit"], "2": second_half}
         assert 0 < len(first.state_hash) <= 64
 
         again = collect_at(datetime(2026, 12, 26, 10, 30, tzinfo=UTC))
@@ -729,13 +740,23 @@ def test_my_team_is_stored_as_the_pending_squad_of_the_next_gameweek(
         assert unknown.gameweek_id == 18
         assert unknown.free_transfers is None
         assert unknown.active_chip is None
+        assert chips_left(unknown) == {
+            "1": ["bboost"],
+            "2": ["3xc", "bboost", "freehit"],
+        }
 
         spent = collect_at(datetime(2026, 12, 26, 11, 5, tzinfo=UTC))
         assert spent.free_transfers == 0
         assert spent.active_chip is None
+        # Whether the chip without a status counts as played is left open.
+        left = chips_left(spent)
+        assert set(left["1"]) - {"bboost"} == {"freehit"}
+        assert left["2"] == second_half
 
-        hit_time = datetime(2026, 12, 26, 11, 10, tzinfo=UTC)
-        assert collect_at(hit_time).free_transfers == 0
+        hit = collect_at(datetime(2026, 12, 26, 11, 10, tzinfo=UTC))
+        assert hit.free_transfers == 0
+        assert hit.active_chip == Chip.FREE_HIT
+        assert chips_left(hit) == {"1": ["bboost"], "2": second_half}
 
         def stored() -> tuple[Any, ...]:
             with session_factory() as session:
