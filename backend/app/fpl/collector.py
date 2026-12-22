@@ -243,6 +243,9 @@ class MyTeamCollector:
         self._lock = lock
 
     async def collect(self, now: datetime) -> None:
+        gameweek = await run_in_threadpool(self._next_gameweek, now)
+        if gameweek is None:
+            return
         token = await get_access_token(
             self._fpl, self._session_factory, self._vault, self._lock, now
         )
@@ -252,15 +255,26 @@ class MyTeamCollector:
             headers={"X-Api-Authorization": f"Bearer {token}"},
         )
         response.raise_for_status()
-        await run_in_threadpool(self._store, entry_id, response.json(), now)
+        await run_in_threadpool(
+            self._store, entry_id, gameweek.id, response.json(), now
+        )
+
+    def _next_gameweek(self, now: datetime) -> Gameweek | None:
+        with self._session_factory() as session:
+            gameweeks = session.scalars(select(Gameweek)).all()
+        return dict(current_and_next(gameweeks, now)).get("next")
 
     def _entry_id(self) -> int:
         with self._session_factory() as session:
             # A signed-in credential has its entry.
             return cast(int, session.scalar(select(FplCredential.entry_id)))
 
-    def _store(self, entry_id: int, data: dict[str, Any], now: datetime) -> None:
+    def _store(
+        self, entry_id: int, gameweek_id: int, data: dict[str, Any], now: datetime
+    ) -> None:
         picks = _squad_picks(data["picks"])
+        # FPL moves selling prices with the market, without the squad changing.
+        hashed = [{k: v for k, v in p.items() if k != "selling_price"} for p in picks]
         transfers = data["transfers"]
         limit = transfers["limit"]
         active_chip, chips_left = _active_and_left(data["chips"])
@@ -268,11 +282,10 @@ class MyTeamCollector:
             # The entry can be disconnected or replaced while FPL answers.
             if session.scalar(select(FplCredential.entry_id)) != entry_id:
                 return
-            gameweeks = session.scalars(select(Gameweek)).all()
             session.add(
                 SquadSnapshot(
                     entry_id=entry_id,
-                    gameweek_id=dict(current_and_next(gameweeks, now))["next"].id,
+                    gameweek_id=gameweek_id,
                     fetched_at=now,
                     bank=transfers["bank"],
                     free_transfers=None
@@ -281,7 +294,7 @@ class MyTeamCollector:
                     active_chip=active_chip,
                     picks=picks,
                     chips=chips_left,
-                    state_hash=sha256(json.dumps(picks).encode()).hexdigest(),
+                    state_hash=sha256(json.dumps(hashed).encode()).hexdigest(),
                     source=SquadSource.MY_TEAM,
                 )
             )
