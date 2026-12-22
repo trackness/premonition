@@ -119,6 +119,49 @@ def test_auth_status_reports_the_stored_fingerprint_on_a_key_mismatch(
     assert body["key_fingerprint"] == key_fingerprint("a" * 32)
 
 
+@pytest.mark.parametrize(
+    "master_key", [None, "b" * 32], ids=["missing-key", "key-mismatch"], indirect=True
+)
+@pytest.mark.parametrize(
+    ("lapsed_at", "sign_in_status"),
+    [(None, "NOT_SIGNED_IN"), (LAPSED, "EXPIRED")],
+    ids=["with-tokens", "lapsed"],
+)
+def test_auth_status_calls_nobody_signed_in_without_the_key_of_the_sign_in(
+    master_key, app, session_factory, lapsed_at, sign_in_status
+):
+    vault = Vault.from_secrets([KEY])
+    with session_factory.begin() as session:
+        session.add(
+            VaultKey(
+                id=1,
+                key_fingerprint=key_fingerprint(KEY),
+                created_at=datetime.now(UTC),
+            )
+        )
+        session.add(
+            FplCredential(
+                id=1,
+                entry_id=1234,
+                access_token=vault.encrypt("made-up-access-token"),
+                refresh_token=vault.encrypt("made-up-refresh-token"),
+                expires_at=FUTURE,
+                lapsed_at=lapsed_at,
+                updated_at=datetime.now(UTC),
+            )
+        )
+    before = stored_row(session_factory)
+
+    with TestClient(app) as client:
+        body = client.get("/api/auth/status").json()
+
+    # The application then works from public data only. FPL's refusal stays one.
+    assert body["sign_in_status"] == sign_in_status
+    assert body["entry_id"] == 1234
+    # It works again under its own key.
+    assert stored_row(session_factory) == before
+
+
 FPL_API = "https://fantasy.premierleague.com/api/"
 
 
