@@ -62,11 +62,12 @@ class TokenAnswer(TokenEndpointBody):
 
 def _token_answer(response: httpx2.Response) -> TokenAnswer | None:
     """The new tokens, or `None` if the refresh token is no longer accepted."""
-    if (
-        response.status_code == 400
-        and TokenRefusal.model_validate_json(response.content).error == "invalid_grant"
-    ):
-        return None
+    if response.status_code == 400:
+        # A body that is no refusal leaves an error status like any other.
+        with suppress(ValidationError):
+            refusal = TokenRefusal.model_validate_json(response.content)
+            if refusal.error == "invalid_grant":
+                return None
     response.raise_for_status()
     try:
         return TokenAnswer.model_validate_json(response.content)
