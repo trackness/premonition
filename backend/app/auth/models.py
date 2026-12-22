@@ -28,3 +28,6 @@ class FplCredential(Base):
     refresh_token: Mapped[bytes | None]
     expires_at: Mapped[datetime | None]
     updated_at: Mapped[datetime]
+    lapsed_at: Mapped[datetime | None]
+    # The selected league the entry has left.
+    cleared_league_name: Mapped[str | None]
