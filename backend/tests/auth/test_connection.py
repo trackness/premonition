@@ -13,13 +13,12 @@ from app.fpl.freshness import Collection, current_time
 from app.fpl.models import Gameweek, SquadSnapshot, SquadSource
 from app.leagues.models import League, LeagueType, Rival
 from app.sync.models import CollectorSnapshot, CollectorStatus
-from tests.auth.test_router import (
+from tests.auth.sign_ins import (
     AUTHORITY,
     FPL_API,
     KEY,
     WatchedLock,
     made_up_jwt,
-    master_key,  # noqa: F401 (a fixture, requested by name)
     sign_in_payload,
     stored_row,
 )

@@ -16,7 +16,7 @@ from app.leagues.selection import choose_league, store_entry_leagues
 from app.scheduler.jobs import get_clock
 from app.sync.models import CollectorSnapshot, CollectorStatus
 from app.sync.runner import SyncGuard
-from tests.auth.test_router import WatchedLock
+from tests.auth.sign_ins import WatchedLock
 from tests.fpl.test_collector import AUTHORITY, MASTER_KEY, connect
 from tests.sync.test_runner import running
 

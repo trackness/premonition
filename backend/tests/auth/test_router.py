@@ -14,21 +14,16 @@ from app.auth.keep_alive import get_refresh_lock
 from app.auth.models import FplCredential, VaultKey
 from app.auth.vault import Vault, key_fingerprint
 from app.fpl.freshness import current_time
-
-KEY = "k" * 32
-# FPL's login server, as https://account.premierleague.com/as/.well-known/openid-configuration
-# names it: the authority of every sign-in that can be imported.
-ISSUER = "https://account.premierleague.com/as"
-# Of a stored sign-in. Not FPL's own, so that only the stored authority leads to it.
-AUTHORITY = "https://account.premierleague.com/made-up-as"
-
-
-@pytest.fixture
-def master_key(monkeypatch, request):
-    """The app starts under the parametrized key, if any: request this before `client`."""
-    if request.param is not None:
-        monkeypatch.setenv("PREMONITION_MASTER_KEY", request.param)
-    return request.param
+from tests.auth.sign_ins import (
+    AUTHORITY,
+    FPL_API,
+    ISSUER,
+    KEY,
+    WatchedLock,
+    made_up_jwt,
+    sign_in_payload,
+    stored_row,
+)
 
 
 @pytest.mark.parametrize(
@@ -162,19 +157,6 @@ def test_auth_status_calls_nobody_signed_in_without_the_key_of_the_sign_in(
     assert stored_row(session_factory) == before
 
 
-FPL_API = "https://fantasy.premierleague.com/api/"
-
-
-def stored_row(session_factory) -> dict | None:
-    """Every column of the stored sign-in, or `None` without one."""
-    with session_factory() as session:
-        credential = session.get(FplCredential, 1)
-        return credential and {
-            column.key: getattr(credential, column.key)
-            for column in FplCredential.__table__.columns
-        }
-
-
 @pytest.mark.parametrize("master_key", [KEY], indirect=True)
 @pytest.mark.parametrize(
     "lapsed_entry",
@@ -263,24 +245,6 @@ def test_importing_a_confirmed_sign_in_connects_its_entry_unless_another_is_stor
     assert vault.decrypt(credential.access_token) == access_token
     assert vault.decrypt(credential.refresh_token) == "made-up-refresh-token"
     assert credential.expires_at == expires_at
-
-
-def made_up_jwt() -> str:
-    claims = {"sub": "made-up-user", "aud": "made-up-audience"}
-    return jwt.encode(claims, "made-up-signing-key-" * 2, algorithm="HS256")
-
-
-def sign_in_payload(access_token: str) -> dict:
-    return {
-        "key": f"oidc.user:{ISSUER}:made-up-client",
-        "value": {
-            "id_token": "leaked-id-token",
-            "access_token": access_token,
-            "refresh_token": "leaked-refresh-token",
-            "token_type": "Bearer",
-            "expires_at": 1804978800,
-        },
-    }
 
 
 def with_key(key):
@@ -544,19 +508,6 @@ def test_an_import_without_a_ready_vault_answers_a_problem_and_stores_nothing(
     assert response.headers["content-type"] == "application/problem+json"
     with session_factory() as session:
         assert session.get(FplCredential, 1) is None
-
-
-class WatchedLock(asyncio.Lock):
-    """Tells when someone has to wait for it."""
-
-    def __init__(self):
-        super().__init__()
-        self.waited_for = Future()
-
-    async def acquire(self):
-        if self.locked() and not self.waited_for.done():
-            self.waited_for.set_result(None)
-        return await super().acquire()
 
 
 @pytest.mark.parametrize("master_key", [KEY], indirect=True)
