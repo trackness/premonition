@@ -158,7 +158,7 @@ def test_a_failed_fetch_is_recorded_keeps_what_is_stored_and_is_tried_again(
         assert row() == ("ok", later)
 
 
-def test_a_failed_bootstrap_static_holds_back_due_fixtures_only_while_no_clubs_are_stored(
+def test_a_failed_bootstrap_static_lets_due_fixtures_be_stored_only_when_clubs_are_stored(
     app, session_factory, offline_fpl, fpl
 ):
     collected_at = datetime(2026, 9, 1, 12, tzinfo=UTC)
@@ -174,11 +174,12 @@ def test_a_failed_bootstrap_static_holds_back_due_fixtures_only_while_no_clubs_a
         offline_fpl.answer(url, httpx2.Response(200, json=fpl("bootstrap-static")))
 
     def fetched() -> dict[str, datetime]:
+        names = ("bootstrap-static", "fixtures", "set-piece-notes")
         with session_factory() as session:
             return {
                 row.name: row.fetched_at
                 for row in session.scalars(select(CollectorSnapshot))
-                if row.fetched_at
+                if row.name in names and row.fetched_at
             }
 
     def stored_fixtures() -> set[int]:
@@ -198,13 +199,21 @@ def test_a_failed_bootstrap_static_holds_back_due_fixtures_only_while_no_clubs_a
 
         fpl_recovers()
         run()
-        assert fetched() == {"bootstrap-static": collected_at, "fixtures": collected_at}
+        assert fetched() == {
+            "bootstrap-static": collected_at,
+            "fixtures": collected_at,
+            "set-piece-notes": collected_at,
+        }
         assert stored_fixtures() == every_fixture
 
         fpl_fails()
         now = later
         run(may_raise=True)
-        assert fetched() == {"bootstrap-static": collected_at, "fixtures": later}
+        assert fetched() == {
+            "bootstrap-static": collected_at,
+            "fixtures": later,
+            "set-piece-notes": collected_at,
+        }
 
 
 def test_each_failed_collection_is_logged_as_an_error_with_its_traceback(
