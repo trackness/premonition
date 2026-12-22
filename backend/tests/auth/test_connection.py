@@ -5,8 +5,8 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from app.auth.models import FplCredential
-from app.auth.vault import Vault
+from app.auth.models import FplCredential, VaultKey
+from app.auth.vault import Vault, key_fingerprint
 from app.fpl.freshness import Collection, current_time
 from app.fpl.models import League, LeagueType, Rival
 from app.sync.models import CollectorSnapshot, CollectorStatus
@@ -402,6 +402,134 @@ def test_connecting_another_entry_replaces_the_read_only_one(
         ] * 3
     # What is collected of no entry in particular stays as it was.
     assert rows_of_no_entry() == before
+
+
+@pytest.mark.usefixtures("master_key")
+@pytest.mark.parametrize(
+    ("master_key", "stored_entry", "lapsed"),
+    # The public ID connected is 90000001.
+    [
+        (KEY, 1234, False),
+        (KEY, 1234, True),
+        ("b" * 32, 1234, False),
+        (None, 1234, False),
+        (KEY, 90000001, False),
+        (KEY, 90000001, True),
+        (None, 90000001, False),
+    ],
+    ids=[
+        "other-entry-signed-in",
+        "other-entry-lapsed",
+        "other-entry-key-mismatch",
+        "other-entry-without-a-master-key",
+        "own-entry-signed-in",
+        "own-entry-lapsed",
+        "own-entry-without-a-master-key",
+    ],
+    indirect=["master_key"],
+)
+def test_a_public_id_of_another_entry_is_refused_while_a_sign_in_is_stored(
+    app, session_factory, logs, stored_entry, lapsed
+):
+    moment = datetime(2026, 12, 23, 8, 0, tzinfo=UTC)
+    other = stored_entry != 90000001
+    league_id = 70000001 if other else 80000001
+    vault = Vault.from_secrets([KEY])
+    with session_factory.begin() as session:
+        session.add(
+            VaultKey(id=1, key_fingerprint=key_fingerprint(KEY), created_at=moment)
+        )
+        session.add(
+            FplCredential(
+                id=1,
+                entry_id=stored_entry,
+                oidc_authority="https://account.premierleague.com/made-up-as",
+                oidc_client_id="made-up-client",
+                access_token=vault.encrypt("made-up-access-token"),
+                refresh_token=vault.encrypt("made-up-refresh-token"),
+                expires_at=moment,
+                lapsed_at=moment if lapsed else None,
+                updated_at=moment,
+            )
+        )
+        session.add(
+            League(
+                id=league_id,
+                name="Made-up League",
+                league_type=LeagueType.CLASSIC,
+                selected=True,
+            )
+        )
+        session.flush()
+        session.add(
+            Rival(
+                league_id=league_id,
+                entry_id=5678,
+                player_name="Made-up Rival",
+                entry_name="Made-up Side",
+                rank=1,
+                total=900,
+                event_total=50,
+                pinned=True,
+                chips_used=[],
+                fetched_at=moment,
+            )
+        )
+        for name in (
+            Collection.MY_TEAM,
+            Collection.ENTRY_LEAGUES,
+            Collection.LEAGUE_STANDINGS,
+            Collection.RIVAL_CHIPS,
+        ):
+            session.add(
+                CollectorSnapshot(
+                    name=name, fetched_at=moment, status=CollectorStatus.OK
+                )
+            )
+
+    def kept():
+        with session_factory() as session:
+            return [
+                session.execute(
+                    select(*model.__table__.columns).order_by(
+                        *model.__table__.primary_key
+                    )
+                ).all()
+                for model in (FplCredential, League, Rival, CollectorSnapshot)
+            ]
+
+    before, credential = kept(), stored_row(session_factory)
+
+    # An unhandled exception is then answered, as a server does it.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/api/auth/connect", json={"entry_id": 90000001})
+        status = client.get("/api/auth/status").json()
+
+    shown = response.text + str(logs())
+    for part in ["access-token", "refresh-token"]:
+        assert part not in shown
+
+    if other:
+        # Replacing the entry would drop the sign-in without a disconnect.
+        assert response.status_code == 409
+        assert response.headers["content-type"] == "application/problem+json"
+        assert response.json()["detail"] == "ANOTHER_ENTRY_CONNECTED"
+        declared = app.openapi()["paths"]["/api/auth/connect"]["post"]["responses"]
+        assert "409" in declared
+        assert kept() == before
+        return
+    sign_in_status = "EXPIRED" if lapsed else "SIGNED_IN"
+    assert response.status_code == 200
+    assert response.json()["entry_id"] == 90000001
+    assert response.json()["sign_in_status"] == sign_in_status
+    assert status["sign_in_status"] == sign_in_status
+    # Only the time of the update may differ.
+    after = stored_row(session_factory)
+    assert credential and after
+    assert after == credential | {"updated_at": after["updated_at"]}
+    with session_factory() as session:
+        chosen = session.scalars(select(League.id).where(League.selected)).all()
+    assert chosen == [league_id]
 
 
 def test_connecting_a_public_entry_id_needs_no_master_key(app, client, fpl):
