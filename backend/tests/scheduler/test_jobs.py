@@ -1,3 +1,5 @@
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from queue import Queue
 
@@ -7,6 +9,7 @@ from apscheduler.events import (
     EVENT_JOB_SUBMITTED,
 )
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -118,3 +121,62 @@ def test_public_fpl_data_is_collected_from_a_minute_after_the_start_and_after_30
         assert check_at(collected_at + timedelta(minutes=10) + ttl + moment) == [
             "fixtures/"
         ]
+
+
+@contextmanager
+def running(app: FastAPI) -> Generator[Callable[[], None]]:
+    """The started application, as a function that runs the jobs due every minute."""
+    schedulers: list[AsyncIOScheduler] = []
+    finished = Queue()
+
+    def kept_scheduler() -> AsyncIOScheduler:
+        scheduler = get_scheduler()
+        scheduler.add_listener(finished.put, EVENT_JOB_EXECUTED | EVENT_JOB_ERROR)
+        schedulers.append(scheduler)
+        return scheduler
+
+    app.dependency_overrides[get_scheduler] = kept_scheduler
+    with TestClient(app):
+        soon = datetime.now(UTC) + timedelta(minutes=1)
+        (scheduler,) = schedulers
+        due = [job for job in scheduler.get_jobs() if job.next_run_time <= soon]
+        assert due
+
+        def run() -> None:
+            for job in due:
+                job.modify(next_run_time=datetime.now(UTC))
+                assert finished.get(timeout=10).exception is None
+
+        yield run
+
+
+def test_without_an_override_each_run_judges_the_age_of_the_data_by_the_present_time(
+    app, session_factory, offline_fpl
+):
+    def fetched_ago(name: str, age: timedelta) -> None:
+        with session_factory.begin() as session:
+            session.merge(
+                CollectorSnapshot(
+                    name=name,
+                    fetched_at=datetime.now(UTC) - age,
+                    status=CollectorStatus.OK,
+                )
+            )
+
+    # A minute either side of the TTL, so that a slow machine changes nothing.
+    fetched_ago("fixtures", timedelta(minutes=29))
+    with running(app) as run:
+        # Twice, so that a time kept from the start or from an earlier run shows.
+        for _ in range(2):
+            fetched_ago("bootstrap-static", timedelta(minutes=31))
+            offline_fpl.requests.clear()
+            before = datetime.now(UTC)
+            run()
+            after = datetime.now(UTC)
+
+            assert [str(request.url) for request in offline_fpl.requests] == [
+                FPL_API + "bootstrap-static/"
+            ]
+            with session_factory() as session:
+                snapshot = session.get_one(CollectorSnapshot, "bootstrap-static")
+                assert before <= snapshot.fetched_at <= after
