@@ -138,3 +138,33 @@ def test_gameweeks_are_listed_in_id_order_whatever_order_the_database_returns(
     with TestClient(app) as client:
         items = client.get("/api/fpl/gameweeks").json()["items"]
     assert [gameweek["id"] for gameweek in items] == [1, 2, 10]
+
+
+def test_gameweeks_have_no_items_while_nothing_has_been_synced(client, session_factory):
+    with session_factory.begin() as session:
+        session.add(
+            Gameweek(
+                id=1,
+                name="Gameweek 1",
+                deadline_time=datetime(2026, 8, 15, 17, 30, tzinfo=UTC),
+                is_current=False,
+                is_next=False,
+                finished=False,
+                data_checked=False,
+            )
+        )
+        session.add(
+            CollectorSnapshot(
+                name="bootstrap-static",
+                fetched_at=None,
+                expires_at=None,
+                status=CollectorStatus.FAILED,
+                detail=None,
+            )
+        )
+    assert client.get("/api/fpl/gameweeks").json() == {
+        "state": "not_synced",
+        "items": [],
+        "fetched_at": None,
+        "stale": False,
+    }
