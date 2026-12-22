@@ -10,6 +10,7 @@ from app.auth.keep_alive import sign_in_status, stored_credential
 from app.auth.models import FplCredential
 from app.auth.vault import Vault
 from app.fpl.client import FplClient
+from app.fpl.leagues import fetch_entry_leagues, store_entry_leagues
 
 ME_URL = "https://fantasy.premierleague.com/api/me/"
 
@@ -73,6 +74,7 @@ async def connect(
     `AnotherEntryConnected` if a different entry's sign-in is stored.
     """
     entry_id = await _confirmed_entry(fpl, access_token)
+    leagues = await fetch_entry_leagues(fpl, entry_id)
 
     def store() -> FplCredential:
         with session_factory.begin() as session:
@@ -83,7 +85,7 @@ async def connect(
                 entry_id,
             ):
                 raise AnotherEntryConnected
-            return session.merge(
+            credential = session.merge(
                 FplCredential(
                     id=1,
                     entry_id=entry_id,
@@ -96,6 +98,8 @@ async def connect(
                     lapsed_at=None,
                 )
             )
+            store_entry_leagues(session, leagues, now)
+            return credential
 
     # A refresh in flight would otherwise store its outcome over this sign-in.
     async with lock:
