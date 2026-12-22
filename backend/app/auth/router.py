@@ -1,10 +1,14 @@
 from fastapi import APIRouter
-from pydantic import BaseModel
+from pydantic import AwareDatetime, BaseModel
 from sqlalchemy import select
 
+from app.auth.keep_alive import refresh_if_due
 from app.auth.models import FplCredential, VaultKey
 from app.auth.vault import VaultDep, VaultStatus
-from app.db import ReadSessionDep
+from app.db import ReadSessionDep, SessionFactoryDep
+from app.fpl.client import FplClientDep
+from app.fpl.router import NowDep
+from app.problems import error_responses
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -25,5 +29,16 @@ def auth_status(vault: VaultDep, session: ReadSessionDep) -> AuthStatus:
     )
 
 
-@router.post("/refresh")
-async def refresh_tokens() -> None: ...
+class Refreshed(BaseModel):
+    expires_at: AwareDatetime
+
+
+@router.post("/refresh", responses=error_responses(502, 504))
+async def refresh_tokens(
+    fpl: FplClientDep,
+    session_factory: SessionFactoryDep,
+    vault: VaultDep,
+    now: NowDep,
+) -> Refreshed:
+    expires_at = await refresh_if_due(fpl, session_factory, vault, now)
+    return Refreshed(expires_at=expires_at)
