@@ -1,7 +1,8 @@
 import logging
 import sys
 from collections.abc import Mapping
-from typing import TextIO
+from contextlib import suppress
+from typing import Any, TextIO
 from urllib.parse import unquote, unquote_plus
 
 import httpx2
@@ -48,16 +49,26 @@ SENSITIVE_HEADER_EXPRESSIONS = tuple(
 )
 
 
+# The OpenTelemetry SDK replaces a nested name of bytes with its `str()`, such as `b'cookie'`.
+_SENSITIVE_NAMES = SENSITIVE_FIELDS | {f"b'{name}'" for name in SENSITIVE_FIELDS}
+
+
 def _is_sensitive(name: object) -> bool:
-    # ASGI's header names are bytes.
+    # ASGI's header names are bytes, whose `str()` is `b'...'` too.
+    return str(name).lower().replace("-", "_") in _SENSITIVE_NAMES
+
+
+def _decode[Name](name: Name) -> Name | str:
+    # JSON takes no names of bytes. Those that are not text stay as they are, for a terminal to show.
     if isinstance(name, bytes):
-        name = name.decode("latin-1")
-    return str(name).lower().replace("-", "_") in SENSITIVE_FIELDS
+        with suppress(UnicodeDecodeError):
+            return name.decode()
+    return name
 
 
-def redact_fields[Name](fields: Mapping[Name, object]) -> dict[Name, object]:
+def redact_fields[Name](fields: Mapping[Name, object]) -> dict[Name | str, Any]:
     return {
-        name: _REDACTED if _is_sensitive(name) else _redact_value(value)
+        _decode(name): _REDACTED if _is_sensitive(name) else _redact_value(value)
         for name, value in fields.items()
     }
 
