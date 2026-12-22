@@ -222,16 +222,14 @@ def test_gameweeks_past_their_ttl_are_still_listed_marked_stale(
                 id=id,
                 name=f"Gameweek {id}",
                 deadline_time=datetime(2026, month, day, hour, minute, tzinfo=UTC),
-                # Flags of a sync made before gameweek 2's deadline: by the times
-                # asked about below, the next deadline is gameweek 3's.
-                is_current=id == 1,
-                is_next=id == 2,
+                is_current=id == 2,
+                is_next=id == 3,
                 finished=finished,
                 data_checked=data_checked,
             )
             for id, month, day, hour, minute, finished, data_checked in [
                 (4, 9, 5, 10, 45, False, False),
-                (2, 8, 22, 10, 0, False, False),
+                (2, 8, 22, 10, 0, True, True),
                 (1, 8, 15, 17, 30, True, True),
                 (3, 8, 29, 12, 15, False, False),
             ]
@@ -268,7 +266,7 @@ def test_gameweeks_past_their_ttl_are_still_listed_marked_stale(
         }
         for id, deadline_time, finished, data_checked, status in [
             (1, "2026-08-15T17:30:00Z", True, True, "FINALIZED"),
-            (2, "2026-08-22T10:00:00Z", False, False, "PROVISIONAL"),
+            (2, "2026-08-22T10:00:00Z", True, True, "FINALIZED"),
             (3, "2026-08-29T12:15:00Z", False, False, "PROVISIONAL"),
             (4, "2026-09-05T10:45:00Z", False, False, "PROVISIONAL"),
         ]
@@ -282,6 +280,14 @@ def test_gameweeks_past_their_ttl_are_still_listed_marked_stale(
         answer_at(day_before + timedelta(minutes=30)),
         answer_at(day_before + timedelta(minutes=30) + second),
     ]
+    # The TTL is 5 minutes from two hours before gameweek 3's deadline, not earlier.
+    deadline = datetime(2026, 8, 29, 12, 15, tzinfo=UTC)
+    window_start = deadline - timedelta(hours=2)
+    fetched(window_start - timedelta(minutes=30))
+    answers += [
+        answer_at(window_start - second),
+        answer_at(window_start),
+    ]
     # Fetched a minute before the two hours to the deadline: the TTL is then 5 minutes.
     before_window = datetime(2026, 8, 29, 10, 14, tzinfo=UTC)
     fetched(before_window)
@@ -289,13 +295,23 @@ def test_gameweeks_past_their_ttl_are_still_listed_marked_stale(
         answer_at(before_window + timedelta(minutes=5)),
         answer_at(before_window + timedelta(minutes=5) + second),
     ]
+    # The 5 minutes end at the deadline: the next one is then a week away.
+    fetched(deadline - timedelta(minutes=6))
+    answers += [
+        answer_at(deadline - second),
+        answer_at(deadline + second),
+    ]
 
     assert answers == [
         {"state": "ok", "items": items, "fetched_at": fetched_at, "stale": stale}
         for fetched_at, stale in [
             ("2026-08-28T09:40:00Z", False),
             ("2026-08-28T09:40:00Z", True),
+            ("2026-08-29T09:45:00Z", False),
+            ("2026-08-29T09:45:00Z", True),
             ("2026-08-29T10:14:00Z", False),
             ("2026-08-29T10:14:00Z", True),
+            ("2026-08-29T12:09:00Z", True),
+            ("2026-08-29T12:09:00Z", False),
         ]
     ]
