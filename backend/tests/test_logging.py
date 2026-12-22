@@ -96,6 +96,32 @@ def test_bytes_that_are_not_utf_8_in_the_place_of_a_name_are_logged_as_they_are(
     assert "SENTINEL" not in output
 
 
+def test_a_terminal_keeps_the_kind_of_a_logged_list_tuple_and_pair():
+    stream = Terminal()
+    configure_logging("INFO", stream)
+    fields = {
+        "picks": [1, 2],
+        "chips": (3, 4),
+        "history": {"weeks": [(5,)]},
+        "header": ("cookie", "SENTINEL"),
+        "headers": [("set-cookie", "SENTINEL")],
+        "scope_header": ["authorization", "SENTINEL"],
+    }
+    structlog.get_logger("app.example").info("squad synced", **fields)
+    logging.getLogger("library").info("squad synced", extra=fields)
+    output = stream.getvalue()
+    for value in (
+        "[1, 2]",
+        "(3, 4)",
+        "{'weeks': [(5,)]}",
+        "('cookie', 'REDACTED')",
+        "[('set-cookie', 'REDACTED')]",
+        "['authorization', 'REDACTED']",
+    ):
+        assert output.count(value) == 2
+    assert "SENTINEL" not in output
+
+
 def test_an_exception_logged_outside_its_except_block_keeps_its_traceback(logs):
     def refuse():
         raise ValueError("token refused")
