@@ -4,18 +4,26 @@ from functools import partial
 from typing import Any, ClassVar, Protocol
 
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.db import Base
 from app.fpl.client import FplClient
 from app.fpl.freshness import Collection, current_and_next
-from app.fpl.models import Fixture, Gameweek, Player, PlayerPoints, Team
+from app.fpl.models import (
+    Fixture,
+    Gameweek,
+    Player,
+    PlayerPoints,
+    SetPieceNote,
+    Team,
+)
 from app.sync.models import CollectorSnapshot, CollectorStatus
 
 BOOTSTRAP_STATIC_URL = "https://fantasy.premierleague.com/api/bootstrap-static/"
 FIXTURES_URL = "https://fantasy.premierleague.com/api/fixtures/"
 LIVE_URL = "https://fantasy.premierleague.com/api/event/{}/live/"
+SET_PIECE_NOTES_URL = "https://fantasy.premierleague.com/api/team/set-piece-notes/"
 
 
 class SignalCollector(Protocol):
@@ -43,8 +51,12 @@ class _FplCollector:
         response.raise_for_status()
         await run_in_threadpool(self._store, rows(response.json()), now)
 
+    def _delete_replaced(self, session: Session) -> None:
+        """Delete the stored rows that the new ones replace rather than update."""
+
     def _store(self, rows: Iterator[Base], now: datetime) -> None:
         with self._session_factory.begin() as session:
+            self._delete_replaced(session)
             for row in rows:
                 session.merge(row)
             session.merge(
@@ -143,12 +155,24 @@ class LivePointsCollector(_FplCollector):
         return dict(current_and_next(gameweeks, now)).get("current")
 
 
-class SetPieceNotesCollector:
+class SetPieceNotesCollector(_FplCollector):
     """Collects the clubs' set-piece notes from `team/set-piece-notes/`."""
 
-    def __init__(
-        self, fpl: FplClient, session_factory: sessionmaker[Session]
-    ) -> None: ...
+    _collection = Collection.SET_PIECE_NOTES
 
     async def collect(self, now: datetime) -> None:
-        pass
+        await self._collect_from(SET_PIECE_NOTES_URL, self._rows, now)
+
+    def _rows(self, data: dict[str, Any]) -> Iterator[Base]:
+        for team in data["teams"]:
+            for note in team["notes"]:
+                yield SetPieceNote(
+                    team_id=team["id"],
+                    info_message=note["info_message"],
+                    source_link=note["source_link"],
+                    external_link=note["external_link"],
+                )
+
+    def _delete_replaced(self, session: Session) -> None:
+        # A note has no ID of FPL's to update it by.
+        session.execute(delete(SetPieceNote))
