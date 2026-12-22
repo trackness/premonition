@@ -304,7 +304,7 @@ The points follow the matches of their gameweek:
 `GET /api/sync/collectors` lists what became of each collection:
 
 - One that succeeds clears its earlier failure and records when its data expires, if it does.
-- Where FPL's 404 only says that it has nothing yet or any more, the collection succeeds: an entry that joined after the deadline has no public picks and keeps its last stored team, if any; a Free Hit in its first gameweek returns no team; a deleted league has no standings; and a rival without a history keeps the chips stored for them. Any other 404 is a failure.
+- Where FPL's 404 only says that it has nothing yet or any more, the collection succeeds: an entry that joined after the deadline has no public picks and keeps its last stored team, if any; a deleted league has no standings; and a rival without a history keeps the chips stored for them. Any other 404 is a failure.
 - One that fails keeps what is stored, is recorded as failed, is logged at `error` with its traceback by the `app.sync.runner` logger, and is tried again at the next check. It does not stop the collections after it, although neither the fixtures nor the notes can be stored until the clubs are.
 - Neither a failure nor a pause is recorded on one of the entry's four collections if the entry is disconnected or replaced before it is written, nor on the standings or the chips if another league is selected by then.
 
