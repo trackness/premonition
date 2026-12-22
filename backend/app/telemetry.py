@@ -58,6 +58,9 @@ class LogFields(LogRecordProcessor):
     """Give every exported record its fields as on stdout: those bound with contextvars, and credentials redacted."""
 
     def on_emit(self, log_record: ReadWriteLogRecord) -> None:
+        # An event of structlog's that is a mapping is the body.
+        body = log_record.log_record.body
+        log_record.log_record.body = redact_fields({"body": body})["body"]
         attributes = log_record.log_record.attributes
         if isinstance(attributes, MutableMapping):
             for name, value in structlog.contextvars.get_contextvars().items():
