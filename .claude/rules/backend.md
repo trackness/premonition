@@ -7,7 +7,7 @@ paths:
 
 - Request bodies that accept one of several shapes use a discriminated union, named with `type` (`type AnyLeakOverride = Annotated[Starts | Cameo | Out, Field(discriminator="kind")]`), so validation errors, the generated schema's included, point at the field and not at a union branch.
 - Every route declares its error statuses with `error_responses(...)` from `app.problems`.
-- Database-backed endpoints are plain `def` handlers that take `SessionDep`. A handler that also calls FPL is `async def`: it awaits FPL through the shared client and does each piece of database work through `run_in_threadpool` (FastAPI re-exports Starlette's) in its own short transaction from `SessionFactoryDep`, never holding a transaction across an `await`.
+- Database-backed endpoints are plain `def` handlers that take `SessionDep`. A handler that also calls FPL or awaits a lock is `async def`: it awaits these, FPL through the shared client, and does each piece of database work through `run_in_threadpool` (FastAPI re-exports Starlette's) in its own short transaction from `SessionFactoryDep`, never holding a transaction across an `await`.
 - The handler or service that writes owns the transaction with `with session.begin():`.
 - A pure-read endpoint may take `ReadSessionDep` instead: it reads without waiting for or blocking a writer, and refuses writes.
 - Use FastAPI `BackgroundTasks` only for short, best-effort work after a response.

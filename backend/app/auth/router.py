@@ -32,7 +32,7 @@ from app.auth.keep_alive import (
     stored_credential,
 )
 from app.auth.models import FplCredential, VaultKey
-from app.auth.vault import Vault, VaultDep, VaultStatus
+from app.auth.vault import VaultDep, VaultStatus, VaultUnavailable
 from app.db import ReadSessionDep, SessionFactoryDep
 from app.fpl.client import FplClientDep
 from app.fpl.freshness import NowDep
@@ -66,13 +66,6 @@ class Refreshed(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     expires_at: AwareDatetime
-
-
-def _require_ready(vault: Vault) -> None:
-    """Answer 503 unless the vault can encrypt and decrypt."""
-    # Called by the handler, not a dependency: an invalid body is still a 422.
-    if vault.status is not VaultStatus.READY:
-        raise HTTPException(503)
 
 
 def _require_user_jwt(token: str) -> str:
@@ -130,7 +123,9 @@ async def import_sign_in(
     lock: RefreshLockDep,
     now: NowDep,
 ) -> Connection:
-    _require_ready(vault)
+    # Checked here, not in a dependency: an invalid body is still a 422.
+    if vault.status is not VaultStatus.READY:
+        raise HTTPException(503)
     # The authority is a URL, with colons of its own.
     authority, client_id = sign_in.key.removeprefix("oidc.user:").rsplit(":", 1)
     try:
@@ -193,8 +188,6 @@ async def refresh_tokens(
     lock: RefreshLockDep,
     now: NowDep,
 ) -> Refreshed:
-    _require_ready(vault)
-
     def read() -> Refreshed:
         with session_factory.begin() as session:
             credential = stored_credential(session)
@@ -210,3 +203,5 @@ async def refresh_tokens(
         raise HTTPException(409, "SIGN_IN_EXPIRED") from None
     except NotSignedIn:
         raise HTTPException(409, "NOT_SIGNED_IN") from None
+    except VaultUnavailable:
+        raise HTTPException(503) from None
