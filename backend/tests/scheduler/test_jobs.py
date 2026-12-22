@@ -341,7 +341,17 @@ def stored_rows(session_factory) -> list[tuple]:
             "FplGameUpdating",
             False,
         ),
-        ("tokens", KEY, refused("invalid_request"), [1, 2], "DecodingError", False),
+        ("tokens", KEY, refused("invalid_request"), [1, 2], "HTTPStatusError", False),
+        (
+            "tokens",
+            KEY,
+            httpx2.Response(
+                500, json={"error": "server_error", "error_description": ECHO}
+            ),
+            [1, 2],
+            "HTTPStatusError",
+            False,
+        ),
         ("tokens", KEY, refused("invalid_grant"), [1, 1], None, True),
     ],
     ids=[
@@ -353,6 +363,7 @@ def stored_rows(session_factory) -> list[tuple]:
         "503",
         "html-page",
         "another-error",
+        "server-error",
         "lapse",
     ],
 )
