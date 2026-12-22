@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from app.auth.models import FplCredential
 from app.auth.vault import Vault
@@ -227,6 +228,25 @@ def test_an_import_stores_the_private_classic_leagues_of_the_entry(
     assert {item["id"]: item["name"] for item in leagues["items"]} == private
     selected = [item["id"] for item in leagues["items"] if item["selected"]]
     assert selected == ([80000003] if read_only else [])
+
+
+def test_connecting_the_same_public_entry_again_keeps_the_chosen_league(
+    app, session_factory
+):
+    entry = {"entry_id": 90000001}
+    # An unhandled exception is then answered, as a server does it.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        client.post("/api/auth/connect", json=entry).raise_for_status()
+        client.put("/api/fpl/leagues/80000003/selected").raise_for_status()
+
+        response = client.post("/api/auth/connect", json=entry)
+
+        assert response.status_code == 200
+        leagues = client.get("/api/fpl/leagues").json()["items"]
+    with session_factory() as session:
+        assert session.scalars(select(FplCredential.entry_id)).all() == [90000001]
+    assert {item["id"] for item in leagues} == set(range(80000001, 80000017))
+    assert [item["id"] for item in leagues if item["selected"]] == [80000003]
 
 
 def test_connecting_a_public_entry_id_needs_no_master_key(app, client, fpl):
