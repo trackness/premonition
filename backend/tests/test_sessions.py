@@ -3,7 +3,6 @@ import threading
 import time
 from collections.abc import Generator
 from datetime import UTC, datetime
-from unittest.mock import ANY
 
 import pytest
 from sqlalchemy import select
@@ -65,7 +64,7 @@ def test_a_read_session_does_not_wait_for_a_writer(client, settings):
             "state": "not_synced",
             "items": [],
             "fetched_at": None,
-            "stale": ANY,
+            "stale": False,
         }
         assert time.monotonic() - started < 1
     finally:
