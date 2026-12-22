@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import ANY
 
 from fastapi.testclient import TestClient
-from sqlalchemy import event
+from sqlalchemy import delete, event
 
 from app.db import get_read_engine
 from app.fpl.freshness import current_time
@@ -345,6 +345,50 @@ def test_gameweeks_keep_their_last_good_items_with_a_note_when_the_refresh_faile
 ):
     fetched_at = datetime(2026, 8, 23, 9, 30, tzinfo=UTC)
     app.dependency_overrides[current_time] = lambda: fetched_at + timedelta(minutes=1)
+
+    def answer_with(*rows):
+        with session_factory.begin() as session:
+            session.execute(delete(CollectorSnapshot))
+            session.add_all(
+                CollectorSnapshot(
+                    name=name,
+                    fetched_at=at,
+                    expires_at=at and at + timedelta(minutes=30),
+                    status=status,
+                    detail=detail,
+                )
+                for name, at, status, detail in rows
+            )
+        return client.get("/api/fpl/gameweeks").json()
+
+    url = "https://fantasy.premierleague.com/api/bootstrap-static/"
+    unauthorized = (
+        f"Client error '401 Unauthorized' for url '{url}?access_token=s3cr3t' "
+        "(Authorization: Bearer t0ken)"
+    )
+    unavailable = f"Server error '503 Service Unavailable' for url '{url}'"
+
+    def gameweeks(status, detail=None, at=fetched_at):
+        return ("bootstrap-static", at, status, detail)
+
+    failed = gameweeks(CollectorStatus.FAILED, unauthorized)
+    paused = gameweeks(CollectorStatus.PAUSED, unavailable)
+    never_failed = gameweeks(CollectorStatus.FAILED, unauthorized, at=None)
+    never_paused = gameweeks(CollectorStatus.PAUSED, unavailable, at=None)
+    other_fetched = ("set-piece-notes", fetched_at, CollectorStatus.OK, None)
+    other_failed = ("fixtures", None, CollectorStatus.FAILED, "Connection timed out")
+
+    # Before the gameweeks are first fetched there are none to hold.
+    answers = [
+        answer_with(never_failed),
+        answer_with(never_paused),
+        answer_with(never_failed, other_fetched),
+        answer_with(never_paused, other_fetched),
+        # Another collection's failure is not the gameweeks'.
+        answer_with(other_failed),
+        answer_with(other_failed, other_fetched),
+    ]
+
     with session_factory.begin() as session:
         session.add_all(
             Gameweek(
@@ -359,44 +403,12 @@ def test_gameweeks_keep_their_last_good_items_with_a_note_when_the_refresh_faile
             for id, day in [(1, 22), (2, 29)]
         )
 
-    def answer_after(
-        status, detail=None, fixtures_status=CollectorStatus.OK, fixtures_detail=None
-    ):
-        with session_factory.begin() as session:
-            for name, row_status, row_detail in [
-                ("bootstrap-static", status, detail),
-                ("fixtures", fixtures_status, fixtures_detail),
-            ]:
-                session.merge(
-                    CollectorSnapshot(
-                        name=name,
-                        fetched_at=fetched_at,
-                        expires_at=fetched_at + timedelta(minutes=30),
-                        status=row_status,
-                        detail=row_detail,
-                    )
-                )
-        return client.get("/api/fpl/gameweeks").json()
-
-    url = "https://fantasy.premierleague.com/api/bootstrap-static/"
-    answers = [
-        answer_after(CollectorStatus.OK),
-        answer_after(CollectorStatus.STALE, "Older than its TTL"),
-        answer_after(
-            CollectorStatus.FAILED,
-            f"Client error '401 Unauthorized' for url '{url}?access_token=s3cr3t' "
-            "(Authorization: Bearer t0ken)",
-        ),
-        answer_after(
-            CollectorStatus.PAUSED,
-            f"Server error '503 Service Unavailable' for url '{url}'",
-        ),
-        # Another collection's failure is not the gameweeks'.
-        answer_after(
-            CollectorStatus.OK,
-            fixtures_status=CollectorStatus.FAILED,
-            fixtures_detail="Connection timed out",
-        ),
+    answers += [
+        answer_with(gameweeks(CollectorStatus.OK)),
+        answer_with(gameweeks(CollectorStatus.STALE, "Older than its TTL")),
+        answer_with(failed),
+        answer_with(paused),
+        answer_with(gameweeks(CollectorStatus.OK), other_failed),
     ]
 
     items = [
@@ -413,7 +425,24 @@ def test_gameweeks_keep_their_last_good_items_with_a_note_when_the_refresh_faile
             (2, "2026-08-29T10:00:00Z", False, False, "PROVISIONAL"),
         ]
     ]
-    assert answers == [
+    never_fetched = [
+        {
+            "state": state,
+            "items": [],
+            "fetched_at": None,
+            "stale": False,
+            "note": note,
+        }
+        for state, note in [
+            ("not_synced", SomeNote()),
+            ("not_synced", SomeNote()),
+            ("not_collected", SomeNote()),
+            ("not_collected", SomeNote()),
+            ("not_synced", None),
+            ("not_collected", None),
+        ]
+    ]
+    once_fetched = [
         {
             "state": "ok",
             "items": items,
@@ -423,6 +452,7 @@ def test_gameweeks_keep_their_last_good_items_with_a_note_when_the_refresh_faile
         }
         for note in [None, None, SomeNote(), SomeNote(), None]
     ]
-    for answer in answers[2:4]:
+    assert answers == never_fetched + once_fetched
+    for answer in answers:
         for secret in ("://", "premierleague.com", "s3cr3t", "t0ken"):
-            assert secret not in answer["note"]
+            assert secret not in (answer["note"] or "")
