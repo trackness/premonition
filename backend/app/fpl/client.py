@@ -44,10 +44,10 @@ class FplClient:
         data: Mapping[str, str] | None = None,
         headers: Mapping[str, str] | None = None,
     ) -> httpx2.Response:
-        """Send once, within the host's rate, and return the answer whatever its status.
+        """Send once, within the host's rate: for a request that must never be sent again.
 
-        A 503 or an HTML page raises `FplGameUpdating` instead.
-        For a request that must never be sent again.
+        A 503 or an HTML page raises `FplGameUpdating`. Any other answer is returned,
+        whatever its status.
         """
         async with self._limiters[httpx2.URL(url).host]:
             response = await self._client.request(
@@ -68,8 +68,7 @@ class FplClient:
 
         async def get() -> httpx2.Response:
             response = await self.request("GET", url, headers=headers)
-            status = response.status_code
-            if status == 429 or response.is_server_error:
+            if response.status_code == 429 or response.is_server_error:
                 response.raise_for_status()
             return response
 

@@ -40,11 +40,11 @@ class FplGameUpdating(Exception):
 
 
 def add_outbound_error_handlers(app: FastAPI) -> None:
-    """Map an unhandled outbound failure to 504 (timeout) or 502, with no upstream details.
+    """Map an unhandled outbound failure to a problem with no upstream details.
 
-    `FplGameUpdating` is a 503 whose detail is `FPL_GAME_UPDATING`.
-
-    Starlette picks the most specific class along the exception's MRO, so a timeout is never a 502.
+    `FplGameUpdating` is a 503 with the detail `FPL_GAME_UPDATING`, a timeout a 504 and
+    any other `httpx2.HTTPError` a 502. Starlette picks the most specific class along the
+    exception's MRO, so a timeout is never a 502.
     """
 
     @app.exception_handler(httpx2.TimeoutException)
