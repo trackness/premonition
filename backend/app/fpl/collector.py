@@ -24,9 +24,10 @@ from app.fpl.client import FplClient
 from app.fpl.freshness import Collection, CurrentOrNext, current_and_next
 from app.fpl.leagues import (
     ENTRY_URL,
+    Selection,
     connected_entry_id,
+    current_selection,
     mark_collected,
-    selected_league_id,
 )
 from app.fpl.models import (
     Fixture,
@@ -455,18 +456,14 @@ def _results_from_entry(entry: dict[str, Any], league_id: int) -> list[dict[str,
     ]
 
 
-def _selection(session: Session) -> tuple[int | None, int | None]:
-    """The selected league and the connected entry."""
-    return selected_league_id(session), connected_entry_id(session)
-
-
 class LeagueStandingsCollector(_FplCollector):
     """Collects the top of the selected league, and the user's own entry, as rivals."""
 
     _collection = Collection.LEAGUE_STANDINGS
 
     async def collect(self, now: datetime, expires_at: datetime | None = None) -> None:
-        league_id, entry_id = await run_in_threadpool(self._read_selection)
+        selection = await run_in_threadpool(self._read_selection)
+        entry_id, league_id = selection
         if league_id is None:
             return
         data = await self._read_json(STANDINGS_URL.format(league_id=league_id))
@@ -475,19 +472,15 @@ class LeagueStandingsCollector(_FplCollector):
         if entry_id is not None and entry_id not in [r["entry"] for r in results]:
             entry = await self._read_json(ENTRY_URL.format(entry_id=entry_id))
             results += _results_from_entry(entry, league_id)
-        await run_in_threadpool(
-            self._store, league_id, entry_id, results, now, expires_at
-        )
+        await run_in_threadpool(self._store, selection, results, now, expires_at)
 
-    def _read_selection(self) -> tuple[int | None, int | None]:
-        """The selected league and the connected entry."""
+    def _read_selection(self) -> Selection:
         with self._session_factory() as session:
-            return _selection(session)
+            return current_selection(session)
 
     def _store(
         self,
-        league_id: int,
-        entry_id: int | None,
+        selection: Selection,
         results: list[dict[str, Any]],
         now: datetime,
         expires_at: datetime | None,
@@ -495,8 +488,9 @@ class LeagueStandingsCollector(_FplCollector):
         with self._session_factory.begin() as session:
             # Another league can be selected, or another entry connected, while FPL
             # answers.
-            if _selection(session) != (league_id, entry_id):
+            if current_selection(session) != selection:
                 return
+            league_id = selection.league_id
             of_league = Rival.league_id == league_id
             listed = [result["entry"] for result in results]
             session.execute(
@@ -543,16 +537,16 @@ class RivalChipsCollector(_FplCollector):
             ):
                 return
 
-    def _read_rivals(self) -> tuple[tuple[int | None, int | None], list[int]]:
+    def _read_rivals(self) -> tuple[Selection, list[int]]:
         """The selection, and the entries of the selected league's rivals."""
         with self._session_factory() as session:
-            selection = _selection(session)
-            query = select(Rival.entry_id).where(Rival.league_id == selection[0])
+            selection = current_selection(session)
+            query = select(Rival.entry_id).where(Rival.league_id == selection.league_id)
             return selection, list(session.scalars(query))
 
     def _store_chips(
         self,
-        selection: tuple[int | None, int | None],
+        selection: Selection,
         entry_id: int,
         chips: list[dict[str, Any]],
         completed_at: datetime | None,
@@ -566,12 +560,14 @@ class RivalChipsCollector(_FplCollector):
         with self._session_factory.begin() as session:
             # Another league can be selected, or another entry connected, while FPL
             # answers.
-            if _selection(session) != selection:
+            if current_selection(session) != selection:
                 return False
             # A rival removed meanwhile matches no row.
             session.execute(
                 update(Rival)
-                .where(Rival.league_id == selection[0], Rival.entry_id == entry_id)
+                .where(
+                    Rival.league_id == selection.league_id, Rival.entry_id == entry_id
+                )
                 .values(chips_used=chips)
             )
             if completed_at is not None:

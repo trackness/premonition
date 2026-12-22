@@ -42,8 +42,7 @@ from app.fpl.freshness import (
 from app.fpl.leagues import (
     SELECTED_LEAGUE_COLLECTIONS,
     EntryLeaguesCollector,
-    connected_entry_id,
-    selected_league_id,
+    current_selection,
 )
 from app.fpl.models import Fixture, Gameweek
 from app.http_client import FplGameUpdating
@@ -155,12 +154,15 @@ def _owner(session: Session, collection: Collection) -> tuple[int | None, ...] |
 
     `None` if it does not apply.
     """
-    owner = []
-    if collection in _OF_THE_ENTRY:
-        owner.append(connected_entry_id(session))
-    if collection in SELECTED_LEAGUE_COLLECTIONS:
-        owner.append(selected_league_id(session))
-    return None if None in owner else tuple(owner)
+    if collection not in _OF_THE_ENTRY:
+        return ()
+    selection = current_selection(session)
+    owner = (
+        selection
+        if collection in SELECTED_LEAGUE_COLLECTIONS
+        else (selection.entry_id,)
+    )
+    return None if None in owner else owner
 
 
 def _plan(

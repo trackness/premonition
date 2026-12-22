@@ -1,7 +1,7 @@
 from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import delete, select, update
@@ -37,6 +37,17 @@ def connected_entry_id(session: Session) -> int | None:
 
 def selected_league_id(session: Session) -> int | None:
     return session.scalar(select(League.id).where(League.selected))
+
+
+class Selection(NamedTuple):
+    """The connected entry and the selected league: whose the entry's data is."""
+
+    entry_id: int | None
+    league_id: int | None
+
+
+def current_selection(session: Session) -> Selection:
+    return Selection(connected_entry_id(session), selected_league_id(session))
 
 
 @contextmanager
