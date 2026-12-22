@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from app.fpl.models import Fixture, Gameweek, Player
+from app.fpl.models import Fixture, Gameweek, Player, SetPieceNote
 from app.scheduler.jobs import get_clock
 from app.scheduler.lifespan import get_scheduler
 from app.sync.models import CollectorSnapshot, CollectorStatus
@@ -259,3 +259,65 @@ def test_each_failed_collection_is_logged_as_an_error_with_its_traceback(
             traceback.startswith("Traceback") and error in traceback
             for traceback in tracebacks
         ), collection
+
+
+def test_set_piece_notes_are_collected_once_they_are_24_hours_old(
+    app, session_factory, offline_fpl, fpl
+):
+    day = timedelta(hours=24)
+    # A day later it is one hour before a recorded deadline, where other data ages faster.
+    collected_at = datetime(2026, 9, 4, 17, 30, tzinfo=UTC) - timedelta(hours=1) - day
+    now = collected_at
+    app.dependency_overrides[get_clock] = lambda: lambda: now
+    # A row that has never been fetched is as due as a missing one.
+    with session_factory.begin() as session:
+        session.add(
+            CollectorSnapshot(
+                name="set-piece-notes",
+                fetched_at=None,
+                expires_at=None,
+                status=CollectorStatus.FAILED,
+                detail="refused",
+            )
+        )
+
+    paths = ("bootstrap-static/", "fixtures/", "team/set-piece-notes/")
+
+    def requested_at(time: datetime, run: Callable[..., None]) -> list[str]:
+        nonlocal now
+        now = time
+        offline_fpl.requests.clear()
+        run()
+        requested = [
+            str(request.url).removeprefix(FPL_API) for request in offline_fpl.requests
+        ]
+        return sorted(path for path in requested if path in paths)
+
+    def notes_row() -> tuple[str, datetime | None, datetime | None, str | None]:
+        with session_factory() as session:
+            row = session.get_one(CollectorSnapshot, "set-piece-notes")
+            return row.status, row.fetched_at, row.expires_at, row.detail
+
+    with running(app) as run:
+        # The notes refer to clubs, which this run has to store first.
+        requested_at(collected_at, run)
+        assert notes_row() == ("ok", collected_at, collected_at + day, None)
+        with session_factory() as session:
+            assert set(
+                session.execute(
+                    select(SetPieceNote.team_id, SetPieceNote.info_message)
+                ).tuples()
+            ) == {
+                (team["id"], note["info_message"])
+                for team in fpl("set-piece-notes")["teams"]
+                for note in team["notes"]
+            }
+
+        assert requested_at(collected_at + day, run) == [
+            "bootstrap-static/",
+            "fixtures/",
+        ]
+
+        later = collected_at + day + timedelta(microseconds=1)
+        assert requested_at(later, run) == ["team/set-piece-notes/"]
+        assert notes_row() == ("ok", later, later + day, None)
