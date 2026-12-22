@@ -10,7 +10,7 @@ from fastapi import APIRouter
 from fastapi.testclient import TestClient
 
 from app.fpl.client import FplClientDep, get_retry_sleep
-from app.http_client import get_rate_limiters
+from app.http_client import FplGameUpdating, get_rate_limiters
 
 # Six requests to each host: one more than it may get at once.
 FPL_REQUESTS = [
@@ -142,7 +142,7 @@ RETRIED = [
     ([status(502), status(502), status(502), ANSWER], 3, "HTTPStatusError 502"),
 ]
 NOT_RETRIED = [
-    ([status(503), ANSWER], 1, "503 "),
+    ([status(503), ANSWER], 1, "FplGameUpdating"),
     ([status(404), ANSWER], 1, "404 "),
 ]
 # Faults in the program, raised while sending: waiting cannot mend them.
@@ -170,6 +170,8 @@ async def read_through_failures(client: FplClientDep) -> list[str]:
                 response = await client.get_with_retries(url, headers={"x-read": "1"})
             else:
                 response = await client.request("GET", url)
+        except FplGameUpdating:
+            outcomes.append("FplGameUpdating")
         except httpx2.HTTPStatusError as error:
             outcomes.append(f"HTTPStatusError {error.response.status_code}")
         except httpx2.HTTPError as error:
@@ -211,6 +213,10 @@ def test_a_read_that_fails_is_sent_again_after_growing_random_waits(
     assert outcomes == [outcome for _, _, outcome in cases]
     asked = Counter(str(request.url) for request in offline_fpl.requests)
     assert [asked[url] for url in READ_URLS] == [attempts for _, attempts, _ in cases]
+    # A 503 says that FPL is updating the game: the caller can tell it from every
+    # other failure, and it is not sent again.
+    updating = len(RETRIED)
+    assert (outcomes[updating], asked[READ_URLS[updating]]) == ("FplGameUpdating", 1)
     # Every attempt carries the caller's headers and counts against the rate limit.
     with_headers = sum(r.headers.get("x-read") == "1" for r in offline_fpl.requests)
     with_retries = RETRIED + NOT_RETRIED + FAULTS

@@ -35,6 +35,10 @@ async def get_rate_limiters() -> AsyncIterator[RateLimiters]:
 RateLimitersDep = Annotated[RateLimiters, Depends(get_rate_limiters, scope="lifespan")]
 
 
+class FplGameUpdating(Exception):
+    """FPL answered that the game is being updated."""
+
+
 def add_outbound_error_handlers(app: FastAPI) -> None:
     """Map an unhandled outbound failure to 504 (timeout) or 502, with no upstream details.
 
