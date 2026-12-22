@@ -67,8 +67,7 @@ def choose_league(session: Session, league_id: int) -> bool:
     whether the league is listed: if it is not, nothing changes.
     """
     with selection_change(session):
-        # Compared here, because the database cannot be asked for an ID of any size.
-        if league_id not in session.scalars(select(League.id)).all():
+        if session.get(League, league_id) is None:
             return False
         session.execute(update(League).values(selected=League.id == league_id))
         session.execute(update(FplCredential).values(cleared_league_name=None))
