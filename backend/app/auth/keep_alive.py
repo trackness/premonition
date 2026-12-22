@@ -1,3 +1,5 @@
+from collections.abc import Generator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import cast
 
@@ -34,6 +36,31 @@ class TokenAnswer(TokenEndpointBody):
     expires_in: int
 
 
+def _token_answer(response: httpx2.Response) -> TokenAnswer | None:
+    """The new tokens, or `None` if the refresh token is no longer accepted."""
+    try:
+        if (
+            response.status_code == 400
+            and TokenRefusal.model_validate_json(response.content).error
+            == "invalid_grant"
+        ):
+            return None
+        return TokenAnswer.model_validate_json(response.content)
+    except ValidationError as error:
+        raise httpx2.DecodingError("the token answer failed validation") from error
+
+
+@contextmanager
+def _updating_credential(
+    session_factory: sessionmaker[Session], now: datetime
+) -> Generator[FplCredential]:
+    """The stored credential, to change in one transaction that dates the update."""
+    with session_factory.begin() as session:
+        credential = session.get_one(FplCredential, 1)
+        yield credential
+        credential.updated_at = now
+
+
 async def refresh_if_due(
     fpl: FplClient,
     session_factory: sessionmaker[Session],
@@ -61,34 +88,23 @@ async def refresh_if_due(
             "client_id": cast(str, credential.oidc_client_id),
         },
     )
+    answer = _token_answer(response)
 
     def lapse() -> None:
-        with session_factory.begin() as session:
-            stored = session.get_one(FplCredential, 1)
+        with _updating_credential(session_factory, now) as stored:
             stored.lapsed_at = now
-            stored.updated_at = now
 
-    try:
-        if (
-            response.status_code == 400
-            and TokenRefusal.model_validate_json(response.content).error
-            == "invalid_grant"
-        ):
-            await run_in_threadpool(lapse)
-            raise SignInExpired
-        answer = TokenAnswer.model_validate_json(response.content)
-    except ValidationError as error:
-        raise httpx2.DecodingError("the token answer failed validation") from error
+    if answer is None:
+        await run_in_threadpool(lapse)
+        raise SignInExpired
     new_expires_at = now + timedelta(seconds=answer.expires_in)
 
     def store() -> None:
-        with session_factory.begin() as session:
-            stored = session.get_one(FplCredential, 1)
+        with _updating_credential(session_factory, now) as stored:
             stored.access_token = vault.encrypt(answer.access_token)
             if answer.refresh_token is not None:
                 stored.refresh_token = vault.encrypt(answer.refresh_token)
             stored.expires_at = new_expires_at
-            stored.updated_at = now
 
     await run_in_threadpool(store)
     return new_expires_at
