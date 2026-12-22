@@ -12,12 +12,16 @@ from app.fpl.client import FplClient
 ME_URL = "https://fantasy.premierleague.com/api/me/"
 
 
+class SignInRefused(Exception):
+    """FPL does not confirm a user for the access token."""
+
+
 class Player(BaseModel):
-    entry: int
+    entry: int | None
 
 
 class Me(BaseModel):
-    player: Player
+    player: Player | None
 
 
 async def connect(
@@ -32,12 +36,20 @@ async def connect(
     refresh_token: str,
     expires_at: datetime,
 ) -> FplCredential:
-    """Store a sign-in as that of the entry FPL says holds its access token."""
+    """Store a sign-in as that of the entry FPL says holds its access token.
+
+    Raises `SignInRefused` if FPL does not confirm a user for it.
+    """
     response = await fpl.get_with_retries(
         ME_URL,
         headers={"X-Api-Authorization": f"Bearer {access_token}"},
     )
-    entry_id = Me.model_validate_json(response.content).player.entry
+    if response.status_code in (401, 403):
+        raise SignInRefused
+    player = Me.model_validate_json(response.content).player
+    if player is None or player.entry is None:
+        raise SignInRefused
+    entry_id = player.entry
 
     def store() -> FplCredential:
         with session_factory.begin() as session:
