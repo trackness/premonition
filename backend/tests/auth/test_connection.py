@@ -321,6 +321,12 @@ def test_an_import_of_another_entry_replaces_the_read_only_one(
         Collection.LEAGUE_STANDINGS,
         Collection.RIVAL_CHIPS,
     )
+    of_no_entry = (
+        Collection.BOOTSTRAP_STATIC,
+        Collection.FIXTURES,
+        Collection.LIVE_POINTS,
+        Collection.SET_PIECE_NOTES,
+    )
     with session_factory.begin() as session:
         session.add(
             FplCredential(
@@ -352,12 +358,22 @@ def test_an_import_of_another_entry_replaces_the_read_only_one(
                     fetched_at=earlier,
                 )
             )
-        for name in (*of_previous, Collection.ENTRY_LEAGUES):
+        for name in (*of_previous, Collection.ENTRY_LEAGUES, *of_no_entry):
             session.add(
                 CollectorSnapshot(
                     name=name, fetched_at=earlier, status=CollectorStatus.OK
                 )
             )
+
+    def rows_of_no_entry():
+        with session_factory() as session:
+            return session.execute(
+                select(*CollectorSnapshot.__table__.columns)
+                .where(CollectorSnapshot.name.in_(of_no_entry))
+                .order_by(CollectorSnapshot.name)
+            ).all()
+
+    before = rows_of_no_entry()
     offline_fpl.answer(f"{FPL_API}me/", httpx2.Response(200, json=fpl("me")))
 
     response = client.post(
@@ -376,6 +392,8 @@ def test_an_import_of_another_entry_replaces_the_read_only_one(
         assert [session.get(CollectorSnapshot, name) for name in of_previous] == [
             None
         ] * 3
+    # What is collected of no entry in particular stays as it was.
+    assert rows_of_no_entry() == before
 
 
 def test_connecting_a_public_entry_id_needs_no_master_key(app, client, fpl):
