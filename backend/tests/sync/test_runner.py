@@ -99,30 +99,43 @@ def test_a_sync_clears_the_earlier_failure_and_says_when_the_data_expires(
 
 @pytest.mark.parametrize("collection", ["bootstrap-static", "fixtures"])
 @pytest.mark.parametrize(
-    "failure",
+    ("failure", "recorded", "wait"),
     [
         pytest.param(
-            httpx2.ConnectError("[Errno 111] Connection refused"), id="network-error"
+            httpx2.ConnectError("[Errno 111] Connection refused"),
+            "failed",
+            timedelta(),
+            id="network-error",
         ),
-        pytest.param(httpx2.Response(500), id="server-error"),
+        pytest.param(httpx2.Response(500), "failed", timedelta(), id="server-error"),
         # The client hands back a 4xx without raising.
         pytest.param(
-            httpx2.Response(404, json={"detail": "Not found."}), id="not-found"
+            httpx2.Response(404, json={"detail": "Not found."}),
+            "failed",
+            timedelta(),
+            id="not-found",
         ),
+        # FPL updating the game pauses the sync for a time.
         pytest.param(
-            httpx2.Response(503, json="The game is being updated."), id="updating-503"
+            httpx2.Response(503, json="The game is being updated."),
+            "paused",
+            timedelta(minutes=5),
+            id="updating-503",
         ),
         pytest.param(
             httpx2.Response(200, html="<html>The game is being updated.</html>"),
+            "paused",
+            timedelta(minutes=5),
             id="updating-page",
         ),
     ],
 )
 def test_a_failed_fetch_is_recorded_keeps_what_is_stored_and_is_tried_again(
-    app, session_factory, offline_fpl, fpl, collection, failure
+    app, session_factory, offline_fpl, fpl, collection, failure, recorded, wait
 ):
     collected_at = datetime(2026, 9, 1, 12, tzinfo=UTC)
-    later = collected_at + timedelta(minutes=31)
+    resumed_at = collected_at + wait
+    later = resumed_at + timedelta(minutes=31)
     now = collected_at
     app.dependency_overrides[get_clock] = lambda: lambda: now
     url = f"{FPL_API}{collection}/"
@@ -157,25 +170,27 @@ def test_a_failed_fetch_is_recorded_keeps_what_is_stored_and_is_tried_again(
     with running(app) as run:
         # Nothing has ever been fetched.
         run(may_raise=True)
-        assert row() == ("failed", None)
+        assert row() == (recorded, None)
         assert_detail_says_nothing_of_the_url()
 
         fpl_recovers()
+        now = resumed_at
         run()
-        assert row() == ("ok", collected_at)
+        assert row() == ("ok", resumed_at)
         collected = stored()
         assert all(collected)
 
         fpl_fails()
         now = later
         run(may_raise=True)
-        assert row() == ("failed", collected_at)
+        assert row() == (recorded, resumed_at)
         assert_detail_says_nothing_of_the_url()
         assert stored() == collected
 
         fpl_recovers()
+        now = later + wait
         run()
-        assert row() == ("ok", later)
+        assert row() == ("ok", later + wait)
 
 
 def test_a_failed_bootstrap_static_lets_due_fixtures_be_stored_only_when_clubs_are_stored(
