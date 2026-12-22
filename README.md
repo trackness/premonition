@@ -361,7 +361,7 @@ def register_jobs(scheduler: SchedulerDep, session_factory: SessionFactoryDep) -
 
 - Put database work in a plain `def` job. It runs in a worker thread, while an `async def` job runs on the event loop, which the synchronous sessions would block. A job that also makes outbound calls is `async def`, and does each piece of database work through `run_in_threadpool` in its own short transaction, never holding one across an `await`.
 - What a job uses is a parameter of `register_jobs`, a [lifespan dependency](https://fastapi.tiangolo.com/advanced/lifespan/), so it closes only after [the wait for the runs in progress](#stopping).
-- An `async def` job can make outbound calls with the shared client, `HttpClientDep`.
+- An `async def` job can ask FPL and its login server through `FplClientDep`, and make any other outbound call with the shared client, `HttpClientDep`.
 - Open the job's own session with `session_factory.begin()`: committed on success, rolled back on error, always closed. Never hand a request's session to a job. The job's transaction holds SQLite's write lock from its first statement until it ends; other writes, and reads outside `ReadSessionDep`, wait for it at most five seconds and then fail with "database is locked", so keep the transaction short.
 - A trigger's times are in UTC unless it names a `timezone`.
 - A run may start up to 60 seconds late; a later one is skipped. Set `misfire_grace_time` on a job to change that.

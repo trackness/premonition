@@ -19,7 +19,7 @@ def register_jobs(
 ) -> None:
     """Add the application's jobs here with `scheduler.add_job`; this runs at every startup.
 
-    Declare what the jobs use as further parameters, such as `SessionFactoryDep` and `HttpClientDep`.
+    Declare what the jobs use as further parameters, such as `SessionFactoryDep`, `FplClientDep` for FPL and `HttpClientDep` for any other outbound call.
     """
     scheduler.add_job(collect_due, "interval", minutes=1, args=[sync])
     scheduler.add_job(
