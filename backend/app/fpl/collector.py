@@ -37,8 +37,9 @@ class _FplCollector:
     A collector names the collection it marks in `_collection`, and its `collect` calls
     `_collect_from` with the URL to read and what makes rows of the decoded answer.
     Each row is merged: it updates the stored row with its primary key, or is added.
-    A collector whose rows cannot be updated that way also overrides
-    `_delete_replaced`, which runs first, in the same transaction.
+    Stored rows that the answer no longer has are kept. A collector whose rows have no
+    key of FPL's, or must go when FPL drops them, also overrides `_delete_replaced`,
+    which runs first, in the same transaction.
     """
 
     _collection: ClassVar[Collection]
@@ -50,6 +51,10 @@ class _FplCollector:
     async def _collect_from(
         self, url: str, rows: Callable[[Any], Iterator[Base]], now: datetime
     ) -> None:
+        """Read `url` and store the `rows` of its answer as collected at `now`.
+
+        Any failure is raised, and leaves what is stored as it was.
+        """
         response = await self._fpl.get_with_retries(url)
         response.raise_for_status()
         await run_in_threadpool(self._store, rows(response.json()), now)
