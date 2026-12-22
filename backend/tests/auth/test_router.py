@@ -63,6 +63,7 @@ FUTURE = datetime(2099, 3, 13, 15, 0, tzinfo=UTC)
 LAPSED = datetime(2026, 3, 13, 14, 50, tzinfo=UTC)
 
 
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
 @pytest.mark.parametrize(
     ("tokens", "expires_at", "lapsed_at", "sign_in_status"),
     [
@@ -73,9 +74,8 @@ LAPSED = datetime(2026, 3, 13, 14, 50, tzinfo=UTC)
     ids=["without-tokens", "with-tokens", "lapsed"],
 )
 def test_auth_status_reports_the_stored_sign_in(
-    client, session_factory, tokens, expires_at, lapsed_at, sign_in_status
+    master_key, client, session_factory, tokens, expires_at, lapsed_at, sign_in_status
 ):
-    # The app has no master key: what is stored is reported all the same.
     vault = Vault.from_secrets([KEY])
     with session_factory.begin() as session:
         session.add(
