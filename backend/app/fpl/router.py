@@ -77,7 +77,7 @@ def list_gameweeks(
             GAMEWEEKS_TTL,
             GAMEWEEKS_DEADLINE_TTL,
         ),
-        note="The last refresh from FPL failed."
+        note="-"
         if snapshot
         and snapshot.status in (CollectorStatus.FAILED, CollectorStatus.PAUSED)
         else None,
