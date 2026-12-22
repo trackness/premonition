@@ -36,6 +36,18 @@ export const zCollectorSnapshotOut = z.object({
 });
 
 /**
+ * Connection
+ */
+export const zConnection = z.object({
+    entry_id: z.int().nullable(),
+    sign_in_status: z.enum([
+        'NOT_SIGNED_IN',
+        'SIGNED_IN',
+        'EXPIRED'
+    ])
+});
+
+/**
  * ExecutionOutcome
  */
 export const zExecutionOutcome = z.enum([
@@ -74,6 +86,34 @@ export const zGameweekRef = z.object({
 export const zGameweekStatus = z.enum(['PROVISIONAL', 'FINALIZED']);
 
 /**
+ * CurrentOrNextGameweekOut
+ */
+export const zCurrentOrNextGameweekOut = z.object({
+    id: z.int(),
+    name: z.string(),
+    deadline_time: z.iso.datetime(),
+    finished: z.boolean(),
+    data_checked: z.boolean(),
+    which: z.enum(['current', 'next']),
+    status: zGameweekStatus.readonly()
+});
+
+/**
+ * CollectedOut[CurrentOrNextGameweekOut]
+ */
+export const zCollectedOutCurrentOrNextGameweekOut = z.object({
+    state: z.enum([
+        'not_synced',
+        'not_collected',
+        'ok'
+    ]),
+    items: z.array(zCurrentOrNextGameweekOut),
+    fetched_at: z.iso.datetime().nullable(),
+    stale: z.boolean(),
+    note: z.string().nullable()
+});
+
+/**
  * GameweekOut
  */
 export const zGameweekOut = z.object({
@@ -86,10 +126,52 @@ export const zGameweekOut = z.object({
 });
 
 /**
+ * CollectedOut[GameweekOut]
+ */
+export const zCollectedOutGameweekOut = z.object({
+    state: z.enum([
+        'not_synced',
+        'not_collected',
+        'ok'
+    ]),
+    items: z.array(zGameweekOut),
+    fetched_at: z.iso.datetime().nullable(),
+    stale: z.boolean(),
+    note: z.string().nullable()
+});
+
+/**
  * Health
  */
 export const zHealth = z.object({
     status: z.literal('ok')
+});
+
+/**
+ * LeagueOut
+ */
+export const zLeagueOut = z.object({
+    id: z.int(),
+    name: z.string(),
+    member_count: z.int().nullable(),
+    entry_rank: z.int().nullable(),
+    selected: z.boolean()
+});
+
+/**
+ * LeaguesOut
+ */
+export const zLeaguesOut = z.object({
+    state: z.enum([
+        'not_synced',
+        'not_collected',
+        'ok'
+    ]),
+    items: z.array(zLeagueOut),
+    fetched_at: z.iso.datetime().nullable(),
+    stale: z.boolean(),
+    note: z.string().nullable(),
+    cleared_league_name: z.string().nullable()
 });
 
 /**
@@ -110,6 +192,20 @@ export const zProjectionOut = z.object({
     source: zProjectionSource,
     expected_minutes: z.number(),
     expected_points: z.number()
+});
+
+/**
+ * PublicEntry
+ */
+export const zPublicEntry = z.object({
+    entry_id: z.int().gt(0)
+});
+
+/**
+ * Refreshed
+ */
+export const zRefreshed = z.object({
+    expires_at: z.iso.datetime()
 });
 
 /**
@@ -181,6 +277,25 @@ export const zSolveRunOut = z.object({
 });
 
 /**
+ * StoredUser
+ */
+export const zStoredUser = z.object({
+    access_token: z.string(),
+    refresh_token: z.string(),
+    expires_at: z.iso.datetime()
+});
+
+/**
+ * BrowserSignIn
+ *
+ * A signed-in user as `oidc-client-ts` keeps it in the browser's storage.
+ */
+export const zBrowserSignIn = z.object({
+    key: z.string().regex(/^oidc\.user:.+:[^:\/]+$/),
+    value: zStoredUser
+});
+
+/**
  * VaultStatus
  */
 export const zVaultStatus = z.enum([
@@ -195,7 +310,13 @@ export const zVaultStatus = z.enum([
 export const zAuthStatus = z.object({
     vault_status: zVaultStatus,
     key_fingerprint: z.string().nullable(),
-    entry_id: z.int().nullable()
+    entry_id: z.int().nullable(),
+    sign_in_status: z.enum([
+        'NOT_SIGNED_IN',
+        'SIGNED_IN',
+        'EXPIRED'
+    ]),
+    lapsed_at: z.iso.datetime().nullable()
 });
 
 /**
@@ -243,6 +364,33 @@ export const zValidationProblem = z.object({
 });
 
 /**
+ * CurrentOrNextGameweekOut
+ */
+export const zCurrentOrNextGameweekOutWritable = z.object({
+    id: z.int(),
+    name: z.string(),
+    deadline_time: z.iso.datetime(),
+    finished: z.boolean(),
+    data_checked: z.boolean(),
+    which: z.enum(['current', 'next'])
+});
+
+/**
+ * CollectedOut[CurrentOrNextGameweekOut]
+ */
+export const zCollectedOutCurrentOrNextGameweekOutWritable = z.object({
+    state: z.enum([
+        'not_synced',
+        'not_collected',
+        'ok'
+    ]),
+    items: z.array(zCurrentOrNextGameweekOutWritable),
+    fetched_at: z.iso.datetime().nullable(),
+    stale: z.boolean(),
+    note: z.string().nullable()
+});
+
+/**
  * GameweekOut
  */
 export const zGameweekOutWritable = z.object({
@@ -254,9 +402,48 @@ export const zGameweekOutWritable = z.object({
 });
 
 /**
+ * CollectedOut[GameweekOut]
+ */
+export const zCollectedOutGameweekOutWritable = z.object({
+    state: z.enum([
+        'not_synced',
+        'not_collected',
+        'ok'
+    ]),
+    items: z.array(zGameweekOutWritable),
+    fetched_at: z.iso.datetime().nullable(),
+    stale: z.boolean(),
+    note: z.string().nullable()
+});
+
+/**
  * Successful Response
  */
 export const zAuthStatusResponse = zAuthStatus;
+
+export const zImportSignInBody = zBrowserSignIn;
+
+/**
+ * Successful Response
+ */
+export const zImportSignInResponse = zConnection;
+
+export const zConnectEntryBody = zPublicEntry;
+
+/**
+ * Successful Response
+ */
+export const zConnectEntryResponse = zConnection;
+
+/**
+ * Successful Response
+ */
+export const zDisconnectEntryResponse = z.void();
+
+/**
+ * Successful Response
+ */
+export const zRefreshTokensResponse = zRefreshed;
 
 /**
  * Response List Scheduled Rules
@@ -289,11 +476,23 @@ export const zListExecutionAuditQuery = z.object({
 export const zListExecutionAuditResponse = z.array(zExecutionAuditOut);
 
 /**
- * Response List Gameweeks
- *
  * Successful Response
  */
-export const zListGameweeksResponse = z.array(zGameweekOut);
+export const zListGameweeksResponse = zCollectedOutGameweekOut;
+
+/**
+ * Successful Response
+ */
+export const zListCurrentAndNextGameweeksResponse = zCollectedOutCurrentOrNextGameweekOut;
+
+/**
+ * Successful Response
+ */
+export const zListLeaguesResponse = zLeaguesOut;
+
+export const zSelectLeaguePath = z.object({
+    league_id: z.int()
+});
 
 /**
  * Successful Response
@@ -328,6 +527,13 @@ export const zListSolveRunsQuery = z.object({
  * Successful Response
  */
 export const zListSolveRunsResponse = z.array(zSolveRunOut);
+
+/**
+ * Response Sync Now
+ *
+ * Successful Response
+ */
+export const zSyncNowResponse = z.array(zCollectorSnapshotOut);
 
 /**
  * Response List Collector Snapshots

@@ -17,6 +17,27 @@ export type AuthStatus = {
      * Entry Id
      */
     entry_id: number | null;
+    /**
+     * Sign In Status
+     */
+    sign_in_status: 'NOT_SIGNED_IN' | 'SIGNED_IN' | 'EXPIRED';
+    /**
+     * Lapsed At
+     */
+    lapsed_at: string | null;
+};
+
+/**
+ * BrowserSignIn
+ *
+ * A signed-in user as `oidc-client-ts` keeps it in the browser's storage.
+ */
+export type BrowserSignIn = {
+    /**
+     * Key
+     */
+    key: string;
+    value: StoredUser;
 };
 
 /**
@@ -50,6 +71,58 @@ export type CalibrationEntryOut = {
 };
 
 /**
+ * CollectedOut[CurrentOrNextGameweekOut]
+ */
+export type CollectedOutCurrentOrNextGameweekOut = {
+    /**
+     * State
+     */
+    state: 'not_synced' | 'not_collected' | 'ok';
+    /**
+     * Items
+     */
+    items: Array<CurrentOrNextGameweekOut>;
+    /**
+     * Fetched At
+     */
+    fetched_at: string | null;
+    /**
+     * Stale
+     */
+    stale: boolean;
+    /**
+     * Note
+     */
+    note: string | null;
+};
+
+/**
+ * CollectedOut[GameweekOut]
+ */
+export type CollectedOutGameweekOut = {
+    /**
+     * State
+     */
+    state: 'not_synced' | 'not_collected' | 'ok';
+    /**
+     * Items
+     */
+    items: Array<GameweekOut>;
+    /**
+     * Fetched At
+     */
+    fetched_at: string | null;
+    /**
+     * Stale
+     */
+    stale: boolean;
+    /**
+     * Note
+     */
+    note: string | null;
+};
+
+/**
  * CollectorSnapshotOut
  */
 export type CollectorSnapshotOut = {
@@ -76,6 +149,51 @@ export type CollectorSnapshotOut = {
  * CollectorStatus
  */
 export type CollectorStatus = 'ok' | 'stale' | 'failed' | 'paused';
+
+/**
+ * Connection
+ */
+export type Connection = {
+    /**
+     * Entry Id
+     */
+    entry_id: number | null;
+    /**
+     * Sign In Status
+     */
+    sign_in_status: 'NOT_SIGNED_IN' | 'SIGNED_IN' | 'EXPIRED';
+};
+
+/**
+ * CurrentOrNextGameweekOut
+ */
+export type CurrentOrNextGameweekOut = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Deadline Time
+     */
+    deadline_time: string;
+    /**
+     * Finished
+     */
+    finished: boolean;
+    /**
+     * Data Checked
+     */
+    data_checked: boolean;
+    /**
+     * Which
+     */
+    which: 'current' | 'next';
+    readonly status: GameweekStatus;
+};
 
 /**
  * DashboardSummary
@@ -186,6 +304,62 @@ export type Health = {
 };
 
 /**
+ * LeagueOut
+ */
+export type LeagueOut = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Member Count
+     */
+    member_count: number | null;
+    /**
+     * Entry Rank
+     */
+    entry_rank: number | null;
+    /**
+     * Selected
+     */
+    selected: boolean;
+};
+
+/**
+ * LeaguesOut
+ */
+export type LeaguesOut = {
+    /**
+     * State
+     */
+    state: 'not_synced' | 'not_collected' | 'ok';
+    /**
+     * Items
+     */
+    items: Array<LeagueOut>;
+    /**
+     * Fetched At
+     */
+    fetched_at: string | null;
+    /**
+     * Stale
+     */
+    stale: boolean;
+    /**
+     * Note
+     */
+    note: string | null;
+    /**
+     * Cleared League Name
+     */
+    cleared_league_name: string | null;
+};
+
+/**
  * NotificationSinkOut
  */
 export type NotificationSinkOut = {
@@ -240,6 +414,26 @@ export type ProjectionOut = {
  * ProjectionSource
  */
 export type ProjectionSource = 'internal' | 'solio' | 'blend';
+
+/**
+ * PublicEntry
+ */
+export type PublicEntry = {
+    /**
+     * Entry Id
+     */
+    entry_id: number;
+};
+
+/**
+ * Refreshed
+ */
+export type Refreshed = {
+    /**
+     * Expires At
+     */
+    expires_at: string;
+};
 
 /**
  * RuleAction
@@ -302,6 +496,24 @@ export type SolveRunOut = {
  * SolveStatus
  */
 export type SolveStatus = 'queued' | 'running' | 'completed' | 'failed';
+
+/**
+ * StoredUser
+ */
+export type StoredUser = {
+    /**
+     * Access Token
+     */
+    access_token: string;
+    /**
+     * Refresh Token
+     */
+    refresh_token: string;
+    /**
+     * Expires At
+     */
+    expires_at: string;
+};
 
 /**
  * VaultStatus
@@ -375,6 +587,88 @@ export type ValidationProblem = {
 };
 
 /**
+ * CollectedOut[CurrentOrNextGameweekOut]
+ */
+export type CollectedOutCurrentOrNextGameweekOutWritable = {
+    /**
+     * State
+     */
+    state: 'not_synced' | 'not_collected' | 'ok';
+    /**
+     * Items
+     */
+    items: Array<CurrentOrNextGameweekOutWritable>;
+    /**
+     * Fetched At
+     */
+    fetched_at: string | null;
+    /**
+     * Stale
+     */
+    stale: boolean;
+    /**
+     * Note
+     */
+    note: string | null;
+};
+
+/**
+ * CollectedOut[GameweekOut]
+ */
+export type CollectedOutGameweekOutWritable = {
+    /**
+     * State
+     */
+    state: 'not_synced' | 'not_collected' | 'ok';
+    /**
+     * Items
+     */
+    items: Array<GameweekOutWritable>;
+    /**
+     * Fetched At
+     */
+    fetched_at: string | null;
+    /**
+     * Stale
+     */
+    stale: boolean;
+    /**
+     * Note
+     */
+    note: string | null;
+};
+
+/**
+ * CurrentOrNextGameweekOut
+ */
+export type CurrentOrNextGameweekOutWritable = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Deadline Time
+     */
+    deadline_time: string;
+    /**
+     * Finished
+     */
+    finished: boolean;
+    /**
+     * Data Checked
+     */
+    data_checked: boolean;
+    /**
+     * Which
+     */
+    which: 'current' | 'next';
+};
+
+/**
  * GameweekOut
  */
 export type GameweekOutWritable = {
@@ -424,6 +718,166 @@ export type AuthStatusResponses = {
 };
 
 export type AuthStatusResponse = AuthStatusResponses[keyof AuthStatusResponses];
+
+export type ImportSignInData = {
+    body: BrowserSignIn;
+    path?: never;
+    query?: never;
+    url: '/api/auth/import';
+};
+
+export type ImportSignInErrors = {
+    /**
+     * Conflict
+     */
+    409: Problem;
+    /**
+     * Unprocessable Content
+     */
+    422: ValidationProblem;
+    /**
+     * Internal Server Error
+     */
+    500: Problem;
+    /**
+     * Bad Gateway
+     */
+    502: Problem;
+    /**
+     * Service Unavailable
+     */
+    503: Problem;
+    /**
+     * Gateway Timeout
+     */
+    504: Problem;
+};
+
+export type ImportSignInError = ImportSignInErrors[keyof ImportSignInErrors];
+
+export type ImportSignInResponses = {
+    /**
+     * Successful Response
+     */
+    200: Connection;
+};
+
+export type ImportSignInResponse = ImportSignInResponses[keyof ImportSignInResponses];
+
+export type ConnectEntryData = {
+    body: PublicEntry;
+    path?: never;
+    query?: never;
+    url: '/api/auth/connect';
+};
+
+export type ConnectEntryErrors = {
+    /**
+     * Not Found
+     */
+    404: Problem;
+    /**
+     * Conflict
+     */
+    409: Problem;
+    /**
+     * Unprocessable Content
+     */
+    422: ValidationProblem;
+    /**
+     * Internal Server Error
+     */
+    500: Problem;
+    /**
+     * Bad Gateway
+     */
+    502: Problem;
+    /**
+     * Service Unavailable
+     */
+    503: Problem;
+    /**
+     * Gateway Timeout
+     */
+    504: Problem;
+};
+
+export type ConnectEntryError = ConnectEntryErrors[keyof ConnectEntryErrors];
+
+export type ConnectEntryResponses = {
+    /**
+     * Successful Response
+     */
+    200: Connection;
+};
+
+export type ConnectEntryResponse = ConnectEntryResponses[keyof ConnectEntryResponses];
+
+export type DisconnectEntryData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/auth/disconnect';
+};
+
+export type DisconnectEntryErrors = {
+    /**
+     * Internal Server Error
+     */
+    500: Problem;
+};
+
+export type DisconnectEntryError = DisconnectEntryErrors[keyof DisconnectEntryErrors];
+
+export type DisconnectEntryResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type DisconnectEntryResponse = DisconnectEntryResponses[keyof DisconnectEntryResponses];
+
+export type RefreshTokensData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/auth/refresh';
+};
+
+export type RefreshTokensErrors = {
+    /**
+     * Conflict
+     */
+    409: Problem;
+    /**
+     * Internal Server Error
+     */
+    500: Problem;
+    /**
+     * Bad Gateway
+     */
+    502: Problem;
+    /**
+     * Service Unavailable
+     */
+    503: Problem;
+    /**
+     * Gateway Timeout
+     */
+    504: Problem;
+};
+
+export type RefreshTokensError = RefreshTokensErrors[keyof RefreshTokensErrors];
+
+export type RefreshTokensResponses = {
+    /**
+     * Successful Response
+     */
+    200: Refreshed;
+};
+
+export type RefreshTokensResponse = RefreshTokensResponses[keyof RefreshTokensResponses];
 
 export type ListScheduledRulesData = {
     body?: never;
@@ -578,14 +1032,98 @@ export type ListGameweeksError = ListGameweeksErrors[keyof ListGameweeksErrors];
 
 export type ListGameweeksResponses = {
     /**
-     * Response List Gameweeks
-     *
      * Successful Response
      */
-    200: Array<GameweekOut>;
+    200: CollectedOutGameweekOut;
 };
 
 export type ListGameweeksResponse = ListGameweeksResponses[keyof ListGameweeksResponses];
+
+export type ListCurrentAndNextGameweeksData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/fpl/gameweeks/current-and-next';
+};
+
+export type ListCurrentAndNextGameweeksErrors = {
+    /**
+     * Internal Server Error
+     */
+    500: Problem;
+};
+
+export type ListCurrentAndNextGameweeksError = ListCurrentAndNextGameweeksErrors[keyof ListCurrentAndNextGameweeksErrors];
+
+export type ListCurrentAndNextGameweeksResponses = {
+    /**
+     * Successful Response
+     */
+    200: CollectedOutCurrentOrNextGameweekOut;
+};
+
+export type ListCurrentAndNextGameweeksResponse = ListCurrentAndNextGameweeksResponses[keyof ListCurrentAndNextGameweeksResponses];
+
+export type ListLeaguesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/fpl/leagues';
+};
+
+export type ListLeaguesErrors = {
+    /**
+     * Internal Server Error
+     */
+    500: Problem;
+};
+
+export type ListLeaguesError = ListLeaguesErrors[keyof ListLeaguesErrors];
+
+export type ListLeaguesResponses = {
+    /**
+     * Successful Response
+     */
+    200: LeaguesOut;
+};
+
+export type ListLeaguesResponse = ListLeaguesResponses[keyof ListLeaguesResponses];
+
+export type SelectLeagueData = {
+    body?: never;
+    path: {
+        /**
+         * League Id
+         */
+        league_id: number;
+    };
+    query?: never;
+    url: '/api/fpl/leagues/{league_id}/selected';
+};
+
+export type SelectLeagueErrors = {
+    /**
+     * Not Found
+     */
+    404: Problem;
+    /**
+     * Unprocessable Content
+     */
+    422: ValidationProblem;
+    /**
+     * Internal Server Error
+     */
+    500: Problem;
+};
+
+export type SelectLeagueError = SelectLeagueErrors[keyof SelectLeagueErrors];
+
+export type SelectLeagueResponses = {
+    /**
+     * Successful Response
+     */
+    200: unknown;
+};
 
 export type HealthzData = {
     body?: never;
@@ -710,6 +1248,33 @@ export type ListSolveRunsResponses = {
 };
 
 export type ListSolveRunsResponse = ListSolveRunsResponses[keyof ListSolveRunsResponses];
+
+export type SyncNowData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/sync';
+};
+
+export type SyncNowErrors = {
+    /**
+     * Internal Server Error
+     */
+    500: Problem;
+};
+
+export type SyncNowError = SyncNowErrors[keyof SyncNowErrors];
+
+export type SyncNowResponses = {
+    /**
+     * Response Sync Now
+     *
+     * Successful Response
+     */
+    200: Array<CollectorSnapshotOut>;
+};
+
+export type SyncNowResponse = SyncNowResponses[keyof SyncNowResponses];
 
 export type ListCollectorSnapshotsData = {
     body?: never;
