@@ -123,8 +123,10 @@ def test_credentials_in_fields_are_redacted_at_any_depth(logs):
             }
         ],
     }
+    # The instrumented application adds the ids of the trace to every record.
+    standard_keys = LOG_KEYS | {"otelTraceID", "otelSpanID"}
     ours, library = [
-        {name: value for name, value in record.items() if name not in LOG_KEYS}
+        {name: value for name, value in record.items() if name not in standard_keys}
         for record in logs()
     ]
     assert ours == {**redacted, "Id_Token": "REDACTED"}
