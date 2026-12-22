@@ -15,13 +15,15 @@ from app.fpl.freshness import (
     current_time,
     is_stale,
 )
-from app.fpl.models import Gameweek
+from app.fpl.models import Gameweek, League
 from app.sync.models import CollectorSnapshot, CollectorStatus
 
 router = APIRouter(prefix="/api/fpl", tags=["fpl"])
 
 GAMEWEEKS_TTL = timedelta(minutes=30)
 GAMEWEEKS_DEADLINE_TTL = timedelta(minutes=5)
+LEAGUES_TTL = timedelta(hours=1)
+LEAGUES_DEADLINE_TTL = timedelta(minutes=5)
 
 NowDep = Annotated[datetime, Depends(current_time)]
 
@@ -112,4 +114,37 @@ def list_current_and_next_gameweeks(
         fetched_at=listed.fetched_at,
         stale=listed.stale,
         note=listed.note,
+    )
+
+
+class LeagueOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    member_count: int | None
+    entry_rank: int | None
+    selected: bool
+
+
+@router.get("/leagues")
+def list_leagues(session: ReadSessionDep, now: NowDep) -> CollectedOut[LeagueOut]:
+    snapshot = session.get(CollectorSnapshot, Collection.ENTRY_LEAGUES)
+    fetched_at = snapshot.fetched_at if snapshot else None
+    return CollectedOut(
+        state=collection_state(session, fetched_at),
+        items=[
+            LeagueOut.model_validate(league)
+            for league in session.scalars(select(League))
+        ],
+        fetched_at=fetched_at,
+        stale=fetched_at is not None
+        and is_stale(
+            fetched_at,
+            now,
+            session.scalars(select(Gameweek.deadline_time)),
+            LEAGUES_TTL,
+            LEAGUES_DEADLINE_TTL,
+        ),
+        note=refresh_note(snapshot),
     )

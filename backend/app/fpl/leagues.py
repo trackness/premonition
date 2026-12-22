@@ -1,15 +1,71 @@
 from datetime import datetime
+from typing import Any
 
+from fastapi.concurrency import run_in_threadpool
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.auth.models import FplCredential
 from app.fpl.client import FplClient
+from app.fpl.freshness import Collection
+from app.fpl.models import League, LeagueType
+from app.sync.models import CollectorSnapshot, CollectorStatus
+
+ENTRY_URL = "https://fantasy.premierleague.com/api/entry/{entry_id}/"
+
+
+async def fetch_entry_leagues(
+    fpl: FplClient, entry_id: int | None
+) -> list[dict[str, Any]]:
+    """The private Classic leagues of an entry, as FPL sends them."""
+    response = await fpl.get_with_retries(ENTRY_URL.format(entry_id=entry_id))
+    return [
+        league
+        for league in response.json()["leagues"]["classic"]
+        if league["league_type"] == "x"
+    ]
+
+
+def store_entry_leagues(
+    session: Session, leagues: list[dict[str, Any]], now: datetime
+) -> None:
+    """Store `leagues`, collected at `now`, in the transaction of `session`."""
+    for league in leagues:
+        session.merge(
+            League(
+                id=league["id"],
+                name=league["name"],
+                league_type=LeagueType.CLASSIC,
+                selected=False,
+                member_count=league["rank_count"],
+                entry_rank=league["entry_rank"],
+            )
+        )
+    session.merge(
+        CollectorSnapshot(
+            name=Collection.ENTRY_LEAGUES,
+            fetched_at=now,
+            status=CollectorStatus.OK,
+        )
+    )
 
 
 class EntryLeaguesCollector:
     """Collects the private Classic leagues of the connected entry."""
 
     def __init__(self, fpl: FplClient, session_factory: sessionmaker[Session]) -> None:
-        pass
+        self._fpl = fpl
+        self._session_factory = session_factory
 
     async def collect(self, now: datetime) -> None:
-        pass
+        entry_id = await run_in_threadpool(self._entry_id)
+        leagues = await fetch_entry_leagues(self._fpl, entry_id)
+        await run_in_threadpool(self._store, leagues, now)
+
+    def _entry_id(self) -> int | None:
+        with self._session_factory() as session:
+            return session.scalar(select(FplCredential.entry_id))
+
+    def _store(self, leagues: list[dict[str, Any]], now: datetime) -> None:
+        with self._session_factory.begin() as session:
+            store_entry_leagues(session, leagues, now)
