@@ -7,7 +7,7 @@ import httpx2
 import pytest
 from fastapi import APIRouter, Depends
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.auth.keep_alive import RefreshLockDep
 from app.auth.models import FplCredential, VaultKey
@@ -18,17 +18,22 @@ from app.fpl.client import FplClientDep
 from app.fpl.collector import (
     BootstrapStaticCollector,
     FixturesCollector,
+    LeagueStandingsCollector,
     LivePointsCollector,
     MyTeamCollector,
     SetPieceNotesCollector,
     SignalCollector,
 )
 from app.fpl.freshness import current_time
+from app.fpl.leagues import choose_league
 from app.fpl.models import (
     Fixture,
     Gameweek,
+    League,
+    LeagueType,
     Player,
     PlayerPoints,
+    Rival,
     SetPieceNote,
     SquadSnapshot,
     SquadSource,
@@ -1171,3 +1176,218 @@ def test_set_piece_notes_are_stored_and_replace_the_earlier_collection(
         second_time,
         CollectorStatus.OK,
     )
+
+
+@router.post("/test/collect/league-standings")
+async def collect_league_standings(
+    fpl: FplClientDep,
+    session_factory: SessionFactoryDep,
+    now: Annotated[datetime, Depends(current_time)],
+) -> None:
+    collector: SignalCollector = LeagueStandingsCollector(fpl, session_factory)
+    await collector.collect(now)
+
+
+def standings_url(league: int) -> str:
+    return f"https://fantasy.premierleague.com/api/leagues-classic/{league}/standings/"
+
+
+def in_standings(
+    results: list[dict[str, Any]], time: datetime
+) -> dict[tuple[int, int], tuple[Any, ...]]:
+    """What `results`, collected for league 80000001 at `time`, says of its rivals."""
+    return {
+        (80_000_001, result["entry"]): (
+            result["player_name"],
+            result["entry_name"],
+            result["rank"],
+            result["total"],
+            result["event_total"],
+            False,
+            [],
+            time,
+        )
+        for result in results
+    }
+
+
+def rivals_in_database(session_factory) -> dict[tuple[int, int], tuple[Any, ...]]:
+    query = select(
+        Rival.league_id,
+        Rival.entry_id,
+        Rival.player_name,
+        Rival.entry_name,
+        Rival.rank,
+        Rival.total,
+        Rival.event_total,
+        Rival.pinned,
+        Rival.chips_used,
+        Rival.fetched_at,
+    )
+    with session_factory() as session:
+        return {
+            (row[0], row[1]): tuple(row[2:]) for row in session.execute(query).all()
+        }
+
+
+def stored_rival(league: int, entry: int, **values: Any) -> Rival:
+    return Rival(
+        league_id=league,
+        entry_id=entry,
+        player_name="Former Manager",
+        entry_name="Former Team",
+        rank=30,
+        total=900,
+        event_total=40,
+        fetched_at=datetime(2026, 12, 14, 9, 0, tzinfo=UTC),
+        **{"pinned": False, "chips_used": []} | values,
+    )
+
+
+def test_the_top_50_of_the_selected_league_are_stored_as_rivals(
+    app, offline_fpl, fpl, session_factory
+):
+    second = fpl("leagues-classic-80000001-standings")
+    recorded = second["standings"]["results"]
+    # The recording is cut to 10 entries. FPL sends 50 a page: here one more than
+    # that, to show the cap.
+    first = copy.deepcopy(second)
+    first["standings"]["results"] += [
+        recorded[-1]
+        | {
+            "entry": 91_000_000 + rank,
+            "entry_name": f"Made-up Team {rank}",
+            "player_name": f"Made-up Manager {rank}",
+            "rank": rank,
+            "rank_sort": rank,
+            "total": 1119 - rank,
+        }
+        for rank in range(11, 52)
+    ]
+    top_50 = copy.deepcopy(first["standings"]["results"][:50])
+
+    # A week on: the leader has left the top 50, the others have moved, and FPL
+    # sends a field more.
+    staying = recorded[1:]
+    for place, result in enumerate(staying, start=1):
+        result.update(
+            rank=place,
+            rank_sort=place,
+            total=result["total"] + 60,
+            event_total=60,
+            entry_name=f"{result['entry_name']} Again",
+            player_name=f"{result['player_name']} Again",
+            made_up_field=1,
+        )
+    second["standings"]["results"] = staying
+    second["made_up_field"] = {}
+
+    offline_fpl.answer(
+        standings_url(80_000_001),
+        httpx2.Response(200, json=first),
+        httpx2.Response(200, json=second),
+        httpx2.Response(404, json={"detail": "Not found."}),
+        httpx2.Response(503),
+        httpx2.Response(200, json=first),
+    )
+    offline_fpl.answer(standings_url(80_000_002), httpx2.Response(200, json=first))
+    first_time = datetime(2026, 12, 15, 9, 0, tzinfo=UTC)
+    second_time = datetime(2026, 12, 22, 9, 0, tzinfo=UTC)
+    now = first_time
+    app.dependency_overrides[current_time] = lambda: now
+    app.include_router(router)
+
+    # Stored already: a pinned rival who is still listed, two who are not, and one of
+    # another league who is listed in this one too.
+    known = top_50[1]["entry"]
+    chips = [{"name": "wildcard", "event": 3}]
+    with session_factory.begin() as session:
+        session.add_all(
+            League(
+                id=league,
+                name=f"Made-up League {league}",
+                league_type=LeagueType.CLASSIC,
+                selected=False,
+            )
+            for league in (80_000_001, 80_000_002)
+        )
+        session.add_all(
+            [
+                stored_rival(80_000_001, known, pinned=True, chips_used=chips),
+                stored_rival(80_000_001, 90_000_998),
+                stored_rival(80_000_001, 90_000_999, pinned=True),
+                stored_rival(80_000_002, known),
+            ]
+        )
+    before_any = rivals_in_database(session_factory)
+    other = {(80_000_002, known): before_any[80_000_002, known]}
+
+    def stored() -> tuple[Any, ...]:
+        with session_factory() as session:
+            snapshot = session.execute(
+                select(CollectorSnapshot.__table__).where(
+                    CollectorSnapshot.name == "league-standings"
+                )
+            ).all()
+        return rivals_in_database(session_factory), snapshot
+
+    def expected(
+        results: list[dict[str, Any]], time: datetime
+    ) -> dict[tuple[int, int], tuple[Any, ...]]:
+        rivals = in_standings(results, time)
+        kept = rivals[80_000_001, known]
+        rivals[80_000_001, known] = (*kept[:5], True, chips, time)
+        return rivals | other
+
+    # A failure of the collector is to show as the answer's status.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        # No league is selected.
+        assert client.post("/test/collect/league-standings").status_code == 200
+        assert offline_fpl.requests == []
+        assert stored() == (before_any, [])
+
+        with session_factory.begin() as session:
+            assert choose_league(session, 80_000_001)
+        assert client.post("/test/collect/league-standings").status_code == 200
+        assert rivals_in_database(session_factory) == expected(top_50, first_time)
+        assert collected(session_factory, "league-standings") == (
+            first_time,
+            CollectorStatus.OK,
+        )
+
+        # The one who was pinned and had played a chip is now the leader.
+        now = second_time
+        assert client.post("/test/collect/league-standings").status_code == 200
+        assert rivals_in_database(session_factory) == expected(staying, second_time)
+        assert collected(session_factory, "league-standings") == (
+            second_time,
+            CollectorStatus.OK,
+        )
+
+        before = stored()
+        now = datetime(2026, 12, 22, 10, 0, tzinfo=UTC)
+        assert client.post("/test/collect/league-standings").status_code == 502
+        assert stored() == before
+        assert client.post("/test/collect/league-standings").status_code != 200
+        assert stored() == before
+
+        # While FPL answers, another league is selected, or none is any more. What
+        # the collector then answers is left open.
+        for league in (80_000_001, 80_000_002):
+            hold = offline_fpl.hold(standings_url(league))
+            with ThreadPoolExecutor() as threads:
+                try:
+                    collecting = threads.submit(
+                        client.post, "/test/collect/league-standings"
+                    )
+                    assert hold.arrived.wait(5)
+                    with session_factory.begin() as session:
+                        if league == 80_000_001:
+                            assert choose_league(session, 80_000_002)
+                        else:
+                            session.execute(update(League).values(selected=False))
+                    before = stored()
+                finally:
+                    hold.release()
+                collecting.result()
+            assert stored() == before

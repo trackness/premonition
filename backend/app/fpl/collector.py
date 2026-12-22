@@ -345,6 +345,16 @@ class MyTeamCollector:
             session.add(squad)
 
 
+class LeagueStandingsCollector:
+    """Collects the top of the selected league as the user's rivals."""
+
+    def __init__(self, fpl: FplClient, session_factory: sessionmaker[Session]) -> None:
+        pass
+
+    async def collect(self, now: datetime) -> None:
+        pass
+
+
 class SetPieceNotesCollector(_FplCollector):
     """Collects the clubs' set-piece notes from `team/set-piece-notes/`."""
 
