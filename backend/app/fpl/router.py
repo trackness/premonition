@@ -44,7 +44,9 @@ def list_gameweeks(session: ReadSessionDep) -> CollectedOut[GameweekOut]:
         items=[
             GameweekOut.model_validate(gameweek)
             for gameweek in session.scalars(select(Gameweek).order_by(Gameweek.id))
-        ],
+        ]
+        if fetched_at
+        else [],
         fetched_at=fetched_at,
         stale=False,
     )
