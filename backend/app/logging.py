@@ -8,6 +8,8 @@ import httpx2
 import structlog
 from structlog.typing import Processor
 
+_REDACTED = "REDACTED"
+
 SENSITIVE_QUERY_PARAMETERS = frozenset(
     {
         "code",
@@ -44,7 +46,7 @@ SENSITIVE_FIELDS = frozenset(
 
 def _redact_fields(fields: Mapping[object, object]) -> dict[object, object]:
     return {
-        name: "REDACTED"
+        name: _REDACTED
         if str(name).lower().replace("-", "_") in SENSITIVE_FIELDS
         else _redact_value(value)
         for name, value in fields.items()
@@ -65,7 +67,7 @@ def redact_query(query: str) -> str:
     for part in query.split("&"):
         key, separator, _ = part.partition("=")
         if separator and unquote_plus(key) in SENSITIVE_QUERY_PARAMETERS:
-            part = f"{key}=REDACTED"
+            part = f"{key}={_REDACTED}"
         parts.append(part)
     return "&".join(parts)
 
