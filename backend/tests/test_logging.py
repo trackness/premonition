@@ -154,3 +154,74 @@ def test_credentials_in_fields_are_redacted_at_any_depth(logs):
     assert library == redacted
     # What the caller logged, such as the headers of a request, is still in use.
     assert fields == original
+
+
+def test_credentials_in_name_value_pairs_are_redacted_in_json_and_on_a_terminal(logs):
+    headers = httpx2.Headers(
+        [
+            ("Authorization", "Bearer SENTINEL"),
+            ("Set-Cookie", "session=SENTINEL"),
+            ("Set-Cookie", "csrf=SENTINEL"),
+            ("Content-Type", "application/json"),
+        ]
+    )
+    # The list forms of headers in httpx2, Starlette and ASGI.
+    fields = {
+        "authorization": "Bearer SENTINEL",
+        "multi_items": headers.multi_items(),
+        "items": list(
+            httpx2.Headers(
+                [("X-API-Authorization", "Bearer SENTINEL"), ("Accept", "text/html")]
+            ).items()
+        ),
+        "raw": headers.raw,
+        "scope": {
+            "type": "http",
+            "headers": [[b"cookie", b"session=SENTINEL"], [b"host", b"app.test"]],
+        },
+        # Names that are not paired with a value.
+        "field_names": ["cookie", "authorization", "id_token"],
+    }
+
+    def log_fields():
+        structlog.get_logger("app.example").info("token refused", **fields)
+        logging.getLogger("library").info("token refused", extra=fields)
+
+    log_fields()
+    expected = {
+        "authorization": "REDACTED",
+        "multi_items": [
+            ["authorization", "REDACTED"],
+            ["set-cookie", "REDACTED"],
+            ["set-cookie", "REDACTED"],
+            ["content-type", "application/json"],
+        ],
+        "items": [["x-api-authorization", "REDACTED"], ["accept", "text/html"]],
+        "raw": [
+            ["b'Authorization'", "REDACTED"],
+            ["b'Set-Cookie'", "REDACTED"],
+            ["b'Set-Cookie'", "REDACTED"],
+            ["b'Content-Type'", "b'application/json'"],
+        ],
+        "scope": {
+            "type": "http",
+            "headers": [["b'cookie'", "REDACTED"], ["b'host'", "b'app.test'"]],
+        },
+        "field_names": ["cookie", "authorization", "id_token"],
+    }
+    ours, library = [
+        {name: record[name] for name in fields}
+        for record in logs()
+        if record["logger"] in ("app.example", "library")
+    ]
+    assert ours == expected
+    assert library == expected
+
+    terminal = Terminal()
+    configure_logging("INFO", terminal)
+    log_fields()
+    output = terminal.getvalue()
+    assert "SENTINEL" not in output
+    # Nine credentials in each of the two records.
+    assert output.count("REDACTED") == 18
+    assert "application/json" in output
