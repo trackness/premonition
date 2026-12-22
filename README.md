@@ -328,7 +328,7 @@ No two syncs run at once:
 
 ### Keeping the FPL sign-in
 
-Another job runs every five minutes, first five minutes after the start, and refreshes the FPL sign-in's access token once it expires within ten minutes. Without a working sign-in (none stored, lapsed, or a vault that is not ready) it does nothing. A refresh that fails is logged at `warning` by the `app.auth.keep_alive` logger, leaves the stored sign-in as it is, and is tried again at the next run; one that FPL refuses with `invalid_grant` lapses the sign-in instead.
+Another job runs every five minutes, first five minutes after the start, and refreshes the FPL sign-in's access token once it expires within ten minutes. Without a working sign-in (none stored, lapsed, or a vault that is not ready) it does nothing. `GET /api/auth/status` calls nobody signed in while the vault is not ready; the sign-in stays stored, and works again once the application is started with its key. A refresh that fails is logged at `warning` by the `app.auth.keep_alive` logger, leaves the stored sign-in as it is, and is tried again at the next run; one that FPL refuses with `invalid_grant` lapses the sign-in instead.
 
 ### Adding a job
 
