@@ -986,7 +986,7 @@
         "properties": {
           "key": {
             "type": "string",
-            "pattern": "^oidc\\.user:.+:[^:/]+$",
+            "pattern": "^oidc\\.user:https://account\\.premierleague\\.com/as:[^:/]+$",
             "title": "Key"
           },
           "value": {

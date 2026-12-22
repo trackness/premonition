@@ -291,7 +291,7 @@ export const zStoredUser = z.object({
  * A signed-in user as `oidc-client-ts` keeps it in the browser's storage.
  */
 export const zBrowserSignIn = z.object({
-    key: z.string().regex(/^oidc\.user:.+:[^:\/]+$/),
+    key: z.string().regex(/^oidc\.user:https:\/\/account\.premierleague\.com\/as:[^:\/]+$/),
     value: zStoredUser
 });
 

@@ -1,3 +1,4 @@
+import re
 from typing import Annotated
 
 import httpx2
@@ -39,6 +40,10 @@ from app.fpl.freshness import NowDep
 from app.problems import error_responses
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+# The authority of FPL's sign-ins. The refresh token of another one could never be
+# redeemed, and would be sent to a stranger.
+LOGIN_SERVER = "https://account.premierleague.com/as"
 
 
 class AuthStatus(BaseModel):
@@ -99,7 +104,7 @@ class BrowserSignIn(BaseModel):
     """A signed-in user as `oidc-client-ts` keeps it in the browser's storage."""
 
     # `oidc.user:<authority>:<client_id>`
-    key: str = Field(pattern=r"^oidc\.user:.+:[^:/]+$")
+    key: str = Field(pattern=rf"^oidc\.user:{re.escape(LOGIN_SERVER)}:[^:/]+$")
     value: StoredUser
 
 
