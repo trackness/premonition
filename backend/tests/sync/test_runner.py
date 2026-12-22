@@ -763,14 +763,13 @@ def test_live_points_are_collected_every_2_minutes_from_kickoff_until_full_time(
         FPL_API + "bootstrap-static/", httpx2.Response(200, json=bootstrap)
     )
 
-    def age_live_points(fetched_at: datetime) -> None:
+    def age_live_points(
+        fetched_at: datetime, status: CollectorStatus = CollectorStatus.OK
+    ) -> None:
         with session_factory.begin() as session:
             session.merge(
                 CollectorSnapshot(
-                    name="live-points",
-                    fetched_at=fetched_at,
-                    status=CollectorStatus.FAILED,
-                    detail="refused",
+                    name="live-points", fetched_at=fetched_at, status=status
                 )
             )
 
@@ -826,6 +825,10 @@ def test_live_points_are_collected_every_2_minutes_from_kickoff_until_full_time(
         assert live_requests_at(full_time, run) == []
         with session_factory() as session:
             assert session.get_one(Fixture, match_id).finished_provisional
+
+        # After a failed attempt the age of the data does not matter.
+        age_live_points(full_time, CollectorStatus.FAILED)
+        assert live_requests_at(full_time + moment, run) == ["event/16/live/"]
 
 
 def test_only_a_match_of_the_current_gameweek_with_a_kickoff_time_is_in_play(
