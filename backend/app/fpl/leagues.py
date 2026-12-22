@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Any
 
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.auth.models import FplCredential
@@ -30,6 +30,8 @@ def store_entry_leagues(
     session: Session, leagues: list[dict[str, Any]], now: datetime
 ) -> None:
     """Store `leagues`, collected at `now`, in the transaction of `session`."""
+    kept = [league["id"] for league in leagues]
+    session.execute(delete(League).where(League.id.not_in(kept)))
     for league in leagues:
         session.merge(
             League(
