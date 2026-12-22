@@ -16,7 +16,7 @@ from app.auth.vault import Vault, VaultStatus, VaultUnavailable
 from app.fpl.client import FplClient
 from app.http_client import FplGameUpdating
 
-logger = structlog.get_logger(__name__)
+logger = structlog.get_logger()
 
 # How long before it expires an access token is due for a refresh.
 DUE_BEFORE_EXPIRY = timedelta(minutes=10)

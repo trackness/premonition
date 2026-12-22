@@ -51,7 +51,7 @@ from app.http_client import FplGameUpdating
 from app.leagues.selection import SELECTED_LEAGUE_COLLECTIONS, current_selection
 from app.sync.models import CollectorSnapshot, CollectorStatus
 
-logger = structlog.get_logger(__name__)
+logger = structlog.get_logger()
 
 _NO_PAUSE = datetime.min.replace(tzinfo=UTC)
 
