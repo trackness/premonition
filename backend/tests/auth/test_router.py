@@ -48,6 +48,50 @@ def test_auth_status_names_the_fpl_entry(client, session_factory):
     assert client.get("/api/auth/status").json()["entry_id"] == 1234
 
 
+# The access token's expiry says nothing about the sign-in: it runs out between refreshes.
+PAST = datetime(2020, 3, 13, 15, 0, tzinfo=UTC)
+FUTURE = datetime(2099, 3, 13, 15, 0, tzinfo=UTC)
+LAPSED = datetime(2026, 3, 13, 14, 50, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("tokens", "expires_at", "lapsed_at", "sign_in_status"),
+    [
+        (False, None, None, "NOT_SIGNED_IN"),
+        (True, PAST, None, "SIGNED_IN"),
+        (True, FUTURE, LAPSED, "EXPIRED"),
+    ],
+    ids=["without-tokens", "with-tokens", "lapsed"],
+)
+def test_auth_status_reports_the_stored_sign_in(
+    client, session_factory, tokens, expires_at, lapsed_at, sign_in_status
+):
+    # The app has no master key: what is stored is reported all the same.
+    vault = Vault.from_secrets([KEY])
+    with session_factory.begin() as session:
+        session.add(
+            FplCredential(
+                id=1,
+                entry_id=1234,
+                access_token=vault.encrypt("made-up-access-token") if tokens else None,
+                refresh_token=vault.encrypt("made-up-refresh-token")
+                if tokens
+                else None,
+                expires_at=expires_at,
+                lapsed_at=lapsed_at,
+                updated_at=datetime.now(UTC),
+            )
+        )
+
+    body = client.get("/api/auth/status").json()
+
+    assert body["entry_id"] == 1234
+    assert body["sign_in_status"] == sign_in_status
+    assert (
+        body["lapsed_at"] and datetime.fromisoformat(body["lapsed_at"])
+    ) == lapsed_at
+
+
 @pytest.mark.parametrize("master_key", ["b" * 32], indirect=True)
 def test_auth_status_reports_the_stored_fingerprint_on_a_key_mismatch(
     master_key, app, session_factory
