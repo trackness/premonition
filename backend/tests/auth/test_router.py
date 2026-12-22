@@ -186,6 +186,91 @@ def test_importing_a_sign_in_that_fpl_confirms_connects_the_entry(
     assert credential.expires_at == expires_at
 
 
+def made_up_jwt() -> str:
+    claims = {"sub": "made-up-user", "aud": "made-up-audience"}
+    return jwt.encode(claims, "made-up-signing-key-" * 2, algorithm="HS256")
+
+
+def sign_in_payload(access_token: str) -> dict:
+    return {
+        "key": f"oidc.user:{AUTHORITY}:made-up-client",
+        "value": {
+            "id_token": "leaked-id-token",
+            "access_token": access_token,
+            "refresh_token": "leaked-refresh-token",
+            "token_type": "Bearer",
+            "expires_at": 1804978800,
+        },
+    }
+
+
+def with_key(key):
+    return lambda payload: payload.update(key=key)
+
+
+def with_value(**fields):
+    return lambda payload: payload["value"].update(fields)
+
+
+def without(field):
+    return lambda payload: payload["value"].pop(field)
+
+
+@pytest.mark.parametrize("master_key", [KEY], indirect=True)
+@pytest.mark.parametrize(
+    ("spoil", "pointer", "fpl_stays_unasked"),
+    [
+        (with_key(f"oidc.other:{AUTHORITY}:made-up-client"), "#/key", False),
+        (with_key(f"oidc.user:{AUTHORITY}"), "#/key", False),
+        (with_key(f"oidc.user:{AUTHORITY}:"), "#/key", False),
+        (with_key("oidc.user:made-up-client"), "#/key", False),
+        (without("access_token"), None, False),
+        (without("refresh_token"), None, False),
+        (without("expires_at"), None, False),
+        (with_value(access_token=[made_up_jwt()]), None, False),
+        (with_value(refresh_token=["leaked-refresh-token"]), None, False),
+        (with_value(expires_at="leaked-expiry"), None, False),
+        (with_value(access_token=made_up_jwt() + "\n"), None, True),
+        (with_value(access_token="leaked-not-a-jwt"), None, True),
+    ],
+    ids=[
+        "key-of-another-kind",
+        "key-without-a-client-id",
+        "key-with-an-empty-client-id",
+        "key-without-an-authority",
+        "no-access-token",
+        "no-refresh-token",
+        "no-expiry",
+        "access-token-not-a-string",
+        "refresh-token-not-a-string",
+        "expiry-not-a-number",
+        "access-token-ending-in-a-line-break",
+        "access-token-not-a-jwt",
+    ],
+)
+def test_a_refused_import_is_a_validation_error_that_leaks_no_token(
+    master_key, app, offline_fpl, fpl, logs, spoil, pointer, fpl_stays_unasked
+):
+    access_token = made_up_jwt()
+    payload = sign_in_payload(access_token)
+    spoil(payload)
+    offline_fpl.answer(f"{FPL_API}me/", httpx2.Response(200, json=fpl("me")))
+
+    # An unhandled exception is then answered and logged, as a server does it.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post("/api/auth/import", json=payload)
+
+    assert response.status_code == 422
+    assert response.headers["content-type"] == "application/problem+json"
+    if pointer:
+        assert pointer in [error["pointer"] for error in response.json()["errors"]]
+    if fpl_stays_unasked:
+        assert offline_fpl.requests == []
+    shown = response.text + str(logs())
+    for part in ["leaked-", *access_token.split(".")]:
+        assert part not in shown
+
+
 @pytest.mark.parametrize("master_key", [KEY], indirect=True)
 @pytest.mark.parametrize(
     ("before_expiry", "due"),
