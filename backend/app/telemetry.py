@@ -63,9 +63,9 @@ class LogFields(LogRecordProcessor):
         log_record.log_record.body = redact_value(log_record.log_record.body)
         attributes = log_record.log_record.attributes
         if isinstance(attributes, MutableMapping):
-            for name, value in structlog.contextvars.get_contextvars().items():
-                attributes.setdefault(name, value)
-            attributes.update(redact_fields(attributes))
+            # Redacted before they are assigned, which would flatten a view.
+            bound = structlog.contextvars.get_contextvars()
+            attributes.update(redact_fields({**bound, **attributes}))
 
     def shutdown(self, timeout_millis: float = 30_000, **_: object) -> None:
         pass
