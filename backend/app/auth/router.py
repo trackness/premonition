@@ -18,8 +18,8 @@ from sqlalchemy import select
 from app.auth.connection import (
     AnotherEntryConnected,
     SignInRefused,
-    connect,
     connect_public_entry,
+    connect_signed_in_entry,
     disconnect,
 )
 from app.auth.keep_alive import (
@@ -134,17 +134,17 @@ async def import_sign_in(
     # The authority is a URL, with colons of its own.
     authority, client_id = sign_in.key.removeprefix("oidc.user:").rsplit(":", 1)
     try:
-        credential = await connect(
+        credential = await connect_signed_in_entry(
             fpl,
             session_factory,
             vault,
             lock,
             now,
-            authority,
-            client_id,
-            sign_in.value.access_token,
-            sign_in.value.refresh_token,
-            sign_in.value.expires_at,
+            authority=authority,
+            client_id=client_id,
+            access_token=sign_in.value.access_token,
+            refresh_token=sign_in.value.refresh_token,
+            expires_at=sign_in.value.expires_at,
         )
     except SignInRefused:
         raise HTTPException(409, "SIGN_IN_REFUSED") from None

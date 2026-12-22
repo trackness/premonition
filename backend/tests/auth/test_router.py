@@ -482,13 +482,14 @@ def test_an_import_during_a_refresh_is_what_stays_stored(
 class HandingOverLock(WatchedLock):
     """Holds up its first holder, after the release, until `next_holder` is done."""
 
+    next_holder: Future
+
     def __init__(self):
         super().__init__()
-        self.next_holder: Future | None = None
         self.handed_over = False
 
-    async def __aexit__(self, *exception):
-        await super().__aexit__(*exception)
+    async def __aexit__(self, exc_type, exc, tb):
+        await super().__aexit__(exc_type, exc, tb)
         if not self.handed_over:
             self.handed_over = True
             await asyncio.wait([asyncio.wrap_future(self.next_holder)], timeout=5)
