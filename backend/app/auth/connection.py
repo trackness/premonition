@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime
 
 from fastapi.concurrency import run_in_threadpool
@@ -21,6 +22,7 @@ async def connect(
     fpl: FplClient,
     session_factory: sessionmaker[Session],
     vault: Vault,
+    lock: asyncio.Lock,
     now: datetime,
     authority: str,
     client_id: str,
@@ -51,4 +53,6 @@ async def connect(
                 )
             )
 
-    return await run_in_threadpool(store)
+    # A refresh in flight would otherwise store its outcome over this sign-in.
+    async with lock:
+        return await run_in_threadpool(store)

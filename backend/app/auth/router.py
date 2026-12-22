@@ -89,6 +89,7 @@ async def import_sign_in(
     fpl: FplClientDep,
     session_factory: SessionFactoryDep,
     vault: VaultDep,
+    lock: RefreshLockDep,
     now: NowDep,
 ) -> Connection:
     if vault.status is not VaultStatus.READY:
@@ -99,6 +100,7 @@ async def import_sign_in(
         fpl,
         session_factory,
         vault,
+        lock,
         now,
         authority,
         client_id,
