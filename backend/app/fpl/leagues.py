@@ -1,3 +1,5 @@
+from collections.abc import Generator
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
 
@@ -12,6 +14,8 @@ from app.fpl.models import League, LeagueType
 from app.sync.models import CollectorSnapshot, CollectorStatus
 
 ENTRY_URL = "https://fantasy.premierleague.com/api/entry/{entry_id}/"
+# The collections that are of the selected league.
+SELECTED_LEAGUE_COLLECTIONS = (Collection.LEAGUE_STANDINGS, Collection.RIVAL_CHIPS)
 
 
 async def fetch_entry_leagues(
@@ -26,33 +30,42 @@ async def fetch_entry_leagues(
     ]
 
 
+@contextmanager
+def selection_change(session: Session) -> Generator[None]:
+    """Surround a write in `session` that may change the selected league.
+
+    If it does, what was collected for the league selected before no longer
+    applies, and its collections are deleted in the same transaction.
+    """
+    selected_league = select(League.id).where(League.selected)
+    selected_before = session.scalar(selected_league)
+    yield
+    if session.scalar(selected_league) != selected_before:
+        session.execute(
+            delete(CollectorSnapshot).where(
+                CollectorSnapshot.name.in_(SELECTED_LEAGUE_COLLECTIONS)
+            )
+        )
+
+
 def store_entry_leagues(
     session: Session, leagues: list[dict[str, Any]], now: datetime
 ) -> None:
     """Store `leagues`, collected at `now`, in the transaction of `session`."""
-    selected_league = select(League.id).where(League.selected)
-    selected_before = session.scalar(selected_league)
-    kept = [league["id"] for league in leagues]
-    session.execute(delete(League).where(League.id.not_in(kept)))
-    for league in leagues:
-        session.merge(
-            League(
-                id=league["id"],
-                name=league["name"],
-                league_type=LeagueType.CLASSIC,
-                selected=len(leagues) == 1,
-                member_count=league["rank_count"],
-                entry_rank=league["entry_rank"],
+    with selection_change(session):
+        kept = [league["id"] for league in leagues]
+        session.execute(delete(League).where(League.id.not_in(kept)))
+        for league in leagues:
+            session.merge(
+                League(
+                    id=league["id"],
+                    name=league["name"],
+                    league_type=LeagueType.CLASSIC,
+                    selected=len(leagues) == 1,
+                    member_count=league["rank_count"],
+                    entry_rank=league["entry_rank"],
+                )
             )
-        )
-    if session.scalar(selected_league) != selected_before:
-        # What was collected for the league selected before no longer applies.
-        of_the_selected_league = (Collection.LEAGUE_STANDINGS, Collection.RIVAL_CHIPS)
-        session.execute(
-            delete(CollectorSnapshot).where(
-                CollectorSnapshot.name.in_(of_the_selected_league)
-            )
-        )
     session.merge(
         CollectorSnapshot(
             name=Collection.ENTRY_LEAGUES,
