@@ -402,6 +402,127 @@ def test_credentials_in_an_event_that_is_a_mapping_are_redacted(
     assert not [line for line in stdout if "SENTINEL" in str(line)]
 
 
+def test_credentials_in_a_mappings_items_view_are_redacted_in_every_log(
+    telemetry_app, otlp_receiver
+):
+    server = telemetry_app(OTEL_EXPORTER_OTLP_ENDPOINT=otlp_receiver.url)
+    httpx2.get(f"{server.url}/api/test/log-items-views")
+    stdout = server.stop()
+
+    redacted = {
+        "headers": [
+            ["authorization", "REDACTED"],
+            ["set-cookie", "REDACTED"],
+            ["content-type", "application/json"],
+        ],
+        "responses": [
+            {"cookies": [["access_token", "REDACTED"], ["theme", "dark"]]},
+        ],
+        "replies": [["login", {"refresh_token": "REDACTED", "expires_in": 28800}]],
+    }
+    assert [
+        {item.key: plain(item.value) for item in record.attributes}
+        for record in otlp_receiver.log_records()
+        if record.body.string_value == "items listed"
+    ] == [redacted] * 2
+    assert [
+        {name: line.get(name) for name in redacted}
+        for line in stdout
+        if line["event"] == "items listed"
+    ] == [redacted] * 2
+    assert not [
+        request.path
+        for request in otlp_receiver.requests
+        if b"SENTINEL" in request.message.SerializeToString()
+    ]
+    assert not [line for line in stdout if "SENTINEL" in str(line)]
+
+
+def test_credentials_in_a_bound_items_view_are_redacted_in_every_log(
+    telemetry_app, otlp_receiver
+):
+    server = telemetry_app(OTEL_EXPORTER_OTLP_ENDPOINT=otlp_receiver.url)
+    answer = httpx2.get(f"{server.url}/api/test/log-bound-items-view")
+    assert answer.status_code == 500
+    stdout = server.stop()
+
+    redacted = [["authorization", "REDACTED"], ["content-type", "application/json"]]
+    for message in (
+        "headers noted",
+        "headers bound",
+        "Unhandled exception in FastAPI request",
+        '"GET /api/test/log-bound-items-view HTTP/1.1" 500',
+    ):
+        (record,) = [
+            record
+            for record in otlp_receiver.log_records()
+            if message in record.body.string_value
+        ]
+        (headers,) = [
+            plain(item.value) for item in record.attributes if item.key == "headers"
+        ]
+        assert headers == redacted, message
+    (line,) = [line for line in stdout if line["event"] == "headers bound"]
+    assert line["headers"] == redacted
+    assert not [
+        request.path
+        for request in otlp_receiver.requests
+        if b"SENTINEL" in request.message.SerializeToString()
+    ]
+    assert not [line for line in stdout if "SENTINEL" in str(line)]
+
+
+def test_redacting_fields_leaves_the_message_of_a_record_as_written(
+    telemetry_app, otlp_receiver
+):
+    server = telemetry_app(OTEL_EXPORTER_OTLP_ENDPOINT=otlp_receiver.url)
+    httpx2.get(f"{server.url}/api/test/log-messages")
+    stdout = server.stop()
+
+    written = ["cookie=ginger", "oatmeal"]
+    assert [line["event"] for line in stdout if line["logger"] == "library"] == written
+    assert [
+        record.body.string_value
+        for record in otlp_receiver.log_records()
+        if otlp_receiver.attributes(record.attributes).get("probe") == "message"
+    ] == written
+
+
+def test_debug_logs_carry_no_header_of_an_outbound_request(
+    telemetry_app, otlp_receiver
+):
+    server = telemetry_app(
+        OTEL_EXPORTER_OTLP_ENDPOINT=otlp_receiver.url, LOG_LEVEL="debug"
+    )
+    answer = httpx2.get(
+        f"{server.url}/api/test/debug-outbound",
+        headers={"url": f"{server.url}/api/test/issue-credentials"},
+    )
+    assert answer.status_code == 200
+    stdout = server.stop()
+
+    headers = ("SENTINEL", "operator-secret")
+    assert not [line for line in stdout if any(text in str(line) for text in headers)]
+    assert not [
+        record
+        for record in otlp_receiver.log_records()
+        if any(text.encode() in record.SerializeToString() for text in headers)
+    ]
+    # Debug records without headers stay, the HTTP client's own included.
+    expected = (
+        "application detail",
+        "library detail",
+        "connect_tcp.started",
+        "start_tls.started",
+    )
+    for messages in (
+        [line["event"] for line in stdout],
+        [record.body.string_value for record in otlp_receiver.log_records()],
+    ):
+        for start in expected:
+            assert [message for message in messages if message.startswith(start)], start
+
+
 def test_the_server_stops_when_nothing_listens_at_the_endpoint(telemetry_app):
     with socket.socket() as closed:
         closed.bind(("127.0.0.1", 0))

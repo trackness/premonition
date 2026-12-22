@@ -1,11 +1,14 @@
 """The application with a few routes that exercise its telemetry."""
 
+import contextlib
 import logging
 from typing import Annotated
 
+import httpcore2
 import httpx2
 import structlog
 from fastapi import APIRouter, FastAPI, Header, Response
+from httpcore2._trace import Trace
 from sqlalchemy import text
 
 from app.db import ReadSessionDep, SessionDep
@@ -69,6 +72,39 @@ async def issue_credentials(response: Response) -> None:
         response.headers.append(name, value)
 
 
+@router.get("/debug-outbound")
+async def debug_outbound(client: HttpClientDep, url: Annotated[str, Header()]) -> None:
+    log.debug("application detail")
+    logging.getLogger("library").debug("library detail")
+    await client.get(url)
+    # A header that h11 refuses, such as a token with a line break: its error quotes the value.
+    with contextlib.suppress(httpx2.LocalProtocolError):
+        await client.get(url, headers={"Authorization": "Bearer SENTINEL\n"})
+    # The two records below are traced here as httpcore2 does. HTTP/2 needs `h2`, which is not installed.
+    # A proxy works, but its record comes from a tunnel to an `https` URL, and the tests run no TLS server or proxy.
+    request = httpcore2.Request("GET", url)
+    async with Trace(
+        "receive_response_headers",
+        logging.getLogger("httpcore2.http2"),
+        request,
+        {"request": request, "stream_id": 1},
+    ) as trace:
+        trace.return_value = (
+            200,
+            [
+                (b"set-cookie", b"session=SENTINEL"),
+                (b"x-session-key", b"operator-secret"),
+            ],
+        )
+    async with Trace(
+        "start_tls",
+        logging.getLogger("httpcore2.proxy"),
+        request,
+        {"server_hostname": "proxied.test", "timeout": 5.0},
+    ):
+        pass
+
+
 @router.get("/log-credentials")
 async def log_credentials() -> None:
     structlog.contextvars.bind_contextvars(set_cookie="session=SENTINEL")
@@ -124,6 +160,47 @@ async def log_byte_names() -> None:
     logging.getLogger("library").info("headers read", extra=fields)
 
 
+@router.get("/log-items-views")
+async def log_items_views() -> None:
+    fields = {
+        # As `response.headers.items()` of the shared client gives them.
+        "headers": httpx2.Headers(
+            [
+                ("Authorization", "Bearer SENTINEL"),
+                ("Set-Cookie", "session=SENTINEL"),
+                ("Set-Cookie", "csrf=SENTINEL"),
+                ("Content-Type", "application/json"),
+            ]
+        ).items(),
+        # A view that is not a `dict`'s, deeper down.
+        "responses": [
+            {
+                "cookies": httpx2.Cookies(
+                    {"access_token": "SENTINEL", "theme": "dark"}
+                ).items()
+            }
+        ],
+        # A credential inside a value of a view.
+        "replies": {
+            "login": {"refresh_token": "SENTINEL", "expires_in": 28800}
+        }.items(),
+    }
+    log.info("items listed", **fields)
+    logging.getLogger("library").info("items listed", extra=fields)
+
+
+@router.get("/log-bound-items-view")
+async def log_bound_items_view() -> None:
+    structlog.contextvars.bind_contextvars(
+        headers=httpx2.Headers(
+            {"Authorization": "Bearer SENTINEL", "Content-Type": "application/json"}
+        ).items()
+    )
+    log.info("headers noted")
+    logging.getLogger("library").info("headers bound")
+    raise ValueError("refused")
+
+
 @router.get("/log-mapping-event")
 async def log_mapping_event() -> None:
     log.info(
@@ -133,6 +210,14 @@ async def log_mapping_event() -> None:
             "responses": [{"Set-Cookie": "session=SENTINEL", "status": 200}],
         }
     )
+
+
+@router.get("/log-messages")
+async def log_messages() -> None:
+    library = logging.getLogger("library")
+    extra = {"probe": "message"}
+    library.info("%s=%s", "cookie", "ginger", extra=extra)
+    library.info("%(cookie)s", {"cookie": "oatmeal"}, extra=extra)
 
 
 @router.get("/log")
