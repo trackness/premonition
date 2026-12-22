@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.auth.models import FplCredential
-from app.auth.vault import Vault, VaultUnavailable
+from app.auth.vault import Vault, VaultStatus, VaultUnavailable
 from app.fpl.client import FplClient
 from app.http_client import FplGameUpdating
 
@@ -39,9 +39,18 @@ def stored_credential(session: Session) -> FplCredential:
 
 
 def sign_in_status(credential: FplCredential) -> SignInStatus:
+    """The status of a sign-in as it is stored, whether or not the vault can decrypt it."""
     if credential.lapsed_at:
         return "EXPIRED"
     return "SIGNED_IN" if credential.access_token else "NOT_SIGNED_IN"
+
+
+def working_sign_in_status(credential: FplCredential, vault: Vault) -> SignInStatus:
+    """The status of a sign-in, where one that `vault` cannot decrypt counts as none."""
+    status = sign_in_status(credential)
+    if status == "SIGNED_IN" and vault.status is not VaultStatus.READY:
+        return "NOT_SIGNED_IN"
+    return status
 
 
 class TokenEndpointBody(BaseModel):

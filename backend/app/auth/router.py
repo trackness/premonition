@@ -33,6 +33,7 @@ from app.auth.keep_alive import (
     get_access_token,
     sign_in_status,
     stored_credential,
+    working_sign_in_status,
 )
 from app.auth.models import FplCredential, VaultKey
 from app.auth.vault import VaultDep, VaultStatus, VaultUnavailable
@@ -64,7 +65,7 @@ def auth_status(vault: VaultDep, session: ReadSessionDep) -> AuthStatus:
         # The stored one: on a mismatch it names the key the data is encrypted under.
         key_fingerprint=session.scalar(select(VaultKey.key_fingerprint)),
         entry_id=credential.entry_id,
-        sign_in_status=sign_in_status(credential),
+        sign_in_status=working_sign_in_status(credential, vault),
         lapsed_at=credential.lapsed_at,
     )
 
