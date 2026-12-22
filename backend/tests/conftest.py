@@ -34,13 +34,14 @@ from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import (
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
 )
+from sqlalchemy.event import listens_for
 
-from app.db import get_engine, get_session_factory
+from app.db import get_engine, get_read_engine, get_session_factory
 from app.fpl.client import get_retry_sleep
 from app.http_client import get_http_client, get_rate_limiters
 from app.logging import configure_logging
 from app.main import create_app
-from app.settings import Settings, get_settings
+from app.settings import Settings, SettingsDep, get_settings
 
 BACKEND = Path(__file__).resolve().parents[1]
 
@@ -122,6 +123,23 @@ def engine(app, settings):
 @pytest.fixture
 def session_factory(engine):
     return get_session_factory(engine)
+
+
+@pytest.fixture
+def reversed_reads(app):
+    """SQLite reverses any row order that a query of `ReadSessionDep` does not state."""
+
+    @contextlib.contextmanager
+    def reversed_read_engine(settings: SettingsDep):
+        with get_read_engine(settings) as engine:
+
+            @listens_for(engine, "connect")
+            def reverse(dbapi_connection, connection_record):
+                dbapi_connection.execute("PRAGMA reverse_unordered_selects=ON")
+
+            yield engine
+
+    app.dependency_overrides[get_read_engine] = reversed_read_engine
 
 
 @pytest.fixture

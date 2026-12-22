@@ -1,28 +1,13 @@
-from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from unittest.mock import ANY
 
+import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, event, select
+from sqlalchemy import delete
 
-from app.db import get_read_engine
-from app.fpl.freshness import Collection, current_time
+from app.fpl.freshness import current_time
 from app.fpl.models import Gameweek
-from app.leagues.models import League, LeagueType
-from app.settings import SettingsDep
 from app.sync.models import CollectorSnapshot, CollectorStatus
-
-
-@contextmanager
-def reversed_read_engine(settings: SettingsDep):
-    """The read engine, with SQLite reversing any row order a query does not state."""
-    with get_read_engine(settings) as engine:
-
-        @event.listens_for(engine, "connect")
-        def reverse(dbapi_connection, connection_record):
-            dbapi_connection.execute("PRAGMA reverse_unordered_selects=ON")
-
-        yield engine
 
 
 class SomeNote:
@@ -125,6 +110,7 @@ def test_gameweeks_report_provisional_until_data_is_checked(client, session_fact
     }
 
 
+@pytest.mark.usefixtures("reversed_reads")
 def test_gameweeks_are_listed_in_id_order_whatever_order_the_database_returns(
     app, session_factory
 ):
@@ -151,7 +137,6 @@ def test_gameweeks_are_listed_in_id_order_whatever_order_the_database_returns(
                 detail=None,
             )
         )
-    app.dependency_overrides[get_read_engine] = reversed_read_engine
     with TestClient(app) as client:
         items = client.get("/api/fpl/gameweeks").json()["items"]
     assert [gameweek["id"] for gameweek in items] == [1, 2, 10]
@@ -628,76 +613,3 @@ def test_gameweeks_note_only_their_own_failed_refresh_and_keep_their_last_good_i
         for note in [None, None, failure, failure, None]
     ]
     assert answers == never_fetched + once_fetched
-
-
-def test_selecting_a_listed_league_makes_it_the_only_selected_one(app, session_factory):
-    listed = [80_000_001, 80_000_002, 80_000_003]
-    with session_factory.begin() as session:
-        session.add_all(
-            League(
-                id=id,
-                name=name,
-                league_type=LeagueType.CLASSIC,
-                selected=False,
-                member_count=20,
-                entry_rank=3,
-            )
-            # By name, the order differs from the order by id, which is the listed one.
-            for id, name in zip(listed, ["Work", "Family", "Pub"], strict=True)
-        )
-    app.dependency_overrides[get_read_engine] = reversed_read_engine
-
-    every_row = set(Collection)
-    # The standings and rival chips are those of the selected league: there are none
-    # while no league is selected.
-    other_rows = every_row - {Collection.LEAGUE_STANDINGS, Collection.RIVAL_CHIPS}
-
-    def select_over_the_rows(league_id):
-        """Select over the rows there can be, and say what is selected and left."""
-        with session_factory.begin() as session:
-            selected = session.scalar(select(League.id).where(League.selected))
-            for name in every_row if selected else other_rows:
-                session.merge(
-                    CollectorSnapshot(
-                        name=name,
-                        fetched_at=datetime(2026, 12, 23, 9, 0, tzinfo=UTC),
-                        expires_at=None,
-                        status=CollectorStatus.OK,
-                        detail=None,
-                    )
-                )
-        response = client.put(f"/api/fpl/leagues/{league_id}/selected")
-        items = client.get("/api/fpl/leagues").json()["items"]
-        with session_factory() as session:
-            rows = set(session.scalars(select(CollectorSnapshot.name)))
-        return (
-            "done" if response.is_success else response.status_code,
-            [(item["id"], item["selected"]) for item in items],
-            rows,
-        )
-
-    def only(selected):
-        return [(id, id == selected) for id in listed]
-
-    with TestClient(app) as client:
-        first = ("done", only(80_000_002), other_rows)
-        assert select_over_the_rows(80_000_002) == first
-        # The same again, then another in its place.
-        same = ("done", only(80_000_002), every_row)
-        assert select_over_the_rows(80_000_002) == same
-        other = ("done", only(80_000_003), other_rows)
-        assert select_over_the_rows(80_000_003) == other
-        # A public league of the entry, which is not in the list.
-        assert select_over_the_rows(80_000_017) == (404, only(80_000_003), every_row)
-
-    path = app.openapi()["paths"]["/api/fpl/leagues/{league_id}/selected"]
-    assert "404" in path["put"]["responses"]
-
-
-def test_a_league_id_beyond_what_the_database_can_hold_is_not_listed(app):
-    # An unhandled exception is then answered, as a server does it.
-    with TestClient(app, raise_server_exceptions=False) as client:
-        response = client.put(f"/api/fpl/leagues/{2**63}/selected")
-
-    assert response.status_code == 404
-    assert response.headers["content-type"] == "application/problem+json"
