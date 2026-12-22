@@ -1,8 +1,12 @@
+import threading
+from collections.abc import Generator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 import httpx2
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import Engine, event, select, text
 
 from app.auth.models import FplCredential
 from app.auth.vault import Vault
@@ -151,3 +155,85 @@ def test_a_refresh_answered_with_400_invalid_grant_is_a_lapse(
     assert credential.updated_at == (now if lapses else before)
     assert dated_apart == 0
     assert sorted(leagues) == [(80_000_001, True), (80_000_002, False)]
+
+
+@contextmanager
+def credential_reads() -> Generator[threading.Event]:
+    """Set once any engine has read the stored sign-in."""
+    read = threading.Event()
+
+    def note(connection, cursor, statement, *args) -> None:
+        if statement.startswith("SELECT") and "fpl_credential" in statement:
+            read.set()
+
+    event.listen(Engine, "after_cursor_execute", note)
+    try:
+        yield read
+    finally:
+        event.remove(Engine, "after_cursor_execute", note)
+
+
+TOKENS = httpx2.Response(
+    200,
+    json={
+        "access_token": "made-up-next-access-token",
+        "token_type": "Bearer",
+        "expires_in": 28800,
+        "refresh_token": "made-up-next-refresh-token",
+    },
+)
+REFUSAL = httpx2.Response(400, json={"error": "invalid_grant"})
+
+
+@pytest.mark.parametrize(
+    ("answer", "lapses"), [(TOKENS, False), (REFUSAL, True)], ids=["rotated", "lapsed"]
+)
+def test_refreshes_that_fall_together_redeem_the_refresh_token_once(
+    master_key, app, client, session_factory, offline_fpl, answer, lapses
+):
+    now = datetime(2027, 3, 13, 15, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: now
+    vault = Vault.from_secrets([KEY])
+    with session_factory.begin() as session:
+        session.add(
+            FplCredential(
+                id=1,
+                oidc_authority=AUTHORITY,
+                oidc_client_id="made-up-client",
+                access_token=vault.encrypt("made-up-access-token"),
+                refresh_token=vault.encrypt("made-up-refresh-token"),
+                expires_at=now + timedelta(minutes=5),
+                updated_at=now - timedelta(hours=8),
+            )
+        )
+    url = f"{AUTHORITY}/token"
+    # A refresh token is good for one use: redeeming it again is refused.
+    offline_fpl.answer(url, answer, REFUSAL, method="POST")
+    hold = offline_fpl.hold(url, "POST")
+
+    with ThreadPoolExecutor() as threads:
+        try:
+            first = threads.submit(client.post, "/api/auth/refresh")
+            assert hold.arrived.wait(5)
+            with credential_reads() as read:
+                second = threads.submit(client.post, "/api/auth/refresh")
+                # It has found the token due while the first one is still redeeming it.
+                assert read.wait(5)
+        finally:
+            hold.release()
+        responses = [first.result(), second.result()]
+
+    assert len(offline_fpl.requests) == 1
+    if lapses:
+        assert [(r.status_code, r.json()["detail"]) for r in responses] == [
+            (409, "SIGN_IN_EXPIRED")
+        ] * 2
+    else:
+        assert [r.status_code for r in responses] == [200, 200]
+        assert [datetime.fromisoformat(r.json()["expires_at"]) for r in responses] == [
+            now + timedelta(seconds=28800)
+        ] * 2
+        with session_factory() as session:
+            credential = session.get_one(FplCredential, 1)
+        assert vault.decrypt(credential.access_token) == "made-up-next-access-token"
+        assert vault.decrypt(credential.refresh_token) == "made-up-next-refresh-token"
