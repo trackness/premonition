@@ -39,14 +39,12 @@ class CollectedOut[Item](BaseModel):
 def list_gameweeks(session: ReadSessionDep) -> CollectedOut[GameweekOut]:
     snapshot = session.get(CollectorSnapshot, Collection.BOOTSTRAP_STATIC)
     fetched_at = snapshot.fetched_at if snapshot else None
+    gameweeks = (
+        session.scalars(select(Gameweek).order_by(Gameweek.id)) if fetched_at else []
+    )
     return CollectedOut(
         state="ok" if fetched_at else "not_synced",
-        items=[
-            GameweekOut.model_validate(gameweek)
-            for gameweek in session.scalars(select(Gameweek).order_by(Gameweek.id))
-        ]
-        if fetched_at
-        else [],
+        items=[GameweekOut.model_validate(gameweek) for gameweek in gameweeks],
         fetched_at=fetched_at,
         stale=False,
     )
