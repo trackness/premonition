@@ -21,7 +21,7 @@ class FplClient:
         headers: Mapping[str, str] | None = None,
     ) -> httpx2.Response:
         async with self._limiters[httpx2.URL(url).host]:
-            return await self._client.request(method, url)
+            return await self._client.request(method, url, data=data, headers=headers)
 
 
 def get_fpl_client(client: HttpClientDep, limiters: RateLimitersDep) -> FplClient:
