@@ -29,6 +29,11 @@ class NotSignedIn(Exception):
 SignInStatus = Literal["NOT_SIGNED_IN", "SIGNED_IN", "EXPIRED"]
 
 
+def stored_credential(session: Session) -> FplCredential:
+    """The stored credential, or an empty one if none is stored."""
+    return session.get(FplCredential, 1) or FplCredential()
+
+
 def sign_in_status(credential: FplCredential) -> SignInStatus:
     if credential.lapsed_at:
         return "EXPIRED"
@@ -103,8 +108,7 @@ async def get_access_token(
 
     def read() -> FplCredential:
         with session_factory.begin() as session:
-            # An empty one stands for none stored.
-            credential = session.get(FplCredential, 1) or FplCredential()
+            credential = stored_credential(session)
         match sign_in_status(credential):
             case "NOT_SIGNED_IN":
                 raise NotSignedIn

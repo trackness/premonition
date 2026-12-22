@@ -10,6 +10,7 @@ from app.auth.keep_alive import (
     SignInStatus,
     get_access_token,
     sign_in_status,
+    stored_credential,
 )
 from app.auth.models import FplCredential, VaultKey
 from app.auth.vault import VaultDep, VaultStatus
@@ -31,8 +32,7 @@ class AuthStatus(BaseModel):
 
 @router.get("/status")
 def auth_status(vault: VaultDep, session: ReadSessionDep) -> AuthStatus:
-    # An empty one stands for none stored.
-    credential = session.get(FplCredential, 1) or FplCredential()
+    credential = stored_credential(session)
     return AuthStatus(
         vault_status=vault.status,
         # The stored one: on a mismatch it names the key the data is encrypted under.
