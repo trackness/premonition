@@ -1,26 +1,31 @@
+import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from typing import Annotated
 
 import httpx2
 from fastapi import Depends
+from tenacity import AsyncRetrying, stop_after_attempt, wait_exponential_jitter
 
 from app.http_client import HttpClientDep, RateLimiters, RateLimitersDep
 
 Sleep = Callable[[float], Awaitable[None]]
 
 
-async def get_retry_sleep() -> AsyncIterator[Sleep | None]:
+async def get_retry_sleep() -> AsyncIterator[Sleep]:
     """What waits between the attempts of a request that is sent again."""
-    yield None
+    yield asyncio.sleep
 
 
-RetrySleepDep = Annotated[Sleep | None, Depends(get_retry_sleep, scope="lifespan")]
+RetrySleepDep = Annotated[Sleep, Depends(get_retry_sleep, scope="lifespan")]
 
 
 class FplClient:
-    def __init__(self, client: httpx2.AsyncClient, limiters: RateLimiters) -> None:
+    def __init__(
+        self, client: httpx2.AsyncClient, limiters: RateLimiters, sleep: Sleep
+    ) -> None:
         self._client = client
         self._limiters = limiters
+        self._sleep = sleep
 
     async def request(
         self,
@@ -35,13 +40,26 @@ class FplClient:
     async def get_with_retries(
         self, url: str, headers: Mapping[str, str] | None = None
     ) -> httpx2.Response:
-        return httpx2.Response(200)
+        async def get() -> httpx2.Response:
+            response = await self.request("GET", url, headers=headers)
+            status = response.status_code
+            if status == 429 or (response.is_server_error and status != 503):
+                response.raise_for_status()
+            return response
+
+        retrying = AsyncRetrying(
+            sleep=self._sleep,
+            stop=stop_after_attempt(3),
+            wait=wait_exponential_jitter(),
+            reraise=True,
+        )
+        return await retrying(get)
 
 
 def get_fpl_client(
     client: HttpClientDep, limiters: RateLimitersDep, sleep: RetrySleepDep
 ) -> FplClient:
-    return FplClient(client, limiters)
+    return FplClient(client, limiters, sleep)
 
 
 FplClientDep = Annotated[FplClient, Depends(get_fpl_client, scope="lifespan")]
