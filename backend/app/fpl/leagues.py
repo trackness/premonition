@@ -3,17 +3,15 @@ from contextlib import contextmanager
 from datetime import datetime
 from typing import Any, NamedTuple
 
-from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import delete, select, update
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session
 
 from app.auth.models import FplCredential
-from app.fpl.client import FplClient
-from app.fpl.freshness import ENTRY_TTL, Collection
+from app.fpl.client import ENTRY_URL, FplClient
+from app.fpl.freshness import ENTRY_TTL, Collection, mark_collected
 from app.fpl.models import League, LeagueType
-from app.sync.models import CollectorSnapshot, CollectorStatus
+from app.sync.models import CollectorSnapshot
 
-ENTRY_URL = "https://fantasy.premierleague.com/api/entry/{entry_id}/"
 # The collections that are of the selected league.
 SELECTED_LEAGUE_COLLECTIONS = (Collection.LEAGUE_STANDINGS, Collection.RIVAL_CHIPS)
 
@@ -79,29 +77,6 @@ def choose_league(session: Session, league_id: int) -> bool:
     return True
 
 
-def mark_collected(
-    session: Session,
-    collection: Collection,
-    now: datetime,
-    expires_at: datetime | None,
-) -> None:
-    """Mark `collection` as collected at `now`, in the transaction of `session`.
-
-    The data expires at `expires_at`, or never if that is `None`. It belongs in the
-    transaction that stores the data: a row written apart could be left without its
-    expiry.
-    """
-    session.merge(
-        CollectorSnapshot(
-            name=collection,
-            fetched_at=now,
-            expires_at=expires_at,
-            status=CollectorStatus.OK,
-            detail=None,
-        )
-    )
-
-
 def store_entry_leagues(
     session: Session,
     leagues: list[dict[str, Any]],
@@ -135,35 +110,3 @@ def store_entry_leagues(
             )
     expires_at = expires_at or now + ENTRY_TTL
     mark_collected(session, Collection.ENTRY_LEAGUES, now, expires_at)
-
-
-class EntryLeaguesCollector:
-    """Collects the private Classic leagues of the connected entry."""
-
-    def __init__(self, fpl: FplClient, session_factory: sessionmaker[Session]) -> None:
-        self._fpl = fpl
-        self._session_factory = session_factory
-
-    async def collect(self, now: datetime, expires_at: datetime | None = None) -> None:
-        entry_id = await run_in_threadpool(self._entry_id)
-        if entry_id is None:
-            return
-        leagues = await fetch_entry_leagues(self._fpl, entry_id)
-        await run_in_threadpool(self._store, entry_id, leagues, now, expires_at)
-
-    def _entry_id(self) -> int | None:
-        with self._session_factory.begin() as session:
-            return connected_entry_id(session)
-
-    def _store(
-        self,
-        entry_id: int,
-        leagues: list[dict[str, Any]],
-        now: datetime,
-        expires_at: datetime | None,
-    ) -> None:
-        with self._session_factory.begin() as session:
-            # The entry can be disconnected or replaced while FPL answers.
-            if connected_entry_id(session) != entry_id:
-                return
-            store_entry_leagues(session, leagues, now, expires_at)

@@ -21,6 +21,7 @@ from app.domain.rules.season_2026_27 import (
 from app.fpl.client import FplClient, FplClientDep
 from app.fpl.collector import (
     BootstrapStaticCollector,
+    EntryLeaguesCollector,
     FixturesCollector,
     LeagueStandingsCollector,
     LivePointsCollector,
@@ -45,11 +46,7 @@ from app.fpl.freshness import (
     stored_current_and_next,
     ttl_at,
 )
-from app.fpl.leagues import (
-    SELECTED_LEAGUE_COLLECTIONS,
-    EntryLeaguesCollector,
-    current_selection,
-)
+from app.fpl.leagues import SELECTED_LEAGUE_COLLECTIONS, current_selection
 from app.fpl.models import Fixture, Gameweek
 from app.http_client import FplGameUpdating
 from app.sync.models import CollectorSnapshot, CollectorStatus

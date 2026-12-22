@@ -18,6 +18,8 @@ from app.http_client import (
     RateLimitersDep,
 )
 
+ENTRY_URL = "https://fantasy.premierleague.com/api/entry/{entry_id}/"
+
 Sleep = Callable[[float], Awaitable[None]]
 
 

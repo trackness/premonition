@@ -12,9 +12,8 @@ from sqlalchemy import select
 from app.auth.models import FplCredential
 from app.db import SessionFactoryDep
 from app.fpl.client import FplClientDep
-from app.fpl.collector import SignalCollector
+from app.fpl.collector import EntryLeaguesCollector, SignalCollector
 from app.fpl.freshness import Collection, current_time
-from app.fpl.leagues import EntryLeaguesCollector
 from app.fpl.models import Gameweek, League, Rival
 from app.sync.models import CollectorSnapshot, CollectorStatus
 

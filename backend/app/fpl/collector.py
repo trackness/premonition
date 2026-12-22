@@ -21,14 +21,14 @@ from app.auth.keep_alive import (
 from app.auth.vault import Vault, VaultUnavailable
 from app.db import Base
 from app.domain.rules.season_2026_27 import Chip, chip_half
-from app.fpl.client import FplClient
-from app.fpl.freshness import Collection, stored_current_and_next
+from app.fpl.client import ENTRY_URL, FplClient
+from app.fpl.freshness import Collection, mark_collected, stored_current_and_next
 from app.fpl.leagues import (
-    ENTRY_URL,
     Selection,
     connected_entry_id,
     current_selection,
-    mark_collected,
+    fetch_entry_leagues,
+    store_entry_leagues,
 )
 from app.fpl.models import (
     Fixture,
@@ -238,6 +238,37 @@ class LivePointsCollector(_RowsCollector):
             gameweek = stored_current_and_next(session, now).get("current")
             player_ids = set(session.scalars(select(Player.id)))
         return gameweek, player_ids
+
+
+class EntryLeaguesCollector(_FplCollector):
+    """Collects the private Classic leagues of the connected entry."""
+
+    _collection = Collection.ENTRY_LEAGUES
+
+    async def collect(self, now: datetime, expires_at: datetime | None = None) -> None:
+        entry_id = await run_in_threadpool(self._entry_id)
+        if entry_id is None:
+            return
+        leagues = await fetch_entry_leagues(self._fpl, entry_id)
+        await run_in_threadpool(self._store, entry_id, leagues, now, expires_at)
+
+    def _entry_id(self) -> int | None:
+        with self._session_factory.begin() as session:
+            return connected_entry_id(session)
+
+    def _store(
+        self,
+        entry_id: int,
+        leagues: list[dict[str, Any]],
+        now: datetime,
+        expires_at: datetime | None,
+    ) -> None:
+        with self._session_factory.begin() as session:
+            # The entry can be disconnected or replaced while FPL answers.
+            if connected_entry_id(session) != entry_id:
+                return
+            # This marks the collection too, as connecting an entry does.
+            store_entry_leagues(session, leagues, now, expires_at)
 
 
 def _squad_picks(picks: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.fpl.models import Gameweek
+from app.sync.models import CollectorSnapshot, CollectorStatus
 
 # How long before a deadline, and until it, the shorter TTL applies.
 DEADLINE_WINDOW = timedelta(hours=2)
@@ -104,3 +105,26 @@ def ttl_at(
 def is_stale(fetched_at: datetime, now: datetime, ttl: timedelta) -> bool:
     """Whether data fetched at `fetched_at` has outlived `ttl` at `now`."""
     return now - fetched_at > ttl
+
+
+def mark_collected(
+    session: Session,
+    collection: Collection,
+    now: datetime,
+    expires_at: datetime | None,
+) -> None:
+    """Mark `collection` as collected at `now`, in the transaction of `session`.
+
+    The data expires at `expires_at`, or never if that is `None`. It belongs in the
+    transaction that stores the data: a row written apart could be left without its
+    expiry.
+    """
+    session.merge(
+        CollectorSnapshot(
+            name=collection,
+            fetched_at=now,
+            expires_at=expires_at,
+            status=CollectorStatus.OK,
+            detail=None,
+        )
+    )
