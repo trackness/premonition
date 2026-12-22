@@ -55,14 +55,14 @@ def store_entry_leagues(
     with selection_change(session):
         kept = [league["id"] for league in leagues]
         session.execute(delete(League).where(League.id.not_in(kept)))
-        selected = session.scalar(SELECTED_LEAGUE_ID)
+        selected_id = session.scalar(SELECTED_LEAGUE_ID)
         for league in leagues:
             session.merge(
                 League(
                     id=league["id"],
                     name=league["name"],
                     league_type=LeagueType.CLASSIC,
-                    selected=len(leagues) == 1 or league["id"] == selected,
+                    selected=len(leagues) == 1 or league["id"] == selected_id,
                     member_count=league["rank_count"],
                     entry_rank=league["entry_rank"],
                 )
