@@ -66,7 +66,12 @@ def _plan(
             if current is None:
                 return False, None
             if gameweek_status(current.data_checked) is GameweekStatus.FINALIZED:
-                return snapshot is None or snapshot.expires_at is not None, None
+                is_final = (
+                    snapshot is not None
+                    and snapshot.status is CollectorStatus.OK
+                    and snapshot.expires_at is None
+                )
+                return not is_final, None
             if _match_in_play(session, current.id, now):
                 ttl = LIVE_POINTS_TTL
     due = (
