@@ -18,7 +18,7 @@ from app.db import Base
 from app.domain.rules.season_2026_27 import Chip, chip_half
 from app.fpl.client import FplClient
 from app.fpl.freshness import Collection, CurrentOrNext, current_and_next
-from app.fpl.leagues import selected_league_id
+from app.fpl.leagues import ENTRY_URL, selected_league_id
 from app.fpl.models import (
     Fixture,
     Gameweek,
@@ -56,6 +56,10 @@ def _mark_collected(session: Session, collection: Collection, now: datetime) -> 
     session.merge(
         CollectorSnapshot(name=collection, fetched_at=now, status=CollectorStatus.OK)
     )
+
+
+def _connected_entry_id(session: Session) -> int | None:
+    return session.scalar(select(FplCredential.entry_id))
 
 
 async def _read_json(
@@ -387,13 +391,13 @@ class MyTeamCollector:
     ) -> tuple[int | None, dict[CurrentOrNext, Gameweek]]:
         """The connected entry, and the current and next gameweeks at `now`."""
         with self._session_factory() as session:
-            entry_id = session.scalar(select(FplCredential.entry_id))
+            entry_id = _connected_entry_id(session)
             return entry_id, _stored_current_and_next(session, now)
 
     def _store(self, squad: SquadSnapshot) -> None:
         with self._session_factory.begin() as session:
             # The entry can be disconnected or replaced while FPL answers.
-            if session.scalar(select(FplCredential.entry_id)) != squad.entry_id:
+            if _connected_entry_id(session) != squad.entry_id:
                 return
             if squad.pre_fh_picks is not None:
                 squad.pre_fh_picks = _with_prices_paid(
@@ -403,32 +407,71 @@ class MyTeamCollector:
             session.add(squad)
 
 
+def _results_from_entry(entry: dict[str, Any], league_id: int) -> list[dict[str, Any]]:
+    """What `entry`, an answer of `entry/{id}/`, says of its place in `league_id`.
+
+    It is in the form of a result of the standings, and left out without a rank.
+    """
+    return [
+        {
+            "entry": entry["id"],
+            "player_name": (
+                f"{entry['player_first_name']} {entry['player_last_name']}"
+            ),
+            "entry_name": entry["name"],
+            "rank": league["entry_rank"],
+            # Phase 1 is the whole of the league's season.
+            "total": next(
+                phase["total"]
+                for phase in league["active_phases"]
+                if phase["phase"] == 1
+            )
+            or 0,
+            "event_total": entry["summary_event_points"] or 0,
+        }
+        for league in entry["leagues"]["classic"]
+        if league["id"] == league_id and league["entry_rank"]
+    ]
+
+
 class LeagueStandingsCollector:
-    """Collects the top of the selected league as the user's rivals."""
+    """Collects the top of the selected league, and the user's own entry, as rivals."""
 
     def __init__(self, fpl: FplClient, session_factory: sessionmaker[Session]) -> None:
         self._fpl = fpl
         self._session_factory = session_factory
 
     async def collect(self, now: datetime) -> None:
-        league_id = await run_in_threadpool(self._selected_league)
+        league_id, entry_id = await run_in_threadpool(self._read_selection)
         if league_id is None:
             return
         data = await _read_json(self._fpl, STANDINGS_URL.format(league_id=league_id))
         # The first page of the standings.
         results = data["standings"]["results"][:50]
-        await run_in_threadpool(self._store, league_id, results, now)
+        if entry_id is not None and entry_id not in [r["entry"] for r in results]:
+            entry = await _read_json(self._fpl, ENTRY_URL.format(entry_id=entry_id))
+            results += _results_from_entry(entry, league_id)
+        await run_in_threadpool(self._store, league_id, entry_id, results, now)
 
-    def _selected_league(self) -> int | None:
+    def _read_selection(self) -> tuple[int | None, int | None]:
+        """The selected league and the connected entry."""
         with self._session_factory() as session:
-            return selected_league_id(session)
+            return selected_league_id(session), _connected_entry_id(session)
 
     def _store(
-        self, league_id: int, results: list[dict[str, Any]], now: datetime
+        self,
+        league_id: int,
+        entry_id: int | None,
+        results: list[dict[str, Any]],
+        now: datetime,
     ) -> None:
         with self._session_factory.begin() as session:
-            # Another league can be selected while FPL answers.
-            if selected_league_id(session) != league_id:
+            # Another league can be selected, or another entry connected, while FPL
+            # answers.
+            if (
+                selected_league_id(session) != league_id
+                or _connected_entry_id(session) != entry_id
+            ):
                 return
             of_league = Rival.league_id == league_id
             listed = [result["entry"] for result in results]

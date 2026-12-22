@@ -1624,6 +1624,254 @@ def test_the_top_50_of_the_selected_league_are_stored_as_rivals(
             assert stored() == before
 
 
+def test_the_users_own_entry_is_stored_among_the_rivals_also_outside_the_top_50(
+    app, offline_fpl, fpl, session_factory
+):
+    def entry_url(entry: int) -> str:
+        return f"https://fantasy.premierleague.com/api/entry/{entry}/"
+
+    def answer(url: str, data: Any) -> None:
+        offline_fpl.answer(url, httpx2.Response(200, json=data))
+
+    # The league started in gameweek 6, so its totals are not the overall ones.
+    standings = fpl("leagues-classic-80000001-standings")
+    standings["league"]["start_event"] = 6
+    recorded = standings["standings"]["results"]
+    for result in recorded:
+        result["total"] -= 335
+    # The recording is cut to 10 entries: a full page of 50.
+    recorded += [
+        recorded[-1]
+        | {
+            "entry": 91_000_000 + rank,
+            "entry_name": f"Made-up Team {rank}",
+            "player_name": f"Made-up Manager {rank}",
+            "rank": rank,
+            "rank_sort": rank,
+            "total": 784 - rank,
+        }
+        for rank in range(11, 51)
+    ]
+    top_50 = copy.deepcopy(recorded)
+
+    own = fpl("entry-90000001")
+    # The selected league is neither the first FPL lists nor the first private one.
+    own["leagues"]["classic"].reverse()
+
+    def of_league(entry: Any) -> Any:
+        """What `entry`, an answer of `entry/{id}/`, says of league 80000001."""
+        [league] = [
+            league
+            for league in entry["leagues"]["classic"]
+            if league["id"] == 80_000_001
+        ]
+        return league
+
+    def overall(entry: Any) -> Any:
+        """Of those of the league's `active_phases`, the one of the whole season."""
+        [phase] = [p for p in of_league(entry)["active_phases"] if p["phase"] == 1]
+        return phase
+
+    of_league(own)["start_event"] = 6
+    overall(own)["total"] = 653
+    # December, with its own total, is listed before the whole season.
+    of_league(own)["active_phases"].sort(key=lambda phase: phase["phase"] != 6)
+
+    # Another entry of the same manager, without a rank in the league yet.
+    other = copy.deepcopy(own) | {"id": 90_000_002, "name": "Made-up Second Team"}
+    of_league(other).update(entry_rank=None, entry_last_rank=None)
+    unlisted = copy.deepcopy(other)
+    unlisted["leagues"]["classic"].remove(of_league(unlisted))
+
+    def with_own_at(place: int) -> Any:
+        """The standings with the own entry in `place`, after those above it."""
+        data = copy.deepcopy(standings)
+        results = data["standings"]["results"]
+        for result in results[place - 1 :]:
+            result.update(rank=result["rank"] + 1, rank_sort=result["rank_sort"] + 1)
+        results.insert(
+            place - 1,
+            results[-1]
+            | {
+                "entry": 90_000_001,
+                "entry_name": "Test Team 1",
+                "player_name": "Manager1 Test1",
+                "rank": place,
+                "rank_sort": place,
+                "event_total": 110,
+                "total": 785 - place,
+            },
+        )
+        return data
+
+    def own_row(
+        time: datetime,
+        rank: int = 732,
+        total: int = 653,
+        event_total: int = 110,
+        pinned: bool = False,
+        chips: list[dict[str, Any]] | None = None,
+    ) -> dict[tuple[int, int], tuple[Any, ...]]:
+        return {
+            (80_000_001, 90_000_001): (
+                "Manager1 Test1",
+                "Test Team 1",
+                rank,
+                total,
+                event_total,
+                pinned,
+                chips or [],
+                time,
+            )
+        }
+
+    now = datetime(2026, 12, 15, 9, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: now
+    app.include_router(router)
+    with session_factory.begin() as session:
+        session.add(FplCredential(id=1, entry_id=90_000_001, updated_at=now))
+        session.add_all(
+            League(
+                id=league,
+                name=f"Made-up League {league}",
+                league_type=LeagueType.CLASSIC,
+                selected=league == 80_000_001,
+            )
+            for league in (80_000_001, 80_000_002)
+        )
+
+    def stored() -> tuple[Any, ...]:
+        with session_factory() as session:
+            snapshot = session.execute(
+                select(CollectorSnapshot.__table__).where(
+                    CollectorSnapshot.name == "league-standings"
+                )
+            ).all()
+        return rivals_in_database(session_factory), snapshot
+
+    # A failure of the collector is to show as the answer's status.
+    with TestClient(app, raise_server_exceptions=False) as client:
+
+        def collect_at(time: datetime, *urls: str) -> dict[tuple[int, int], Any]:
+            nonlocal now
+            now = time
+            sent = len(offline_fpl.requests)
+            assert client.post("/test/collect/league-standings").status_code == 200
+            if urls:
+                requested = [str(r.url) for r in offline_fpl.requests[sent:]]
+                assert sorted(requested) == sorted(urls)
+            assert collected(session_factory, "league-standings") == (
+                time,
+                CollectorStatus.OK,
+            )
+            return rivals_in_database(session_factory)
+
+        answer(standings_url(80_000_001), standings)
+        answer(entry_url(90_000_001), own)
+        time = datetime(2026, 12, 15, 9, 0, tzinfo=UTC)
+        rivals = collect_at(time)
+        assert rivals == in_standings(top_50, time) | own_row(time)
+
+        # The user pins the entry, and its chips are collected. It has moved up.
+        chips = [{"name": "wildcard", "event": 3}]
+        with session_factory.begin() as session:
+            session.execute(
+                update(Rival)
+                .where(Rival.entry_id == 90_000_001)
+                .values(pinned=True, chips_used=chips)
+            )
+        of_league(own).update(entry_rank=731, entry_last_rank=732)
+        answer(entry_url(90_000_001), own)
+        time = datetime(2026, 12, 16, 9, 0, tzinfo=UTC)
+        rivals = collect_at(time)
+        assert rivals == in_standings(top_50, time) | own_row(
+            time, rank=731, pinned=True, chips=chips
+        )
+
+        # FPL leaves the points empty.
+        empty = copy.deepcopy(own) | {"summary_event_points": None}
+        overall(empty)["total"] = None
+        answer(entry_url(90_000_001), empty)
+        time = datetime(2026, 12, 17, 9, 0, tzinfo=UTC)
+        rivals = collect_at(time)
+        assert rivals == in_standings(top_50, time) | own_row(
+            time, rank=731, total=0, event_total=0, pinned=True, chips=chips
+        )
+
+        # The entry is not answered.
+        before = stored()
+        now = datetime(2026, 12, 18, 9, 0, tzinfo=UTC)
+        offline_fpl.answer(
+            entry_url(90_000_001),
+            httpx2.Response(404, json={"detail": "Not found."}),
+            httpx2.Response(503),
+        )
+        assert client.post("/test/collect/league-standings").status_code == 502
+        assert stored() == before
+        assert client.post("/test/collect/league-standings").status_code != 200
+        assert stored() == before
+
+        # While FPL answers either request, another league is selected or another
+        # entry connected. What the collector then answers is left open.
+        answer(entry_url(90_000_001), own)
+        answer(entry_url(90_000_002), other)
+        for url, league, entry in (
+            (entry_url(90_000_001), 80_000_002, 90_000_001),
+            (entry_url(90_000_001), 80_000_001, 90_000_002),
+            (standings_url(80_000_001), 80_000_001, 90_000_002),
+        ):
+            hold = offline_fpl.hold(url)
+            with ThreadPoolExecutor() as threads:
+                try:
+                    collecting = threads.submit(
+                        client.post, "/test/collect/league-standings"
+                    )
+                    assert hold.arrived.wait(5)
+                    # No transaction is held meanwhile: this one can write.
+                    with session_factory.begin() as session:
+                        assert choose_league(session, league)
+                        session.get_one(FplCredential, 1).entry_id = entry
+                    before = stored()
+                finally:
+                    hold.release()
+                collecting.result()
+            assert stored() == before
+            with session_factory.begin() as session:
+                assert choose_league(session, 80_000_001)
+                session.get_one(FplCredential, 1).entry_id = 90_000_001
+
+        # The last place of the top 50.
+        at_50 = with_own_at(50)
+        answer(standings_url(80_000_001), at_50)
+        time = datetime(2026, 12, 19, 9, 0, tzinfo=UTC)
+        rivals = collect_at(time, standings_url(80_000_001))
+        listed = in_standings(at_50["standings"]["results"][:50], time)
+        assert rivals == listed | own_row(
+            time, rank=50, total=735, pinned=True, chips=chips
+        )
+
+        # One place below it.
+        of_league(own).update(entry_rank=51, entry_last_rank=50)
+        overall(own)["total"] = 734
+        answer(entry_url(90_000_001), own)
+        answer(standings_url(80_000_001), with_own_at(51))
+        time = datetime(2026, 12, 20, 9, 0, tzinfo=UTC)
+        rivals = collect_at(time, standings_url(80_000_001), entry_url(90_000_001))
+        assert rivals == in_standings(top_50, time) | own_row(
+            time, rank=51, total=734, pinned=True, chips=chips
+        )
+
+        # Another entry is connected, which FPL gives no rank in the league, and
+        # then does not list the league for.
+        with session_factory.begin() as session:
+            session.get_one(FplCredential, 1).entry_id = 90_000_002
+        answer(standings_url(80_000_001), standings)
+        for day, data in ((21, other), (22, unlisted)):
+            answer(entry_url(90_000_002), data)
+            time = datetime(2026, 12, day, 9, 0, tzinfo=UTC)
+            assert collect_at(time) == in_standings(top_50, time)
+
+
 @router.post("/test/collect/rival-chips")
 async def collect_rival_chips(
     fpl: FplClientDep,
