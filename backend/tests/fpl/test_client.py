@@ -1,4 +1,6 @@
 import asyncio
+from typing import Any
+from urllib.parse import parse_qs
 
 import httpx2
 from fastapi import APIRouter
@@ -48,3 +50,51 @@ def test_requests_beyond_a_hosts_rate_wait_and_another_host_does_not(app, offlin
     assert sorted(
         (request.method, str(request.url)) for request in offline_fpl.requests
     ) == sorted(FPL_REQUESTS + TOKEN_REQUESTS)
+
+
+TOKEN_URL = "https://account.premierleague.com/as/token"
+ME_URL = "https://fantasy.premierleague.com/api/me/"
+# A refresh grant and its answer, as RFC 6749 sections 6 and 5.1 give them.
+REFRESH_GRANT = {
+    "grant_type": "refresh_token",
+    "refresh_token": "made-up-refresh-token",
+    "client_id": "made-up-client",
+}
+TOKENS = {
+    "access_token": "made-up-access-token",
+    "token_type": "Bearer",
+    "expires_in": 28800,
+    "refresh_token": "made-up-next-refresh-token",
+}
+ME = {"player": {"entry": 90_000_001}}
+
+
+@router.get("/test/me")
+async def refresh_and_read_me(client: FplClientDep) -> list[Any]:
+    """Refresh the token, read `me/` with it and hand back both answers."""
+    token = await client.request("POST", TOKEN_URL, data=REFRESH_GRANT)
+    access = token.json()["access_token"]
+    me = await client.request(
+        "GET", ME_URL, headers={"X-Api-Authorization": f"Bearer {access}"}
+    )
+    return [token.json(), me.json()]
+
+
+def test_a_request_carries_its_form_and_headers_and_returns_the_answer(
+    app, offline_fpl
+):
+    app.include_router(router)
+    offline_fpl.answer(TOKEN_URL, httpx2.Response(200, json=TOKENS), method="POST")
+    offline_fpl.answer(ME_URL, httpx2.Response(200, json=ME))
+
+    with TestClient(app) as client:
+        answers = client.get("/test/me").json()
+
+    token_request, me_request = offline_fpl.requests
+    assert parse_qs(token_request.content.decode()) == {
+        name: [value] for name, value in REFRESH_GRANT.items()
+    }
+    assert (
+        me_request.headers.get("X-Api-Authorization") == "Bearer made-up-access-token"
+    )
+    assert answers == [TOKENS, ME]

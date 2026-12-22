@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from typing import Annotated
 
 import httpx2
@@ -11,7 +12,14 @@ class FplClient:
         self._client = client
         self._limiters = limiters
 
-    async def request(self, method: str, url: str) -> httpx2.Response:
+    async def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        data: Mapping[str, str] | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> httpx2.Response:
         async with self._limiters[httpx2.URL(url).host]:
             return await self._client.request(method, url)
 
