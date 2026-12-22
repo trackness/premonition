@@ -1,0 +1,285 @@
+import copy
+from datetime import UTC, datetime, timedelta
+from typing import Annotated
+
+import httpx2
+from fastapi import APIRouter, Depends
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from app.auth.models import FplCredential
+from app.db import SessionFactoryDep
+from app.fpl.client import FplClientDep
+from app.fpl.collector import SignalCollector
+from app.fpl.freshness import current_time
+from app.fpl.leagues import EntryLeaguesCollector
+from app.fpl.models import Gameweek, League, Rival
+from app.sync.models import CollectorSnapshot, CollectorStatus
+
+ENTRY_URL = "https://fantasy.premierleague.com/api/entry/90000001/"
+
+router = APIRouter()
+
+
+@router.post("/test/collect/entry-leagues")
+async def collect_entry_leagues(
+    fpl: FplClientDep,
+    session_factory: SessionFactoryDep,
+    now: Annotated[datetime, Depends(current_time)],
+) -> None:
+    collector: SignalCollector = EntryLeaguesCollector(fpl, session_factory)
+    await collector.collect(now)
+
+
+def test_the_leagues_are_the_private_classic_leagues_of_the_connected_entry(
+    app, offline_fpl, fpl, session_factory
+):
+    entry = fpl("entry-90000001")
+    classic = entry["leagues"]["classic"]
+    private_ids = range(80_000_001, 80_000_017)
+    private = [league for league in classic if league["id"] in private_ids]
+    # A head-to-head league, private too.
+    entry["leagues"]["h2h"] = [
+        dict(private[0], id=80_000_099, name="Head to Head", scoring="h")
+    ]
+    only_public = copy.deepcopy(entry)
+    only_public["leagues"]["classic"] = [
+        league for league in classic if league["id"] not in private_ids
+    ]
+    offline_fpl.answer(
+        ENTRY_URL,
+        httpx2.Response(200, json=only_public),
+        httpx2.Response(200, json=entry),
+    )
+    with session_factory.begin() as session:
+        session.add(
+            FplCredential(
+                id=1,
+                entry_id=90_000_001,
+                updated_at=datetime(2026, 12, 20, 9, 0, tzinfo=UTC),
+            )
+        )
+
+    now = datetime(2026, 12, 24, 8, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: now
+    app.include_router(router)
+
+    def stored(name, fetched_at, status=CollectorStatus.OK, detail=None):
+        with session_factory.begin() as session:
+            session.merge(
+                CollectorSnapshot(
+                    name=name,
+                    fetched_at=fetched_at,
+                    expires_at=None,
+                    status=status,
+                    detail=detail,
+                )
+            )
+
+    def answer():
+        body = client.get("/api/fpl/leagues").json()
+        if "items" in body:
+            body["items"] = sorted(body["items"], key=lambda item: item["id"])
+        return body
+
+    def collected(items, fetched_at, stale=False, note=None):
+        return {
+            "state": "ok",
+            "items": items,
+            "fetched_at": fetched_at,
+            "stale": stale,
+            "note": note,
+        }
+
+    nothing = {"items": [], "fetched_at": None, "stale": False, "note": None}
+
+    with TestClient(app) as client:
+        assert answer() == {"state": "not_synced", **nothing}
+
+        # Another collection's fetch and failure are not the leagues'.
+        stored("bootstrap-static", now, CollectorStatus.FAILED)
+        assert answer() == {"state": "not_collected", **nothing}
+
+        client.post("/test/collect/entry-leagues").raise_for_status()
+        assert answer() == collected([], "2026-12-24T08:00:00Z")
+
+        stored("entry-leagues", now, CollectorStatus.FAILED)
+        now = datetime(2026, 12, 24, 9, 0, tzinfo=UTC)
+        client.post("/test/collect/entry-leagues").raise_for_status()
+        items = [
+            {
+                "id": league["id"],
+                "name": league["name"],
+                "member_count": league["rank_count"],
+                "entry_rank": league["entry_rank"],
+                "selected": False,
+            }
+            for league in sorted(private, key=lambda league: league["id"])
+        ]
+        assert len(items) == 16
+        assert answer() == collected(items, "2026-12-24T09:00:00Z")
+
+        with session_factory.begin() as session:
+            session.get_one(League, 80_000_002).selected = True
+        items[1]["selected"] = True
+        assert answer() == collected(items, "2026-12-24T09:00:00Z")
+
+        with session_factory.begin() as session:
+            session.add_all(
+                Gameweek(
+                    id=id,
+                    name=f"Gameweek {id}",
+                    deadline_time=deadline_time,
+                    is_current=id == 17,
+                    is_next=id == 18,
+                    finished=id == 17,
+                    data_checked=id == 17,
+                )
+                for id, deadline_time in [
+                    (17, datetime(2026, 12, 19, 11, 0, tzinfo=UTC)),
+                    (18, datetime(2026, 12, 26, 13, 30, tzinfo=UTC)),
+                ]
+            )
+
+        second = timedelta(seconds=1)
+        deadline = datetime(2026, 12, 26, 13, 30, tzinfo=UTC)
+        window_start = deadline - timedelta(hours=2)
+        day_before = datetime(2026, 12, 25, 9, 40, tzinfo=UTC)
+        before_window = window_start - timedelta(minutes=1)
+        # When the leagues were fetched, when they are asked for, and what is said.
+        for fetched_at, asked_at, fetched_text, stale in [
+            # A day before the next deadline the TTL is 1 hour.
+            (
+                day_before,
+                day_before + timedelta(hours=1),
+                "2026-12-25T09:40:00Z",
+                False,
+            ),
+            (
+                day_before,
+                day_before + timedelta(hours=1) + second,
+                "2026-12-25T09:40:00Z",
+                True,
+            ),
+            # It is 5 minutes from two hours before the deadline, not earlier.
+            (
+                window_start - timedelta(minutes=30),
+                window_start - second,
+                "2026-12-26T11:00:00Z",
+                False,
+            ),
+            (
+                window_start - timedelta(minutes=30),
+                window_start,
+                "2026-12-26T11:00:00Z",
+                True,
+            ),
+            (
+                before_window,
+                before_window + timedelta(minutes=5),
+                "2026-12-26T11:29:00Z",
+                False,
+            ),
+            (
+                before_window,
+                before_window + timedelta(minutes=5) + second,
+                "2026-12-26T11:29:00Z",
+                True,
+            ),
+            # The 5 minutes end at the deadline.
+            (
+                deadline - timedelta(minutes=6),
+                deadline - second,
+                "2026-12-26T13:24:00Z",
+                True,
+            ),
+            (
+                deadline - timedelta(minutes=6),
+                deadline + second,
+                "2026-12-26T13:24:00Z",
+                False,
+            ),
+        ]:
+            stored("entry-leagues", fetched_at)
+            now = asked_at
+            assert answer() == collected(items, fetched_text, stale), asked_at
+
+        fetched_at = datetime(2026, 12, 24, 9, 0, tzinfo=UTC)
+        now = fetched_at + timedelta(minutes=1)
+        for status in (CollectorStatus.FAILED, CollectorStatus.PAUSED):
+            stored(
+                "entry-leagues",
+                fetched_at,
+                status,
+                f"Client error '401 Unauthorized' for url '{ENTRY_URL}'",
+            )
+            assert answer() == collected(
+                items,
+                "2026-12-24T09:00:00Z",
+                note="The last refresh from FPL failed.",
+            ), status
+
+
+def test_a_league_the_entry_has_left_is_gone_after_the_next_collection(
+    app, offline_fpl, fpl, session_factory
+):
+    entry = fpl("entry-90000001")
+    # Two of its private leagues are gone, and then all of them.
+    fewer = copy.deepcopy(entry)
+    fewer["leagues"]["classic"] = [
+        league
+        for league in entry["leagues"]["classic"]
+        if league["id"] not in (80_000_001, 80_000_009)
+    ]
+    none_private = copy.deepcopy(entry)
+    none_private["leagues"]["classic"] = [
+        league
+        for league in entry["leagues"]["classic"]
+        if league["id"] not in range(80_000_001, 80_000_017)
+    ]
+    offline_fpl.answer(
+        ENTRY_URL,
+        httpx2.Response(200, json=entry),
+        httpx2.Response(200, json=fewer),
+        httpx2.Response(200, json=none_private),
+    )
+    with session_factory.begin() as session:
+        session.add(
+            FplCredential(
+                id=1,
+                entry_id=90_000_001,
+                updated_at=datetime(2026, 12, 20, 9, 0, tzinfo=UTC),
+            )
+        )
+    app.include_router(router)
+
+    def collect_and_list():
+        client.post("/test/collect/entry-leagues").raise_for_status()
+        items = client.get("/api/fpl/leagues").json()["items"]
+        return sorted(item["id"] for item in items)
+
+    with TestClient(app) as client:
+        collect_and_list()
+        # Deleting a league's row deletes its rivals.
+        with session_factory.begin() as session:
+            session.add(
+                Rival(
+                    league_id=80_000_002,
+                    entry_id=90_000_002,
+                    player_name="Made-up Manager",
+                    entry_name="Made-up Team",
+                    rank=1,
+                    total=900,
+                    event_total=60,
+                    pinned=True,
+                    chips_used=[],
+                    fetched_at=datetime(2026, 12, 23, 9, 0, tzinfo=UTC),
+                )
+            )
+
+        remaining = [*range(80_000_002, 80_000_009), *range(80_000_010, 80_000_017)]
+        assert collect_and_list() == remaining
+        with session_factory() as session:
+            assert session.scalars(select(Rival.league_id)).all() == [80_000_002]
+
+        assert collect_and_list() == []
