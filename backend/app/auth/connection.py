@@ -71,17 +71,22 @@ async def _store_connection(
     lock: asyncio.Lock,
     now: datetime,
     leagues: list[dict[str, Any]],
-    credential_to_store: Callable[[Session], FplCredential],
+    credential_to_store: Callable[[FplCredential], FplCredential],
 ) -> FplCredential:
     """Store a connected entry's credential and leagues in one transaction.
 
-    `credential_to_store` runs in that transaction: it may read what is stored,
-    and raise to store nothing.
+    `credential_to_store` is given the stored credential in that transaction, and
+    may raise to store nothing. If its entry is another, what is kept for the
+    stored one is dropped.
     """
 
     def store() -> FplCredential:
         with session_factory.begin() as session:
-            credential = session.merge(credential_to_store(session))
+            stored = stored_credential(session)
+            replacement = credential_to_store(stored)
+            if stored.entry_id != replacement.entry_id:
+                _forget_previous_entry(session, stored)
+            credential = session.merge(replacement)
             store_entry_leagues(session, leagues, now)
             return credential
 
@@ -124,16 +129,13 @@ async def connect(
     entry_id = await _confirmed_entry(fpl, access_token)
     leagues = await fetch_entry_leagues(fpl, entry_id)
 
-    def signed_in(session: Session) -> FplCredential:
-        stored = stored_credential(session)
+    def signed_in(stored: FplCredential) -> FplCredential:
         # An entry connected by its public ID only has no sign-in to protect.
         if sign_in_status(stored) != "NOT_SIGNED_IN" and stored.entry_id not in (
             None,
             entry_id,
         ):
             raise AnotherEntryConnected
-        if stored.entry_id != entry_id:
-            _forget_previous_entry(session, stored)
         return FplCredential(
             id=1,
             entry_id=entry_id,
@@ -159,7 +161,7 @@ async def connect_public_entry(
     """Connect an entry by its public ID, which needs no sign-in."""
     leagues = await fetch_entry_leagues(fpl, entry_id)
 
-    def public(session: Session) -> FplCredential:
+    def public(_stored: FplCredential) -> FplCredential:
         return FplCredential(id=1, entry_id=entry_id, updated_at=now)
 
     return await _store_connection(session_factory, lock, now, leagues, public)

@@ -310,8 +310,9 @@ def test_another_error_status_while_connecting_a_public_entry_is_fpls_failure(
     [(80000001, None), (70000001, None), (None, "Left League")],
     ids=["chose-a-shared-league", "chose-its-own-league", "had-left-a-league"],
 )
-def test_an_import_of_another_entry_replaces_the_read_only_one(
-    app, client, session_factory, offline_fpl, fpl, selected, left
+@pytest.mark.parametrize("by_import", [True, False], ids=["import", "public-id"])
+def test_connecting_another_entry_replaces_the_read_only_one(
+    app, client, session_factory, offline_fpl, fpl, by_import, selected, left
 ):
     earlier = datetime(2026, 12, 23, 8, 0, tzinfo=UTC)
     now = datetime(2026, 12, 24, 8, 0, tzinfo=UTC)
@@ -358,7 +359,11 @@ def test_an_import_of_another_entry_replaces_the_read_only_one(
                     fetched_at=earlier,
                 )
             )
-        for name in (*of_previous, Collection.ENTRY_LEAGUES, *of_no_entry):
+        stored = [Collection.MY_TEAM, Collection.ENTRY_LEAGUES, *of_no_entry]
+        # These two are collected of the selected league, so only where there is one.
+        if selected:
+            stored += [Collection.LEAGUE_STANDINGS, Collection.RIVAL_CHIPS]
+        for name in stored:
             session.add(
                 CollectorSnapshot(
                     name=name, fetched_at=earlier, status=CollectorStatus.OK
@@ -376,12 +381,15 @@ def test_an_import_of_another_entry_replaces_the_read_only_one(
     before = rows_of_no_entry()
     offline_fpl.answer(f"{FPL_API}me/", httpx2.Response(200, json=fpl("me")))
 
-    response = client.post(
-        "/api/auth/import", json=sign_in_payload(made_up_jwt())
-    ).raise_for_status()
+    if by_import:
+        route, body = "/api/auth/import", sign_in_payload(made_up_jwt())
+    else:
+        route, body = "/api/auth/connect", {"entry_id": 90000001}
+    response = client.post(route, json=body).raise_for_status()
 
     assert response.json()["entry_id"] == 90000001
-    assert response.json()["sign_in_status"] == "SIGNED_IN"
+    status = "SIGNED_IN" if by_import else "NOT_SIGNED_IN"
+    assert response.json()["sign_in_status"] == status
     leagues = client.get("/api/fpl/leagues").json()
     assert datetime.fromisoformat(leagues["fetched_at"]) == now
     assert leagues["cleared_league_name"] is None
