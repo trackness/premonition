@@ -115,7 +115,7 @@ class _RowsCollector(_FplCollector):
             self._mark_collected(session, now)
 
 
-def _stored_current_and_next(
+def stored_current_and_next(
     session: Session, now: datetime
 ) -> dict[CurrentOrNext, Gameweek]:
     """The current and the next of the stored gameweeks at `now`."""
@@ -216,7 +216,7 @@ class LivePointsCollector(_RowsCollector):
     def _read_stored(self, now: datetime) -> tuple[Gameweek | None, set[int]]:
         """The current gameweek at `now`, and the IDs of the stored players."""
         with self._session_factory() as session:
-            gameweek = _stored_current_and_next(session, now).get("current")
+            gameweek = stored_current_and_next(session, now).get("current")
             player_ids = set(session.scalars(select(Player.id)))
         return gameweek, player_ids
 
@@ -397,7 +397,7 @@ class MyTeamCollector(_FplCollector):
         """The connected entry, and the current and next gameweeks at `now`."""
         with self._session_factory() as session:
             entry_id = _connected_entry_id(session)
-            return entry_id, _stored_current_and_next(session, now)
+            return entry_id, stored_current_and_next(session, now)
 
     def _store(self, squad: SquadSnapshot) -> None:
         with self._session_factory.begin() as session:

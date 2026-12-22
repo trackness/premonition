@@ -20,6 +20,7 @@ from app.fpl.collector import (
     FixturesCollector,
     LivePointsCollector,
     SetPieceNotesCollector,
+    stored_current_and_next,
 )
 from app.fpl.freshness import (
     GAMEWEEKS_DEADLINE_TTL,
@@ -29,7 +30,6 @@ from app.fpl.freshness import (
     SET_PIECE_NOTES_TTL,
     UPDATING_PAUSE,
     Collection,
-    current_and_next,
     is_stale,
     ttl_at,
 )
@@ -74,12 +74,6 @@ class SyncGuard(asyncio.Lock):
 SyncGuardDep = Annotated[SyncGuard, Depends(scope="lifespan")]
 
 
-def _current_gameweek(session: Session, now: datetime) -> Gameweek | None:
-    """The current one of the stored gameweeks at `now`."""
-    gameweeks = session.scalars(select(Gameweek)).all()
-    return dict(current_and_next(gameweeks, now)).get("current")
-
-
 def _match_in_play(session: Session, gameweek_id: int, now: datetime) -> bool:
     in_play = select(Fixture.id).where(
         Fixture.gameweek_id == gameweek_id,
@@ -114,7 +108,7 @@ def _plan_live_points(
     The points of a finalized gameweek never expire: they are due until a collection
     has succeeded, and then no more.
     """
-    current = _current_gameweek(session, now)
+    current = stored_current_and_next(session, now).get("current")
     if current is None:
         return False, None
     if snapshot and snapshot.fetched_at and snapshot.fetched_at < current.deadline_time:
@@ -249,7 +243,7 @@ async def _collect(
 def _locked_down_today(session_factory: sessionmaker[Session], now: datetime) -> bool:
     """Whether the current gameweek at `now` was locked down on the day of `now`."""
     with session_factory.begin() as session:
-        current = _current_gameweek(session, now)
+        current = stored_current_and_next(session, now).get("current")
         if current is None:
             return False
         # A match without a kickoff time says nothing about when the last one is.
