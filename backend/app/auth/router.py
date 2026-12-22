@@ -15,7 +15,7 @@ from app.auth.models import FplCredential, VaultKey
 from app.auth.vault import VaultDep, VaultStatus
 from app.db import ReadSessionDep, SessionFactoryDep
 from app.fpl.client import FplClientDep
-from app.fpl.router import NowDep
+from app.fpl.freshness import NowDep
 from app.problems import error_responses
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
