@@ -75,6 +75,11 @@ class _Source(NamedTuple):
     of_the_entry: bool = False
 
 
+def _of_the_entry(build: _Build) -> _Source:
+    """A collection of the connected entry: all of them have the same age limits."""
+    return _Source(build, LEAGUES_TTL, LEAGUES_DEADLINE_TTL, of_the_entry=True)
+
+
 # In this order: fixtures refer to the gameweeks and clubs, set-piece notes to the
 # clubs, and live points to the gameweeks and players. The fixtures also say whether
 # a match is in play. The team is read by the gameweeks, the standings are of a
@@ -94,27 +99,12 @@ _SOURCES = {
     Collection.LIVE_POINTS: _Source(
         _without_sign_in(LivePointsCollector), LIVE_POINTS_IDLE_TTL
     ),
-    Collection.ENTRY_LEAGUES: _Source(
-        _without_sign_in(EntryLeaguesCollector),
-        LEAGUES_TTL,
-        LEAGUES_DEADLINE_TTL,
-        of_the_entry=True,
+    Collection.ENTRY_LEAGUES: _of_the_entry(_without_sign_in(EntryLeaguesCollector)),
+    Collection.MY_TEAM: _of_the_entry(MyTeamCollector),
+    Collection.LEAGUE_STANDINGS: _of_the_entry(
+        _without_sign_in(LeagueStandingsCollector)
     ),
-    Collection.MY_TEAM: _Source(
-        MyTeamCollector, LEAGUES_TTL, LEAGUES_DEADLINE_TTL, of_the_entry=True
-    ),
-    Collection.LEAGUE_STANDINGS: _Source(
-        _without_sign_in(LeagueStandingsCollector),
-        LEAGUES_TTL,
-        LEAGUES_DEADLINE_TTL,
-        of_the_entry=True,
-    ),
-    Collection.RIVAL_CHIPS: _Source(
-        _without_sign_in(RivalChipsCollector),
-        LEAGUES_TTL,
-        LEAGUES_DEADLINE_TTL,
-        of_the_entry=True,
-    ),
+    Collection.RIVAL_CHIPS: _of_the_entry(_without_sign_in(RivalChipsCollector)),
 }
 
 _NO_PAUSE = datetime.min.replace(tzinfo=UTC)
