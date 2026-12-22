@@ -110,7 +110,7 @@ def _delete_collected_of_entry(session: Session, *also: Collection) -> None:
     )
 
 
-async def connect(
+async def connect_signed_in_entry(
     fpl: FplClient,
     session_factory: sessionmaker[Session],
     vault: Vault,
