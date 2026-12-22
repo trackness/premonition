@@ -99,6 +99,16 @@ def test_a_manual_refresh_rotates_the_tokens_once_the_access_token_is_due(
                 "BEGIN SELECT RAISE(ABORT, 'rotated apart'); END"
             )
         )
+        # Notes a write that moves the time of the update without the tokens, or them without it.
+        session.execute(text("CREATE TABLE dated_apart (credential INTEGER)"))
+        session.execute(
+            text(
+                "CREATE TRIGGER dated_together AFTER UPDATE ON fpl_credential "
+                "WHEN (NEW.updated_at IS NOT OLD.updated_at) "
+                "<> (NEW.refresh_token IS NOT OLD.refresh_token) "
+                "BEGIN INSERT INTO dated_apart VALUES (NEW.id); END"
+            )
+        )
     offline_fpl.answer(
         f"{AUTHORITY}/token",
         httpx2.Response(
@@ -129,10 +139,13 @@ def test_a_manual_refresh_rotates_the_tokens_once_the_access_token_is_due(
     )
     with session_factory() as session:
         credential = session.get_one(FplCredential, 1)
+        dated_apart = session.scalar(text("SELECT count(*) FROM dated_apart"))
     kept = "made-up-next" if due else "made-up"
     assert vault.decrypt(credential.access_token) == f"{kept}-access-token"
     assert vault.decrypt(credential.refresh_token) == f"{kept}-refresh-token"
     assert credential.expires_at == new_expiry
+    assert credential.updated_at == (now if due else expiry - timedelta(hours=8))
+    assert dated_apart == 0
 
 
 @pytest.mark.parametrize(
