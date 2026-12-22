@@ -805,6 +805,54 @@ def test_my_team_is_stored_as_the_pending_squad_of_the_next_gameweek(
                     session.get_one(FplCredential, 1).entry_id = 90_000_001
 
 
+def test_my_team_is_not_read_without_a_next_gameweek(
+    master_key, app, offline_fpl, fpl, session_factory
+):
+    offline_fpl.answer(MY_TEAM_URL, httpx2.Response(200, json=fpl("my-team-90000001")))
+    last_deadline = fpl_time(fpl("bootstrap-static")["events"][-1]["deadline_time"])
+    assert last_deadline is not None
+    now = datetime(2026, 12, 26, 9, 0, tzinfo=UTC)
+    app.dependency_overrides[current_time] = lambda: now
+    app.include_router(router)
+    connect(session_factory, last_deadline + timedelta(days=1))
+
+    def stored() -> tuple[Any, ...]:
+        with session_factory() as session:
+            squads = session.execute(
+                select(SquadSnapshot.__table__).order_by(SquadSnapshot.id)
+            ).all()
+            snapshot = session.execute(
+                select(CollectorSnapshot.__table__).where(
+                    CollectorSnapshot.name == "my-team"
+                )
+            ).all()
+        return squads, snapshot
+
+    def requested() -> int:
+        return sum(str(r.url) == MY_TEAM_URL for r in offline_fpl.requests)
+
+    # A failure of the collector is to show as the answer's status.
+    with TestClient(app, raise_server_exceptions=False) as client:
+        # No gameweek is stored yet.
+        assert client.post("/test/collect/my-team").status_code == 200
+        assert requested() == 0
+        assert stored() == ([], [])
+
+        client.post("/test/collect/bootstrap-static").raise_for_status()
+        now = last_deadline - timedelta(seconds=1)
+        client.post("/test/collect/my-team").raise_for_status()
+        squad = latest_squad(session_factory)
+        assert squad is not None
+        assert squad.gameweek_id == 38
+        before = stored()
+        sent = requested()
+
+        now = last_deadline
+        assert client.post("/test/collect/my-team").status_code == 200
+        assert requested() == sent
+        assert stored() == before
+
+
 @router.post("/test/collect/set-piece-notes")
 async def collect_set_piece_notes(
     fpl: FplClientDep,
