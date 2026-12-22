@@ -1,6 +1,6 @@
 import subprocess
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +20,7 @@ import app.notifications.models
 import app.projections.models
 import app.solver.models
 import app.sync.models  # noqa: F401
+from app.auth.models import FplCredential
 from app.automation.models import AutoApplyMode, RuleAction
 from app.db import Base, get_engine, get_session_factory
 from app.domain.rules.season_2026_27 import Chip, Position
@@ -766,6 +767,17 @@ def test_head_can_hold(engine, table, rows):
         )
 
         assert [found._asdict() for found in stored] == rows
+
+
+def test_the_sign_in_lapse_time_loads_as_an_aware_utc_datetime(session_factory):
+    lapsed = datetime(2026, 8, 1, 2, 30, tzinfo=timezone(timedelta(hours=2)))
+    with session_factory.begin() as session:
+        session.add(FplCredential(id=1, updated_at=NOW, lapsed_at=lapsed))
+    with session_factory() as session:
+        lapsed_at = session.get_one(FplCredential, 1).lapsed_at
+
+    assert lapsed_at == datetime(2026, 8, 1, 0, 30, tzinfo=UTC)
+    assert lapsed_at.tzinfo == UTC
 
 
 def test_player_positions_load_as_the_position_enum(session_factory):
